@@ -202,3 +202,76 @@ describe('buildFileReport, the parts that answer the follow-up question', () => 
     expect(text).toContain('check.video-dolby-vision')
   })
 })
+
+/**
+ * The fields a rename is decided from, in the report about the repair that
+ * would have done the renaming.
+ *
+ * Left out until a file being renamed from a production code took two rounds
+ * of guessing to pin down, because the report showed the name it produced and
+ * none of the tags behind it.
+ */
+describe('what the job report says about naming', () => {
+  const episode = (tags: Record<string, string>): Job => {
+    const analysed = analyzeFile(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { tags }),
+      DEFAULT_SETTINGS
+    )
+    return { ...job(), sourcePath: analysed.file.path }
+  }
+
+  const reportFor = (tags: Record<string, string>): string => {
+    const analysed = analyzeFile(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { tags }),
+      DEFAULT_SETTINGS
+    )
+    return buildJobReport({
+      job: episode(tags),
+      result: analysed,
+      settings: { ...DEFAULT_SETTINGS, episodeTemplate: '{show} S{season}E{episode} - {title}' }
+    })
+  }
+
+  it('lists the tags the file carries', () => {
+    const text = reportFor({ show: 'English Teacher', season_number: '2', episode_id: '202', title: 'Trash' })
+    expect(text).toContain('Tags the file carries')
+    expect(text).toContain('episode_id')
+    expect(text).toContain('202')
+  })
+
+  /* The whole point: which of the two tags the number came out of. */
+  it('says the number came from the ID, and what that means', () => {
+    const text = reportFor({ show: 'English Teacher', season_number: '2', episode_id: '202', title: 'Trash' })
+    expect(text).toContain('episode number read as 202, from episode_id')
+    expect(text).toContain('production code')
+  })
+
+  it('says so plainly when the number came from the right tag', () => {
+    const text = reportFor({
+      show: 'English Teacher',
+      season_number: '2',
+      episode_id: '202',
+      episode_sort: '2',
+      title: 'Trash'
+    })
+    expect(text).toContain('episode number read as 2, from episode_sort')
+    expect(text).not.toContain('production code')
+  })
+
+  it('shows the name the pattern would give the file', () => {
+    const text = reportFor({
+      show: 'English Teacher',
+      season_number: '2',
+      episode_id: '202',
+      episode_sort: '2',
+      title: 'Trash'
+    })
+    expect(text).toContain('Naming')
+    expect(text).toContain('English Teacher S2E2 - Trash')
+  })
+
+  it('leaves the naming section out when nothing passed the settings', () => {
+    const analysed = analyzeFile(mp4([video(), mainAudio({ index: 1 })]), DEFAULT_SETTINGS)
+    expect(buildJobReport({ job: job(), result: analysed })).not.toContain('\n## Naming\n')
+  })
+})

@@ -294,3 +294,45 @@ describe('telling the library a file has been replaced', () => {
     expect(net.asked.filter((url) => url.includes('/api/v3/movie'))).toHaveLength(1)
   })
 })
+
+/**
+ * A transport that throws.
+ *
+ * Every refusal in this module is returned, and every caller is written
+ * against that. One that is thrown instead goes straight past all of it — and
+ * the screen that awaits a lookup without a catch does not show an error, it
+ * shows nothing, for ever.
+ *
+ * This is not hypothetical. `net_fetch` grew a required `following` argument
+ * and two of its three callers were not updated, so every lookup rejected
+ * before reaching the network: the bulk screen printed the raw exception and
+ * the one-file screen sat on "Looking…" until it was closed.
+ */
+describe('when the transport itself fails', () => {
+  const settings: AppSettings = { ...DEFAULT_SETTINGS, tmdbCredential: 'a'.repeat(32), metadataProviders: ['tmdb'] }
+  const throwing = { fetch: () => Promise.reject(new Error('missing required key following')) }
+
+  it('reports a lookup as a refusal rather than throwing', async () => {
+    const answer = await metadataSession(throwing, settings).lookUp({ kind: 'movie', title: 'Dune' })
+    expect(isProblem(answer)).toBe(true)
+    expect(isProblem(answer) && answer.problem).toContain('could not be reached')
+    // The underlying reason survives, which is the half that says what to fix.
+    expect(isProblem(answer) && answer.problem).toContain('missing required key following')
+  })
+
+  it('names the service that could not be reached', async () => {
+    const answer = await metadataSession(throwing, settings).lookUp({ kind: 'movie', title: 'Dune' })
+    expect(isProblem(answer) && answer.problem).toContain('The Movie Database')
+  })
+
+  it('reports a details call as a refusal too', async () => {
+    const full = await metadataSession(throwing, settings).fillIn({
+      provider: 'tmdb',
+      id: '438631',
+      kind: 'movie',
+      title: 'Dune',
+      pathMatch: false
+    })
+    expect(isProblem(full)).toBe(true)
+  })
+})

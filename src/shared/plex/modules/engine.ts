@@ -159,6 +159,7 @@ export function analyzeWithModules(
     }
     if (fragment?.resyncSubtitles?.length) plan.resyncSubtitles.push(...fragment.resyncSubtitles)
     if (fragment?.videoLevel !== undefined) plan.videoLevel = fragment.videoLevel
+    if (fragment?.rename) plan.rename = fragment.rename
     if (fragment?.firstTracks) plan.firstTracks = { ...plan.firstTracks, ...fragment.firstTracks }
     if (fragment?.metadataTags) plan.metadataTags = { ...plan.metadataTags, ...fragment.metadataTags }
   }

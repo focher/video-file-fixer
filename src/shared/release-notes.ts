@@ -34,6 +34,65 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.5.5',
+    headline:
+      'Clear list and Remove all backups no longer act before you answer the question, metadata lookups work again, and a file whose name does not match your pattern is offered as a repair.',
+    changes: [
+      {
+        title: 'A question is waited for before anything happens',
+        body:
+          'Clear list cleared the list the moment it was pressed \u2014 the dialog appeared afterwards and '
+          + 'Cancel did nothing. Remove all backups had the same fault and a worse consequence: it removed '
+          + 'every original the app had kept, whichever button you chose. In a Tauri window the browser\u2019s '
+          + 'confirm box is replaced by one that answers later, and the old code read the unanswered question '
+          + 'as a yes. Questions now go through the app rather than the page, so there is no longer a version '
+          + 'of them that can be asked and not waited for.'
+      },
+      {
+        title: 'Metadata lookups work again',
+        body:
+          'Every lookup failed before it reached the network, because the call into the native side was '
+          + 'missing an argument it requires. From the bulk screen that showed as an error about a missing '
+          + 'key; from a single file it showed as nothing at all \u2014 Search sat there and no results ever '
+          + 'came. There is now one function that makes that call, so no caller can get its shape wrong, and '
+          + 'a service that cannot be reached is reported as a service that cannot be reached rather than '
+          + 'leaving a screen waiting for ever. Watch folders were asking Radarr and Sonarr the same broken '
+          + 'way and silently falling back to timing files; that works now too.'
+      },
+      {
+        title: 'A name that does not match your pattern is offered as a repair',
+        body:
+          'A file whose name does not match the pattern under Output now says so and can be put right from '
+          + 'the list. It was always able to do this \u2014 a repair with nothing else to do renames the file '
+          + 'and copies not one byte \u2014 but nothing ever reported it, so such a file sat in Passed and the '
+          + 'rename was never offered to anybody. It costs nothing however large the file is, and the row '
+          + 'says \u201crenamed\u201d rather than claiming a repair it is not doing.'
+      },
+      {
+        title: 'Re-encodes produce HEVC by default',
+        body:
+          'A re-encode is the one repair that costs hours and a generation of quality, so it should buy '
+          + 'something back: HEVC is about half the size of H.264 at the same quality, and the files this app '
+          + 're-encodes are the large ones. Every encoder it can use produces it. H.264 is still one click '
+          + 'away under Transcoding for a fleet with something old on it.'
+      },
+      {
+        title: 'The window can be moved on a Mac',
+        body:
+          'The app draws its own title bar, and on macOS that strip could not be dragged \u2014 it was marked '
+          + 'as a drag region the way Electron wants, which the Mac\u2019s web view ignores entirely. It is '
+          + 'marked the way Tauri wants now, so the window moves, and double-clicking the strip zooms it.'
+      },
+      {
+        title: 'A repair report says what the file calls itself',
+        body:
+          'The report you copy from a failed repair now carries the file\u2019s own tags and the name the '
+          + 'pattern would give it \u2014 the fields every rename is decided from. It also spells out which '
+          + 'tag an episode number came from, because an MP4 keeps two and only one of them is the number.'
+      }
+    ]
+  },
+  {
     version: '0.5.4',
     headline:
       'Episodes tagged by iTunes, Subler or MetaX are no longer renamed to the wrong number, and a repair that fails inside ffmpeg says which track it was.',

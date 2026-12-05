@@ -43,6 +43,7 @@ import { trackDefaultAudio } from './checks/track-default-audio.js'
 import { trackDefaultSubtitle } from './checks/track-default-subtitle.js'
 import { trackForcedSubtitle } from './checks/track-forced-subtitle.js'
 import { trackOrder } from './checks/track-order.js'
+import { namingMismatch } from './checks/naming-mismatch.js'
 import { metadataMissing } from './checks/metadata-missing.js'
 
 import { transcodeVideo } from './repairs/transcode-video.js'
@@ -63,6 +64,7 @@ import { resyncSubtitles } from './repairs/resync-subtitles.js'
 import { fixTrackMetadata } from './repairs/fix-track-metadata.js'
 import { manualMetadata } from './repairs/manual-metadata.js'
 import { dropCoverArt } from './repairs/drop-cover-art.js'
+import { renameToPattern } from './repairs/rename-to-pattern.js'
 
 /**
  * The checks, in order.
@@ -108,7 +110,10 @@ export const CHECK_MODULES: readonly CheckModule[] = [
   // After both default checks: which track should be written first is decided
   // by which one should play, and that is what they settle.
   trackOrder,
-  metadataMissing
+  metadataMissing,
+  // Last: the name a file should have depends on the extension it is going to
+  // end up with, and that is not settled until the container checks are.
+  namingMismatch
 ]
 
 /**
@@ -139,7 +144,11 @@ export const REPAIR_MODULES: readonly RepairModule[] = [
   // Last of the repairs that change the plan: a person's own choice beats
   // every rule that had a view about the same track.
   manualMetadata,
-  dropCoverArt
+  dropCoverArt,
+  // Asks for no strategy at all, so it can run anywhere; last, because a
+  // rename is the one thing that is true of the file whatever else happens
+  // to it.
+  renameToPattern
 ]
 
 /** Everything, for the screen that lists them. */

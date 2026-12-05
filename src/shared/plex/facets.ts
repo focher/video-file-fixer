@@ -218,11 +218,25 @@ export type FileStatus = 'passed' | 'fixable' | 'reencode' | 'manual'
 export const STATUS_ORDER: FileStatus[] = ['passed', 'fixable', 'reencode', 'manual']
 
 export function fileStatus(result: AnalysisResult): FileStatus {
-  if (result.verdict === 'ok') return 'passed'
+  /*
+   * A file whose streams are all fine reads as `ok`, and a wrong name is not
+   * a stream — so the early way out has to know about the rename, or a file
+   * whose only fault is its name lands in Passed and is never offered.
+   */
+  if (result.verdict === 'ok' && !result.plan.rename) return 'passed'
   // Same rule as the "blocked" facet and the detail pane's explanations.
   if (isBlocked(result)) return 'manual'
   if (result.plan.requiresTranscode) return 'reencode'
   if (result.plan.strategy !== 'none') return 'fixable'
+  /*
+   * Last, after the answers about the file's contents.
+   *
+   * A rename rides along with whatever else is being done, so it must never
+   * be the answer when something heavier is: a file that needs its video
+   * re-encoded and also renaming is a re-encode, and calling it Fixable
+   * would promise a lossless repair that is not going to happen.
+   */
+  if (result.plan.rename) return 'fixable'
   // Only advisory warnings are left, and the repair has nothing to change.
   return 'passed'
 }

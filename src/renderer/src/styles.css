@@ -180,11 +180,16 @@ code {
   height: 100%;
 }
 
+/*
+ * Dragging the window is `data-tauri-drag-region` on the element itself, in
+ * App.tsx — not a style. `-webkit-app-region` is Electron's and WKWebView
+ * ignores it, which is why this strip looked like a title bar and could not
+ * be used as one.
+ */
 .titlebar {
   height: 40px;
   flex: 0 0 auto;
   position: relative;
-  -webkit-app-region: drag;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3010,15 +3015,15 @@ button.expander:hover:not(:disabled) {
 
 /*
  * Absolutely placed rather than a flex child, so the app name stays centred in
- * the titlebar; `no-drag` because a button inside a drag region is a handle for
- * moving the window, not a button.
+ * the titlebar. It needs nothing to opt out of the drag region: Tauri looks at
+ * the element the press landed on, and that is this button rather than the
+ * strip behind it.
  */
 .titlebar-about {
   position: absolute;
   right: 10px;
   top: 50%;
   transform: translateY(-50%);
-  -webkit-app-region: no-drag;
   font-size: 11px;
   letter-spacing: 0.06em;
   text-transform: uppercase;

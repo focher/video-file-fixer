@@ -17,7 +17,7 @@
 import { invoke } from './ipc.js'
 import { setFact, timed, trace } from '@shared/trace.js'
 import { listen } from '@tauri-apps/api/event'
-import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+import { ask, message as showMessage, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { withDefaults } from '@shared/defaults.js'
 import { parseLaunchArgs } from '@shared/launch.js'
@@ -362,7 +362,7 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
       settings,
       host: ready.host,
       ffprobePath: ready.ffprobePath,
-      fetch: (request) => invoke<HttpReply>('net_fetch', { request }),
+      fetch: (request) => fetchThroughRust(request),
       convert: (result, convertSettings, mode) => {
         // The runner is reached synchronously here on purpose: `convert` is
         // called in the middle of a round, and awaiting a rebuild of the
@@ -444,9 +444,27 @@ const subtitleProgress = emitter<Progress & { opId: string }>()
  * own download host is followed. Nothing here decides that — the provider does,
  * by answering with a link to follow.
  */
+/**
+ * The one way this window reaches the network.
+ *
+ * `net_fetch` takes `following` and takes it as a required argument: it is
+ * what decides whether a service's own download host is allowed as well as
+ * its API host, so there is no sensible default for Rust to pick. Two of the
+ * three callers used to leave it out, and the result was not a wrong answer
+ * but no answer at all — Tauri refuses the call with "missing required key
+ * following" before it reaches any of this. That broke every metadata lookup,
+ * and, silently, the watch folders' Radarr and Sonarr polling.
+ *
+ * So there is one function that knows the command's shape, and nothing calls
+ * `net_fetch` around it.
+ */
+function fetchThroughRust(request: HttpRequest, following = false): Promise<HttpReply> {
+  return invoke<HttpReply>('net_fetch', { request, following })
+}
+
 const subtitleNet: SubtitleNet = {
   fetch: (request: HttpRequest, following = false): Promise<HttpReply> =>
-    invoke<HttpReply>('net_fetch', { request, following }),
+    fetchThroughRust(request, following),
   upload: (request: UploadRequest, filePath: string): Promise<HttpReply> =>
     invoke<HttpReply>('net_upload', { request, path: filePath })
 }
@@ -684,7 +702,7 @@ function buildApi() {
      * let anything reach a different service on another.
      */
     metadata: {
-      fetch: (request: HttpRequest): Promise<HttpReply> => invoke<HttpReply>('net_fetch', { request })
+      fetch: (request: HttpRequest): Promise<HttpReply> => fetchThroughRust(request)
     },
 
     subtitles: {
@@ -992,6 +1010,28 @@ function buildApi() {
       }
     },
     dialog: {
+      /**
+       * Ask a yes/no question, and wait for the answer.
+       *
+       * Here rather than `window.confirm`, which this app must never call
+       * again. The dialog plugin replaces that global with an **async**
+       * version — it returns a Promise, not a boolean — and a Promise is
+       * always truthy, so every `if (!window.confirm(...))` guard in a Tauri
+       * window silently does nothing. Clear list cleared the list before the
+       * question was answered, and Remove all backups deleted every original
+       * whatever the answer was.
+       *
+       * A bridge method rather than a note in the style guide, so the mistake
+       * is not available to make: the renderer has no `window.confirm` to
+       * reach for.
+       */
+      confirm: (text: string, title?: string): Promise<boolean> =>
+        ask(text, { title, kind: 'warning' }),
+      /** Tell them something, and wait until they have seen it. */
+      say: async (text: string, title?: string): Promise<void> => {
+        await showMessage(text, { title })
+      },
+
       // Files and folders are two dialogs, not one. The native picker is in
       // one mode or the other — `directory: false` is a file picker that will
       // not let a folder be chosen at all — so an app that offers only this

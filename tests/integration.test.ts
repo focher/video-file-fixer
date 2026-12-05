@@ -309,11 +309,15 @@ describe.runIf(enabled)('integration: embedded cover art', () => {
 
     const file = await probeFile(path, { ffprobePath: FFPROBE!, host: localHost() })
     expect(file.streams.filter((s) => s.kind === 'video')).toHaveLength(3)
-    const result = analyzeFile(file, DEFAULT_SETTINGS)
+    // H.264 by name: this is about the posters surviving a re-encode, not
+    // about which codec the app defaults to, and x264 is the quicker of the
+    // two to run a hundred times.
+    const toH264 = { ...DEFAULT_SETTINGS, transcodeVideoCodec: 'h264' as const }
+    const result = analyzeFile(file, toH264)
     expect(result.plan.videoTranscode?.codec).toBe('h264')
 
     const outputPath = join(workDir, 'high10Art.fixed.mp4')
-    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath })
+    const { args } = buildRepairCommand({ result, settings: toH264, outputPath })
     // This is the call that used to fail outright.
     await execFileAsync(FFMPEG!, ['-hide_banner', '-loglevel', 'error', ...args], { timeout: 300_000 })
 

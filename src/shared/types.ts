@@ -194,6 +194,8 @@ export type FindingCode =
   | 'video-language-missing'
   | 'audio-order-first-wrong'
   | 'subtitle-order-first-wrong'
+  // the file's own name
+  | 'naming-mismatch'
   // what the file says about itself
   | 'metadata-missing'
   /**
@@ -436,6 +438,20 @@ export interface RepairPlan {
    * keys — nothing reaches ffmpeg's argument list that was not on it.
    */
   metadataTags?: Record<string, string>
+  /**
+   * The name this file should be given, when that differs from the one it has.
+   *
+   * A rename is the one repair that touches no byte of the file, which is why
+   * it needs saying separately: a plan whose strategy is `none` still has
+   * something to do when this is set, and without it a wrongly named file
+   * reads as "nothing to do" and is never offered.
+   */
+  rename?: {
+    /** The basename it has now. */
+    from: string
+    /** The basename the Output pattern asks for, extension included. */
+    to: string
+  }
   /** Findings this plan does not address. */
   unresolved: Finding[]
   /** True when a safe (lossless) plan cannot fix every blocker. */

@@ -1029,7 +1029,9 @@ export default function App(): React.JSX.Element {
   if (!settings || !libraryLoaded) {
     return (
       <div className="app">
-        <div className="titlebar">Video File Fixer</div>
+        <div className="titlebar" data-tauri-drag-region>
+          Video File Fixer
+        </div>
         <div className="content">
           <div className="empty">Loading…</div>
         </div>
@@ -1052,7 +1054,19 @@ export default function App(): React.JSX.Element {
       className="app"
 
     >
-      <div className="titlebar">
+      {/*
+        `data-tauri-drag-region` is what makes the window draggable, and it has
+        to be the attribute rather than CSS. The window hides macOS's own title
+        bar — `titleBarStyle: Overlay`, so the traffic lights float over this
+        strip — which leaves this div as the only thing there is to drag by.
+        The stylesheet used to say `-webkit-app-region: drag`, which is
+        Electron's mechanism and a leftover from the port: WKWebView does not
+        implement it, so on macOS the window simply could not be moved.
+
+        Tauri decides from the event's own target, so the About button inside
+        this div stays a button without needing to opt out.
+      */}
+      <div className="titlebar" data-tauri-drag-region>
         Video File Fixer
         <button
           className="ghost titlebar-about"
@@ -1181,15 +1195,18 @@ export default function App(): React.JSX.Element {
                 </button>
                 <button
                   onClick={() => {
-                    if (
-                      !window.confirm(
+                    // Awaited. The question is asked by a native dialog and
+                    // answered later; treating it as a value that is already
+                    // there cleared the list the moment the button was
+                    // pressed, and threw the answer away.
+                    void (async () => {
+                      const ok = await window.videofilefixer.dialog.confirm(
                         `Remove all ${library.size} file${library.size === 1 ? '' : 's'} from the list?\n\n` +
-                          'This clears only what Video File Fixer has scanned. Your media files are not touched.'
+                          'This clears only what Video File Fixer has scanned. Your media files are not touched.',
+                        'Clear the list?'
                       )
-                    ) {
-                      return
-                    }
-                    void clearLibrary()
+                      if (ok) await clearLibrary()
+                    })()
                   }}
                   disabled={library.size === 0}
                   title="Forget every scanned file. Your media files are not touched."
@@ -1592,20 +1609,26 @@ export default function App(): React.JSX.Element {
                 try {
                   const { count, bytes } = await window.videofilefixer.backups.summary(libraryRoots)
                   if (count === 0) {
-                    window.alert('There are no backups under the scanned folders.')
+                    await window.videofilefixer.dialog.say('There are no backups under the scanned folders.')
                     return
                   }
-                  const ok = window.confirm(
+                  // Awaited, like every other question here. Unawaited, this
+                  // guard let through every answer including No, and what it
+                  // was guarding is the permanent removal of the originals.
+                  const ok = await window.videofilefixer.dialog.confirm(
                     `Remove ${count} backup${count === 1 ? '' : 's'} (${formatBytes(bytes)})?\n\n` +
                       'These are the originals Video File Fixer kept when it replaced a file. The repaired files are ' +
                       'not touched. Instant (cloned) backups share their data with the file, so removing them ' +
-                      'frees less space than their size suggests.'
+                      'frees less space than their size suggests.',
+                    'Remove the backups?'
                   )
                   if (!ok) return
                   const { removed } = await window.videofilefixer.backups.removeAll(libraryRoots)
-                  window.alert(`Removed ${removed} backup${removed === 1 ? '' : 's'}.`)
+                  await window.videofilefixer.dialog.say(`Removed ${removed} backup${removed === 1 ? '' : 's'}.`)
                 } catch (error) {
-                  window.alert(`Could not remove the backups: ${error instanceof Error ? error.message : String(error)}`)
+                  await window.videofilefixer.dialog.say(
+                    `Could not remove the backups: ${error instanceof Error ? error.message : String(error)}`
+                  )
                 } finally {
                   setRemovingBackups(false)
                 }

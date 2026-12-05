@@ -45,13 +45,19 @@ const CONTAINER_EXTENSIONS: Record<'mp4' | 'mkv', string[]> = {
   mkv: ['.mkv']
 }
 
-function extensionFor(
-  sourcePath: string,
+/**
+ * The extension a repaired file gets, from the one it has.
+ *
+ * Split out from `extensionFor` so the rule can be asked without a host: the
+ * check that notices a file is misnamed runs during analysis, where there is
+ * no machine to ask about paths, and two copies of this rule would be two
+ * answers to "what will this file be called".
+ */
+export function extensionForName(
+  written: string,
   targetContainer: 'mp4' | 'mkv',
-  settings: AppSettings,
-  host: RepairHost
+  settings: AppSettings
 ): string {
-  const written = host.paths.extname(sourcePath)
   const current = written.toLowerCase()
 
   // Asked for one of the two by name, every MP4 gets it — which is how a
@@ -61,6 +67,15 @@ function extensionFor(
   }
 
   return CONTAINER_EXTENSIONS[targetContainer].includes(current) ? written : `.${targetContainer}`
+}
+
+function extensionFor(
+  sourcePath: string,
+  targetContainer: 'mp4' | 'mkv',
+  settings: AppSettings,
+  host: RepairHost
+): string {
+  return extensionForName(host.paths.extname(sourcePath), targetContainer, settings)
 }
 
 /**

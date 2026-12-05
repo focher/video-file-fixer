@@ -21,7 +21,7 @@ import { buildAboutText } from './about.js'
 import { blockedReasons } from './plex/blocked.js'
 import { copyBackWidth } from './plex/copy-back.js'
 import { explainProblem, nameFor, templateFor } from './plex/naming.js'
-import { tagsOf } from './plex/metadata.js'
+import { episodeNumberFrom, tagsOf } from './plex/metadata.js'
 import { diagnoseMetrics, formatBytes, formatMs, metricsLines, phase, summarizeMetrics } from './metrics.js'
 import { traceReport, traceTotals } from './trace.js'
 
@@ -38,6 +38,13 @@ export interface ReportContext {
   environment?: EnvironmentInfo
   appVersion?: string
   platform?: string
+  /**
+   * The settings the job ran under, for the naming section.
+   *
+   * Optional, like the rest: a report without them simply leaves that section
+   * out rather than guessing at a pattern.
+   */
+  settings?: AppSettings
 }
 
 function section(title: string): string {
@@ -155,9 +162,32 @@ function describeTags(result: AnalysisResult): string[] {
   const entries = Object.entries(result.file.tags)
   if (entries.length === 0) return ['(none)']
   const width = Math.max(...entries.map(([key]) => key.length))
-  return entries
+  const lines = entries
     .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([key, value]) => `${key.padEnd(width)}  ${value}`)
+
+  /*
+   * Which tag the episode number came out of.
+   *
+   * The one field here that is genuinely ambiguous. An MP4 keeps the number
+   * in `tves` (`episode_sort`) and a free-form ID in `tven` (`episode_id`),
+   * and a production code sitting in the second looks exactly like an episode
+   * number until you know which one you are reading — so a file named S2E202
+   * gives no way to tell whether the tag said so or something read it wrong.
+   */
+  const episode = episodeNumberFrom(tagsOf(result.file))
+  if (episode.from !== 'nothing') {
+    lines.push(
+      '',
+      `→ episode number read as ${episode.value}, from ${episode.from}` +
+        (episode.from === 'episode_id'
+          ? '\n  This file has no episode_sort, so its episode_id is being trusted as the number. Where a\n' +
+            '  tagger has put a production code there — often the season and episode run together, like 202\n' +
+            '  for season 2 episode 2 — that is what a naming pattern will write.'
+          : '')
+    )
+  }
+  return lines
 }
 
 /**
@@ -354,6 +384,24 @@ export function buildJobReport(context: ReportContext): string {
   }
 
   if (result) out.push(...describeAnalysis(result))
+
+  /*
+   * What the file says about itself, and what the pattern makes of it.
+   *
+   * The row report has carried both for a while; this one did not, and the
+   * gap cost two rounds of guessing at a file that was being renamed from a
+   * production code. A job report is what somebody sends when a repair went
+   * wrong, and a rename is part of a repair — so the fields the rename is
+   * decided from belong in it.
+   */
+  if (result) {
+    out.push(section('Tags the file carries'))
+    out.push(...describeTags(result))
+  }
+  if (result && context.settings) {
+    out.push(section('Naming'))
+    out.push(...describeNaming(result, context.settings))
+  }
 
   if (job.command) {
     out.push(section('Command'))

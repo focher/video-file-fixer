@@ -78,11 +78,30 @@ const NUMBERED = new Set(['season_number', 'episode_id', 'episode_sort'])
  * then it is only believed when it is a plain number.
  */
 export function episodeNumberOf(tags: Record<string, string>): string {
+  return episodeNumberFrom(tags).value
+}
+
+/** Which tag the number came out of, so a report can say. */
+export interface EpisodeNumber {
+  /** The number, or empty when nothing stated one. */
+  value: string
+  from: 'episode_sort' | 'episode_id' | 'nothing'
+}
+
+/**
+ * The same answer, with its provenance.
+ *
+ * Worth carrying because the two tags disagree so often and the difference is
+ * invisible in the result: "episode 202" looks like a number somebody meant
+ * either way, and only knowing which field it came out of says whether it is
+ * the episode or a production code.
+ */
+export function episodeNumberFrom(tags: Record<string, string>): EpisodeNumber {
   const read = (key: string): string => bareNumber((tags[key] ?? '').trim())
   const sorted = read('episode_sort')
-  if (sorted !== '') return sorted
+  if (sorted !== '') return { value: sorted, from: 'episode_sort' }
   const id = read('episode_id')
-  return /^\d+$/.test(id) ? id : ''
+  return /^\d+$/.test(id) ? { value: id, from: 'episode_id' } : { value: '', from: 'nothing' }
 }
 
 /**

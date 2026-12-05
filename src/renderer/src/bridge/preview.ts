@@ -686,6 +686,13 @@ export function installPreviewBridge(): void {
       removeAll: async (): Promise<{ removed: number }> => ({ removed: 3 })
     },
     dialog: {
+      /*
+       * The browser's own dialogs, which here really are synchronous and
+       * really do block — so the harness shows the question being asked and
+       * answered, which is the part worth reviewing.
+       */
+      confirm: async (text: string): Promise<boolean> => window.confirm(text),
+      say: async (text: string): Promise<void> => window.alert(text),
       pickPaths: async (): Promise<string[]> => ['/library/Movies'],
       pickFolders: async (): Promise<string[]> => ['/library/Movies'],
       pickDirectory: async (): Promise<undefined> => undefined,

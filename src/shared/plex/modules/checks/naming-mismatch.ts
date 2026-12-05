@@ -1,0 +1,105 @@
+/**
+ * A file whose name is not the one the Output pattern asks for.
+ *
+ * This is the only check about the file rather than what is inside it, and it
+ * exists because the repair that fixes it was already there and unreachable.
+ * A repair run against a file with nothing else wrong has always renamed it to
+ * match the pattern — not a byte is copied, the name is simply changed — but
+ * nothing ever *said* so, so such a file sat in Passed, nobody had a reason to
+ * queue it, and the rename never happened. The capability was complete except
+ * for anybody being told about it.
+ *
+ * Only where a rename would actually happen:
+ *
+ *   - A pattern has to be set. Empty is the default, and it means "leave names
+ *     alone" rather than "every file is wrongly named".
+ *   - The pattern has to be fillable from what the file says. A file that has
+ *     nothing for {title} keeps its name — see `nameFor` — so there is nothing
+ *     to report and nothing to offer.
+ *   - Repaired files have to be replacing their originals. Writing beside the
+ *     original or into another folder leaves the original's name alone by
+ *     design; the *new* file gets the pattern's name. Reporting the source as
+ *     wrongly named there would be offering a repair that does not rename it,
+ *     and the only way to get the name would be a full copy of the film to a
+ *     second file, which is not what anybody meant by "rename".
+ *
+ * The extension counts as part of the name. Writing an MP4 as `.m4v` is the
+ * same rename by the same rules, and the runner performs it in the same step.
+ */
+
+import type { CheckModule } from '../framework.js'
+import { explainProblem, nameFor, templateFor } from '../../naming.js'
+import { tagsOf } from '../../metadata.js'
+import { extensionForName } from '../../output.js'
+
+export const namingMismatch: CheckModule = {
+  id: 'check.naming-mismatch',
+  title: 'Name does not match the pattern',
+  summary: 'Files whose names do not match the Output naming pattern',
+  whatItDoes:
+    'Reports a file whose name is not the one your naming pattern asks for, so it can be put right. The fix ' +
+    'is a rename and nothing else: no part of the file is read, copied or rewritten, and it takes no longer ' +
+    'than renaming it in Finder or Explorer would.',
+  howItWorks:
+    'The pattern under Settings → Output is filled in from what the file says about itself — its title, its ' +
+    'series, its season and episode — and the result is compared with the name the file has. It is raised ' +
+    'only when there is a pattern to compare against, when every field in it has something behind it, and ' +
+    'when repaired files are set to replace their originals, which is the one arrangement where a repair ' +
+    'renames the file you already have rather than writing a second one.',
+  ifDisabled:
+    'Files keep whatever names they have, and are reported as having nothing to do. A repair run for some ' +
+    'other reason still renames them.',
+  raises: ['naming-mismatch'],
+
+  run({ file, settings, state }) {
+    if (settings.outputPlacement !== 'in-place') return {}
+
+    const tags = tagsOf(file)
+    const template = templateFor(
+      { movie: settings.movieTemplate, episode: settings.episodeTemplate },
+      tags,
+      file.fileName
+    )
+    if (template.trim() === '') return {}
+
+    const dot = file.fileName.lastIndexOf('.')
+    const extension = dot > 0 ? file.fileName.slice(dot) : ''
+    const stem = dot > 0 ? file.fileName.slice(0, dot) : file.fileName
+    /*
+     * A pattern that cannot be filled in is not a complaint about the stem —
+     * `nameFor` hands back the name the file had and says why — but it is not
+     * a reason to say nothing either. The extension is part of the name, and
+     * a file whose stem has to stay as it is can still be the wrong kind of
+     * MP4. What decides this is the comparison below: anything that comes out
+     * the same as the name on disk is not a rename, whatever the reason.
+     */
+    const named = nameFor(template, tags, stem)
+
+    // `state.targetContainer` rather than the setting: a file whose container
+    // is staying as it is keeps its own, and one that is being rewrapped is
+    // named for what it is about to become. This module runs after the
+    // container checks have settled it.
+    const wanted = `${named.stem}${extensionForName(extension, state.targetContainer, settings)}`
+    if (wanted === file.fileName) return {}
+
+    return {
+      signals: { rename: { from: file.fileName, to: wanted } },
+      findings: [
+        {
+          code: 'naming-mismatch',
+          severity: 'warning',
+          remedy: 'lossless',
+          title: named.problem ? 'Extension does not match your settings' : 'Name does not match your pattern',
+          detail:
+            (named.problem
+              ? `This file would be written as “${wanted}”. ${explainProblem(named.problem)} ` +
+                'The extension is settled separately, under Output, and that is what differs here. '
+              : `Your pattern would call this file “${wanted}”. `) +
+            'Renaming costs nothing — no part of the file is read or written, only its name changes — and ' +
+            'it is what Plex matches on, so a file named the way you asked is one Plex identifies without ' +
+            'being told.'
+        }
+      ]
+    }
+  }
+}

@@ -1934,7 +1934,10 @@ function TranscodingSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
-      <Field label="Video codec" hint="H.264 plays everywhere; HEVC halves the file size on modern clients.">
+      <Field
+        label="Video codec"
+        hint="HEVC is about half the size at the same quality and is what every current client plays. Choose H.264 if anything on your network is old enough to need it."
+      >
         <select
           value={settings.transcodeVideoCodec}
           onChange={(event) => set({ transcodeVideoCodec: event.target.value as 'h264' | 'hevc' })}

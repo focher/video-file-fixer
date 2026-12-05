@@ -144,11 +144,35 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     return started
   }
 
+  /**
+   * A transport that throws is a service that did not answer.
+   *
+   * Everything else here reports a refusal by returning one, and every caller
+   * is written against that. A `fetch` that rejects instead went straight
+   * past all of it: the bulk screen showed the raw exception, and the
+   * one-file screen — which awaits this without a catch — simply sat on
+   * "Looking…" for ever, because the state it was waiting for was never set.
+   *
+   * That is not a hypothetical. `net_fetch` grew a required argument and two
+   * of its three callers were not updated, so every lookup rejected before
+   * reaching the network, and the only visible symptom on one screen was
+   * nothing happening at all.
+   */
+  async function perform(request: HttpRequest, name: string): Promise<HttpReply | ProviderProblem> {
+    try {
+      return await fetch(request)
+    } catch (error) {
+      return { problem: `${name} could not be reached: ${error instanceof Error ? error.message : String(error)}` }
+    }
+  }
+
   async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | ProviderProblem> {
     const credential = credentialFor(provider, settings)
     const request = provider.search(query, credential)
     if (isProblem(request)) return request
-    const matches = provider.readSearch(await fetch(request), query)
+    const reply = await perform(request, provider.name)
+    if (isProblem(reply)) return reply
+    const matches = provider.readSearch(reply, query)
     if (isProblem(matches)) return matches
     return { provider, matches }
   }
@@ -203,7 +227,9 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
 
     const request = provider.details(match, credentialFor(provider, settings))
     if (isProblem(request)) return request
-    return provider.readDetails(await fetch(request), match)
+    const reply = await perform(request, provider.name)
+    if (isProblem(reply)) return reply
+    return provider.readDetails(reply, match)
   }
 
   /**
@@ -253,7 +279,9 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       const request = rescanRequest(provider.id, credential, id)
       if (isProblem(request)) return request
 
-      const started = readRescan(await net.fetch(request), provider.id)
+      const reply = await perform(request, provider.name)
+      if (isProblem(reply)) return reply
+      const started = readRescan(reply, provider.id)
       if (isProblem(started)) return started
       return { service: provider.id, name: provider.name, title: match.title }
     }

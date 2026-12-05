@@ -54,7 +54,20 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   hardwareEncoder: 'auto',
   videoQuality: 21,
-  transcodeVideoCodec: 'h264',
+  /*
+   * HEVC, which is the point of re-encoding at all.
+   *
+   * A re-encode is the one repair that costs hours and loses a generation of
+   * quality, so it is worth getting something back for it: HEVC is roughly
+   * half the size of H.264 at the same quality, and the files this app
+   * re-encodes are the large ones. Every encoder it offers can produce it —
+   * NVENC, VideoToolbox, QSV and AMF all have an HEVC path — and `allowHevc`
+   * ships on, so the result is not then reported as a problem by the rules
+   * that look at it afterwards.
+   *
+   * H.264 is still a click away for a fleet with something old in it.
+   */
+  transcodeVideoCodec: 'hevc',
   aacBitratePerChannel: 96,
   concurrency: 2,
 

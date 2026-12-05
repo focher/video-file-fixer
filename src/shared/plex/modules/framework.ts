@@ -155,6 +155,15 @@ export interface ScanState {
   /** What rules the user wrote have asked for. */
   userRequests: UserRequest[]
 
+  /**
+   * The name the Output pattern asks for, when the file does not have it.
+   *
+   * Worked out once, by the check, and handed to the repair that acts on it —
+   * rather than each of them calling the naming rules and risking two answers
+   * to one question.
+   */
+  rename?: { from: string; to: string }
+
   /** Language tags and default/forced flags to write. */
   trackChanges: TrackPlanChange[]
   /** The audio track chosen to be the default. */
@@ -210,6 +219,8 @@ export interface ScanSignals {
   videoLanguage?: string
   firstAudioIndex?: number
   firstSubtitleIndex?: number
+  /** The name the Output pattern asks for, when the file does not have it. */
+  rename?: { from: string; to: string }
 }
 
 /**
@@ -307,6 +318,7 @@ export interface PlanFragment {
   dolbyVision7To81?: DolbyVision7Spec
   resyncSubtitles?: RepairPlan['resyncSubtitles']
   videoLevel?: number
+  rename?: RepairPlan['rename']
 }
 
 export interface RepairResult {
@@ -395,6 +407,7 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
   const next: ScanState = { ...state }
 
   if (signals.targetContainer) next.targetContainer = signals.targetContainer
+  if (signals.rename) next.rename = signals.rename
   if (signals.containerChange) next.containerChange = true
   if (signals.needsTranscode) next.needsTranscode = true
   if (signals.needsDeinterlace) next.needsDeinterlace = true

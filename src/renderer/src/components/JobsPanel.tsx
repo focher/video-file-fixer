@@ -332,9 +332,12 @@ export default function JobsPanel({
         result: resultsByPath.get(job.sourcePath),
         environment,
         appVersion,
-        platform
+        platform,
+        // For the naming section: a rename is part of a repair, so what the
+        // pattern made of this file belongs in the report about it.
+        settings
       }),
-    [resultsByPath, environment, appVersion, platform]
+    [resultsByPath, environment, appVersion, platform, settings]
   )
 
   /** Everything about this session at once: build, settings, and every measured repair. */

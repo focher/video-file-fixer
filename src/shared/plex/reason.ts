@@ -84,12 +84,20 @@ export function summarizeReason(result: AnalysisResult): ReasonSummary {
   // clear is advisory; neither is a file anyone has to go and fix.
   const blocking = blockingFindings(result)
 
+  /*
+   * A rename is work, even where the plan is otherwise empty.
+   *
+   * `strategy === 'none'` used to be enough to call a file fine. A file whose
+   * only fault is its name has an empty plan and a rename waiting, and
+   * calling that "nothing to do" beside a Fixable badge is the same
+   * contradiction as telling a blocked file it is fine.
+   */
   const tone: ReasonTone =
     blocking.length > 0
       ? 'manual'
       : plan.requiresTranscode
         ? 'transcode'
-        : plan.strategy === 'none'
+        : plan.strategy === 'none' && !plan.rename
           ? 'ok'
           : 'fix'
 
@@ -116,6 +124,9 @@ function outcomeFor(tone: ReasonTone, result: AnalysisResult): string {
   if (tone === 'manual') return 'no automatic fix'
   if (tone === 'transcode') return 'needs Force transcode'
   if (tone === 'ok') return 'nothing to do'
+  // Said in the words of what it costs: nothing is copied, so calling it a
+  // remux would overstate it by the whole size of the file.
+  if (result.plan.strategy === 'none') return 'renamed'
   return result.plan.strategy === 'transcode-audio' ? 'fixed by remux + AAC' : 'fixed by remux'
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
-import type { EncoderCapabilities } from '@shared/types.js'
+import type { AppSettings, EncoderCapabilities } from '@shared/types.js'
 import {
   buildRepairCommand,
   buildSubtitleMuxCommand,
@@ -274,6 +274,13 @@ describe('buildRepairCommand — companion audio', () => {
 })
 
 describe('buildRepairCommand — video re-encode', () => {
+  /*
+   * These are about which encoder is picked and how it is driven, not about
+   * which codec the app defaults to — so they name the codec rather than
+   * leaning on the default, which has since become HEVC.
+   */
+  const h264: AppSettings = { ...DEFAULT_SETTINGS, transcodeVideoCodec: 'h264' }
+
   const nvidia: EncoderCapabilities = {
     platform: 'win32',
     available: ['h264_nvenc', 'hevc_nvenc'],
@@ -296,11 +303,11 @@ describe('buildRepairCommand — video re-encode', () => {
   it('uses NVENC with constant-quality VBR when it is available', () => {
     const result = analyzeFile(
       mkv([video({ language: 'eng', profile: 'High 10', pixFmt: 'yuv420p10le', bitDepth: 10 }), mainAudio({ index: 1 })]),
-      DEFAULT_SETTINGS
+      h264
     )
     const { args, encoderLabel } = buildRepairCommand({
       result,
-      settings: DEFAULT_SETTINGS,
+      settings: h264,
       caps: nvidia,
       outputPath: OUT
     })
@@ -317,11 +324,11 @@ describe('buildRepairCommand — video re-encode', () => {
   it('falls back to libx264 when no hardware encoder is usable', () => {
     const result = analyzeFile(
       mkv([video({ language: 'eng', profile: 'High 10', bitDepth: 10 }), mainAudio({ index: 1 })]),
-      DEFAULT_SETTINGS
+      h264
     )
-    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+    const { args } = buildRepairCommand({ result, settings: h264, outputPath: OUT })
     expect(valueAfter(args, '-c:v:0')).toBe('libx264')
-    expect(valueAfter(args, '-crf:v:0')).toBe(String(DEFAULT_SETTINGS.videoQuality))
+    expect(valueAfter(args, '-crf:v:0')).toBe(String(h264.videoQuality))
   })
 
   it('deinterlaces and downscales in one filter chain', () => {
@@ -354,10 +361,10 @@ describe('buildRepairCommand — video re-encode', () => {
         coverArt({ index: 2 }),
         coverArt({ index: 3 })
       ]),
-      DEFAULT_SETTINGS
+      h264
     )
     for (const caps of [undefined, nvidia, ...hardware]) {
-      const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, caps, outputPath: OUT })
+      const { args } = buildRepairCommand({ result, settings: h264, caps, outputPath: OUT })
       expect(result.plan.videoTranscode).toBeDefined()
       expect(valueAfter(args, '-profile:v:0')).toBe('high')
       // Every option after the encoder is chosen names the real track, until

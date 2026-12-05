@@ -294,3 +294,32 @@ describe('a repair that is switched off', () => {
     expect(off.plan.unresolved.map((f) => f.code)).toContain('default-audio-missing')
   })
 })
+
+/**
+ * What a re-encode produces when nobody has said.
+ *
+ * A re-encode is the one repair that costs hours and loses a generation of
+ * quality, so it should buy something: HEVC is about half the size of H.264
+ * at the same quality, and the files this app re-encodes are the large ones.
+ * Every encoder it can use has an HEVC path, and `allowHevc` ships on, so the
+ * result is not then reported as a problem by the rules that read it back.
+ */
+describe('the default video codec', () => {
+  it('is HEVC', () => {
+    expect(DEFAULT_SETTINGS.transcodeVideoCodec).toBe('hevc')
+  })
+
+  it('is not then flagged by the rules that look at the result', () => {
+    // A re-encode that produced a file the next scan calls a problem would be
+    // a repair that creates work.
+    expect(DEFAULT_SETTINGS.allowHevc).toBe(true)
+  })
+
+  it('is what a file needing a re-encode is planned as', () => {
+    const result = analyzeFile(
+      mkv([video({ language: 'eng', profile: 'High 10', pixFmt: 'yuv420p10le', bitDepth: 10 }), mainAudio({ index: 1 })]),
+      DEFAULT_SETTINGS
+    )
+    expect(result.plan.videoTranscode?.codec).toBe('hevc')
+  })
+})
