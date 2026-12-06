@@ -183,6 +183,7 @@ export default function App(): React.JSX.Element {
   const [dragging, setDragging] = useState(false)
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   const [removingBackups, setRemovingBackups] = useState(false)
+  const [removingDuplicates, setRemovingDuplicates] = useState(false)
   // Leftover repair temporaries the last scan removed, for a line of feedback.
   const [cleaned, setCleaned] = useState<{ path: string; bytes: number }[]>([])
   /**
@@ -1640,6 +1641,7 @@ export default function App(): React.JSX.Element {
             }}
             canRemoveBackups={libraryRoots.length > 0}
             removingBackups={removingBackups}
+            removingDuplicates={removingDuplicates}
             onRemoveAllBackups={() => {
               void (async () => {
                 setRemovingBackups(true)
@@ -1693,6 +1695,74 @@ export default function App(): React.JSX.Element {
                   )
                 } finally {
                   setRemovingBackups(false)
+                }
+              })()
+            }}
+            onRemoveDuplicates={() => {
+              void (async () => {
+                setRemovingDuplicates(true)
+                try {
+                  const { count, bytes } = await window.videofilefixer.duplicates.summary(libraryRoots)
+                  if (count === 0) {
+                    await window.videofilefixer.dialog.say(
+                      'No film under the scanned folders has a second copy sitting beside it.'
+                    )
+                    return
+                  }
+                  /*
+                   * Worded apart from the backups question on purpose. These
+                   * files are in the library folder, under the film's own
+                   * name, and anybody looking at the folder would call them
+                   * films rather than backups — so the question says what is
+                   * being deleted rather than leaning on the word "extra".
+                   */
+                  const ok = await window.videofilefixer.dialog.confirm(
+                    `Remove ${count} duplicate cop${count === 1 ? 'y' : 'ies'} (${formatBytes(bytes)})?\n\n` +
+                      'These are films that appear twice in the same folder under the same name — ' +
+                      '"Film (2)" beside "Film". One copy of each is kept: the plainly named one, and the ' +
+                      'larger where the name does not decide it.\n\n' +
+                      'The copy being kept is read back before anything is removed, and a copy that differs ' +
+                      'from it by more than a tenth is left alone, because then the two are not the same ' +
+                      'recording and no rule here can say which one you want.',
+                    'Remove the duplicate copies?'
+                  )
+                  if (!ok) return
+                  const { removed, bytes: freed, kept, reasons, paths } =
+                    await window.videofilefixer.duplicates.removeExtras(libraryRoots)
+                  /*
+                   * These were library files a moment ago, so they are rows in
+                   * the list and records in its store. Dropped here rather
+                   * than left to the next scan: a row pointing at a file that
+                   * no longer exists is offered for repair like any other, and
+                   * the failure it produces says nothing about why.
+                   */
+                  if (paths.length > 0) {
+                    setLibrary((previous) => {
+                      const next = new Map(previous)
+                      for (const path of paths) next.delete(path)
+                      return next
+                    })
+                    void writeLibrary([], paths).catch((error: unknown) =>
+                      console.error('Could not forget the duplicates that were removed', error)
+                    )
+                  }
+                  const summary =
+                    `Removed ${removed} cop${removed === 1 ? 'y' : 'ies'}` +
+                    (removed > 0 ? ` (${formatBytes(freed)})` : '') +
+                    '.'
+                  const held =
+                    kept > 0
+                      ? `\n\nKept ${kept} because the two copies could not be told apart safely:\n\n` +
+                        reasons.slice(0, 5).join('\n\n') +
+                        (reasons.length > 5 ? `\n\n…and ${reasons.length - 5} more, in the trace.` : '')
+                      : ''
+                  await window.videofilefixer.dialog.say(summary + held)
+                } catch (error) {
+                  await window.videofilefixer.dialog.say(
+                    `Could not remove the duplicates: ${error instanceof Error ? error.message : String(error)}`
+                  )
+                } finally {
+                  setRemovingDuplicates(false)
                 }
               })()
             }}

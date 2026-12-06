@@ -34,6 +34,37 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.5.8',
+    headline:
+      'A film that ended up in its folder twice can be cleared out, and a folder holding two copies no '
+      + 'longer stops its backups being removed.',
+    changes: [
+      {
+        title: 'Duplicate copies in the library folder can be removed',
+        body:
+          'The same loop that filled the backup folders left copies in the library folder itself \u2014 '
+          + '“Film (3)” sitting beside “Film”, the full size of the film, shown by Plex as a second '
+          + 'version and cleaned up by nothing. Settings has a new button for them. One copy of each film '
+          + 'is kept: the plainly named one, and the larger where the name does not decide it. It is read '
+          + 'back by ffprobe before anything beside it is removed, and a copy differing from it by more '
+          + 'than a tenth is left alone — at that distance one of the two has been re-encoded or left '
+          + 'half written, and no rule here can say which one you want. It is a separate button from '
+          + 'Remove all backups because these are files in the library proper.'
+      },
+      {
+        title: 'A folder holding the film twice no longer keeps its backups forever',
+        body:
+          'Deciding whether a backup can go means finding the film it was taken from. Two files answering '
+          + 'to one name used to read as an ambiguity about which film it was, so every backup in that '
+          + 'folder was kept — and those were exactly the folders with the most to clear. Copies of one '
+          + 'film are now treated as what they are: one of them is picked to vouch for the film, the '
+          + 'plainly named one unless it is a stub and the other is whole. Where nothing but size '
+          + 'connects two files, as in a season folder full of episodes within a few per cent of each '
+          + 'other, guessing is still refused.'
+      }
+    ]
+  },
+  {
     version: '0.5.7',
     headline:
       'Backup folders left by older builds are recognised at last, and no backup is removed until the film it was taken from has been found and read back.',

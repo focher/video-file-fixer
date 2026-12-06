@@ -32,6 +32,7 @@ import { loadLibrary } from '../library.js'
 import { RepairRunner, type CopyBackReport } from '@shared/plex/runner.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
+import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
 import { repairModeFor } from '@shared/mode.js'
 import { withOutput } from '@shared/plex/destination.js'
 import { IntakeRun } from '@shared/intake/run.js'
@@ -1207,6 +1208,27 @@ function buildApi() {
         const ready = await toolchain()
         if ('problem' in ready) throw new Error(ready.problem)
         return backups.removeAll(roots, ready.host, backupGuard(ready))
+      }
+    },
+    /*
+     * The other kind of extra copy: not a backup the app kept, but a second
+     * copy of a film sitting in the library folder itself. Kept apart from
+     * `backups` deliberately — removing one of these deletes a file out of the
+     * library proper, which is a different thing to agree to.
+     */
+    duplicates: {
+      summary: async (roots: string[]): Promise<{ count: number; bytes: number }> => {
+        const ready = await toolchain()
+        if ('problem' in ready) throw new Error(ready.problem)
+        const { count, bytes } = await findDuplicates(roots, ready.host, ready.settings.mediaExtensions)
+        return { count, bytes }
+      },
+      removeExtras: async (
+        roots: string[]
+      ): Promise<{ removed: number; bytes: number; kept: number; reasons: string[]; paths: string[] }> => {
+        const ready = await toolchain()
+        if ('problem' in ready) throw new Error(ready.problem)
+        return removeDuplicates(roots, ready.host, backupGuard(ready))
       }
     },
     jobs: {

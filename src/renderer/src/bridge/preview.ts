@@ -685,6 +685,28 @@ export function installPreviewBridge(): void {
       summary: async (): Promise<{ count: number; bytes: number }> => ({ count: 3, bytes: 24_000_000_000 }),
       removeAll: async (): Promise<{ removed: number }> => ({ removed: 3 })
     },
+    duplicates: {
+      summary: async (): Promise<{ count: number; bytes: number }> => ({ count: 2, bytes: 19_600_000_000 }),
+      // One of the two kept, so the harness shows the message that matters:
+      // the one explaining why a copy somebody asked about is still there.
+      removeExtras: async (): Promise<{
+        removed: number
+        bytes: number
+        kept: number
+        reasons: string[]
+        paths: string[]
+      }> => ({
+        removed: 1,
+        bytes: 6_030_000_000,
+        kept: 1,
+        paths: ['/library/Movies/Dear Comrades! (2020)/Dear Comrades! (2020-09-14) (3).m4v'],
+        reasons: [
+          '/library/Movies/Father Figures (2017)/Father Figures (2017-12-21) (3).m4v: ' +
+            'Father Figures (2017-12-21).m4v differs from it by more than 10%, so one of the two has been ' +
+            're-encoded or left half written and they are not the same copy'
+        ]
+      })
+    },
     dialog: {
       /*
        * The browser's own dialogs, which here really are synchronous and

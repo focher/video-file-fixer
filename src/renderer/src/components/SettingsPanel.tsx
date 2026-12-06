@@ -146,8 +146,10 @@ export interface SettingsPanelProps {
   onRefreshEnvironment: () => void
   /** Find every backup under the library, confirm, and remove them. */
   onRemoveAllBackups: () => void
+  onRemoveDuplicates: () => void
   /** A backup search or removal is under way. */
   removingBackups?: boolean
+  removingDuplicates?: boolean
   /** False when there is no library to look in. */
   canRemoveBackups: boolean
   /**
@@ -1706,6 +1708,19 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
           disabled={!props.canRemoveBackups || props.removingBackups}
         >
           {props.removingBackups ? 'Working…' : 'Remove all backups…'}
+        </button>
+      </Field>
+
+      <Field
+        label="Duplicate copies"
+        hint="A second copy of a film in the library folder itself — Film (2) beside Film. The copy that stays is read back first."
+      >
+        <button
+          className="danger"
+          onClick={props.onRemoveDuplicates}
+          disabled={!props.canRemoveBackups || props.removingDuplicates}
+        >
+          {props.removingDuplicates ? 'Working…' : 'Remove duplicate copies…'}
         </button>
       </Field>
 

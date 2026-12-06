@@ -17,7 +17,9 @@ import {
   canRemoveBackup,
   closeEnough,
   comparableStem,
+  hasCounter,
   libraryFolderOf,
+  preferredCopy,
   SIZE_TOLERANCE,
   type BackupGuard
 } from '@shared/plex/backup-guard.js'
@@ -308,5 +310,84 @@ describe('a backup in a folder full of other films', () => {
     )
     expect(verdict.removable).toBe(false)
     expect(verdict).toMatchObject({ why: expect.stringContaining('more than one') })
+  })
+})
+
+/**
+ * The library folder itself can hold the film twice.
+ *
+ * The same loop that filled the backup folders left `Film (3)` beside `Film`
+ * in eighteen folders of the library this was written against. Two files
+ * answering to one name are copies of one film, not two different films, so
+ * this is not the ambiguity the season-folder case refuses — and treating it
+ * as one meant the backups in exactly those folders could never be cleared.
+ */
+describe('a backup whose film is in the library folder twice', () => {
+  const twice = (plainBytes: number, counterBytes: number): RepairHost =>
+    host({
+      '/Movies': [dir('Blonde (2022)')],
+      [BLONDE]: [
+        dir('.videofilefixer-backups'),
+        file('Blonde (2022-09-16).m4v', plainBytes),
+        file('Blonde (2022-09-16) (3).m4v', counterBytes)
+      ],
+      [`${BLONDE}/.videofilefixer-backups`]: [file('Blonde (2022-09-16).m4v', SIX_GB)]
+    })
+  const backup = `${BLONDE}/.videofilefixer-backups/Blonde (2022-09-16).m4v`
+
+  it('can go, and is vouched for by the plainly named copy', async () => {
+    const verdict = await canRemoveBackup(backup, twice(SIX_GB, SIX_GB), guard())
+    expect(verdict).toEqual({ removable: true, counterpart: `${BLONDE}/Blonde (2022-09-16).m4v` })
+  })
+
+  /*
+   * Which copy is asked to vouch for the film matters. If the plainly named
+   * one is a repair that stopped, the whole copy beside it is the one that
+   * proves the film survived — and reading the stub instead would keep a
+   * backup that was safe to remove.
+   */
+  it('is vouched for by the whole copy when the plain one is a stub', async () => {
+    const verdict = await canRemoveBackup(backup, twice(48_000, SIX_GB), guard())
+    expect(verdict).toEqual({ removable: true, counterpart: `${BLONDE}/Blonde (2022-09-16) (3).m4v` })
+  })
+
+  it('is kept when neither copy is the right size', async () => {
+    const verdict = await canRemoveBackup(backup, twice(48_000, 51_000), guard())
+    expect(verdict.removable).toBe(false)
+    expect(verdict).toMatchObject({ why: expect.stringContaining('smaller') })
+  })
+
+  it('is kept when the copy vouching for it will not open', async () => {
+    const verdict = await canRemoveBackup(backup, twice(SIX_GB, SIX_GB), guard(async () => false))
+    expect(verdict.removable).toBe(false)
+    expect(verdict).toMatchObject({ why: expect.stringContaining('could not be read') })
+  })
+})
+
+describe('picking between copies of one film', () => {
+  const machine = host({})
+
+  it('knows the counter a second copy carries', () => {
+    expect(hasCounter('Blonde (2022-09-16) (3).m4v', machine)).toBe(true)
+    expect(hasCounter('Blonde (2022-09-16).m4v', machine)).toBe(false)
+  })
+
+  /* A year in the name is not a counter, and a film is not a copy of itself. */
+  it('does not read a year as a counter', () => {
+    expect(hasCounter('Blonde (2022).m4v', machine)).toBe(false)
+  })
+
+  it('takes the plainly named copy first', () => {
+    const picked = preferredCopy([file('Blonde (3).m4v', 9), file('Blonde.m4v', 1)], machine)
+    expect(picked?.name).toBe('Blonde.m4v')
+  })
+
+  it('takes the larger when the name does not decide it', () => {
+    const picked = preferredCopy([file('Blonde (2).m4v', 1), file('Blonde (3).m4v', 9)], machine)
+    expect(picked?.name).toBe('Blonde (3).m4v')
+  })
+
+  it('has no answer for nothing at all', () => {
+    expect(preferredCopy([], machine)).toBeUndefined()
   })
 })
