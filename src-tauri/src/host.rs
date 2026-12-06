@@ -34,8 +34,29 @@ const SKIP_DIRECTORIES: &[&str] = &[
     ".Trashes",
     "$RECYCLE.BIN",
     "System Volume Information",
-    ".videofilefixer-backups",
 ];
+
+/// Whether this is a folder of repair backups, by shape rather than one name.
+///
+/// A backup is the film as it was before a repair. Walking into one lists the
+/// original as a film in its own right — and repairing *that* writes the result
+/// back into the backup folder and moves what was there into another backup
+/// folder nested inside it. Scan again and the result is listed afresh, so it
+/// happens again: `Film (2)`, `Film (3)`, a full-size copy each round and no
+/// progress, because the file being repaired was never a library file.
+///
+/// Matching the one name this build writes was not enough. The app has been
+/// renamed, and every backup folder made before that carries the old name, so
+/// those folders were walked like any other. The shape they all share — hidden,
+/// and named for what they hold — is the test instead. It is deliberately a
+/// little wider than our own folders: anything hidden and named `-backups` is
+/// announcing itself, and walking into it would be wrong whoever made it.
+///
+/// Mirrors `isBackupFolderName` in `@shared/plex/output`.
+fn is_backup_directory(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.starts_with('.') && name.ends_with("-backups")
+}
 
 const DEFAULT_MAX_DEPTH: usize = 24;
 
@@ -426,7 +447,10 @@ fn walk(
         };
 
         if meta.is_dir() {
-            if !recursive || SKIP_DIRECTORIES.contains(&name.as_str()) {
+            if !recursive
+                || SKIP_DIRECTORIES.contains(&name.as_str())
+                || is_backup_directory(&name)
+            {
                 continue;
             }
             // Where this really is, so that arriving by two different routes
@@ -517,6 +541,10 @@ mod tests {
         ));
         std::fs::create_dir_all(root.join("Movies")).unwrap();
         std::fs::create_dir_all(root.join(".videofilefixer-backups")).unwrap();
+        // A backup folder left by a build that called the app something else,
+        // and the nested one a repair of its contents would have created.
+        std::fs::create_dir_all(root.join("Movies/.earlierbuild-backups/.videofilefixer-backups"))
+            .unwrap();
         std::fs::create_dir_all(root.join("@eaDir")).unwrap();
 
         std::fs::write(root.join("Top.mkv"), b"x").unwrap();
@@ -524,6 +552,12 @@ mod tests {
         std::fs::write(root.join("Movies/notes.txt"), b"x").unwrap();
         std::fs::write(root.join("Movies/._Alien.m4v"), b"x").unwrap();
         std::fs::write(root.join(".videofilefixer-backups/Old.mkv"), b"x").unwrap();
+        std::fs::write(root.join("Movies/.earlierbuild-backups/Alien.M4V"), b"x").unwrap();
+        std::fs::write(
+            root.join("Movies/.earlierbuild-backups/.videofilefixer-backups/Alien.M4V"),
+            b"x",
+        )
+        .unwrap();
         std::fs::write(root.join("@eaDir/Thumb.mkv"), b"x").unwrap();
         root
     }
@@ -568,6 +602,40 @@ mod tests {
         let found = walk_of(&root, true);
         assert!(!found.iter().any(|name| name.contains(".videofilefixer-backups")));
         assert!(!found.iter().any(|name| name.contains("@eaDir")));
+    }
+
+    /// The failure this was written for.
+    ///
+    /// A backup folder written by an earlier build carries a different name,
+    /// and matching the one name this build writes walked straight into it.
+    /// The original inside was listed as a film, repairing it wrote the result
+    /// back into that folder, and the round repeated — a full-size copy of the
+    /// film each time and nothing ever fixed.
+    #[test]
+    fn does_not_walk_into_a_backup_folder_an_older_build_named() {
+        let root = tree("older-backups");
+        let found = walk_of(&root, true);
+        assert!(
+            !found.iter().any(|name| name.contains("-backups")),
+            "walked into a backup folder: {found:?}"
+        );
+        // The film beside it is still found; this skips folders, not libraries.
+        assert!(found.contains(&format!("Movies{}Alien.M4V", std::path::MAIN_SEPARATOR)));
+    }
+
+    #[test]
+    fn knows_a_backup_folder_by_its_shape() {
+        assert!(is_backup_directory(".videofilefixer-backups"));
+        assert!(is_backup_directory(".anything-backups"));
+        // A share need not preserve case.
+        assert!(is_backup_directory(".VideoFileFixer-Backups"));
+
+        // Hidden but not backups, and backups but not hidden: neither is ours.
+        assert!(!is_backup_directory(".AppleDouble"));
+        assert!(!is_backup_directory("Movies"));
+        assert!(!is_backup_directory("my-backups"));
+        // Named *after* a backup folder rather than being one.
+        assert!(!is_backup_directory(".videofilefixer-backups-old"));
     }
 
     #[test]

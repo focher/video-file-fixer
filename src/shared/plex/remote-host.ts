@@ -14,10 +14,17 @@
 import type { AppSettings } from '../types.js'
 import type { ExecOptions, HostEntry, HostStat, RepairHost } from '../host.js'
 import { pathsFor } from '../paths.js'
+import { isBackupFolderName } from './output.js'
 import { kindOfFilesystem, parseDf } from './volumes.js'
 import { literalPattern, shellCommand, shellQuote, sshRun, sshSpawn, type SshTarget } from './ssh.js'
 
-/** Directory names that never hold library media (and one of ours). */
+/**
+ * Directory names that never hold library media.
+ *
+ * Backup folders of ours are not on this list because they are not one name:
+ * see `isBackupFolderName`, which recognises them by shape so that one written
+ * by an earlier build is skipped too.
+ */
 const SKIP_DIRECTORIES = new Set([
   '.git',
   'node_modules',
@@ -25,8 +32,7 @@ const SKIP_DIRECTORIES = new Set([
   '.AppleDouble',
   '.Trashes',
   '$RECYCLE.BIN',
-  'System Volume Information',
-  '.videofilefixer-backups'
+  'System Volume Information'
 ])
 
 /** The far end is POSIX whatever this machine is. */
@@ -240,7 +246,8 @@ export function remoteHost(target: SshTarget, local: RepairHost): RepairHost {
           const name = remotePaths.basename(path)
           if (name.startsWith('._')) continue
           if (!wanted.has(remotePaths.extname(path).slice(1).toLowerCase())) continue
-          if (path.split('/').some((part) => SKIP_DIRECTORIES.has(part))) continue
+          const folders = path.split('/').slice(0, -1)
+          if (folders.some((part) => SKIP_DIRECTORIES.has(part) || isBackupFolderName(part))) continue
           found.add(path)
         }
       }

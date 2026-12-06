@@ -32,6 +32,39 @@ function temporaryTag(): string {
 export const BACKUP_DIRECTORY = '.videofilefixer-backups'
 
 /**
+ * A folder that holds backups of ours — by shape, not by one exact name.
+ *
+ * `BACKUP_DIRECTORY` is the name this build writes. It is not the only name on
+ * disk: the app has been renamed, and every backup folder made before that
+ * carries the old name. Matching one literal meant those folders were not
+ * recognised as backup folders at all, which had consequences out of all
+ * proportion to a name.
+ *
+ * What happened to a film repaired under an older build and scanned again
+ * under this one: the old folder was walked like any other, so the original
+ * inside it was listed as a film in its own right. Repairing it put the
+ * repaired copy back into that folder and moved what had been there into a
+ * *new* backup folder nested inside the old one. Scan again and the repaired
+ * copy is listed afresh, so it happens again, and again — `Film (2)`,
+ * `Film (3)` — each round another full-size copy of the film and no progress,
+ * because the thing being repaired was never a library file.
+ *
+ * So the test is the shape every one of these folders has and nothing else in
+ * a library does: hidden, and named for what it holds. Any hidden folder whose
+ * name ends in `-backups` is one of ours, whatever build wrote it and whatever
+ * the app was called at the time. A folder somebody else named that way is
+ * hidden and announces itself as backups, and stepping over it is the right
+ * answer for that too.
+ *
+ * Folded to lower case because a share need not preserve it.
+ */
+const BACKUP_FOLDER = /^\..*-backups$/
+
+export function isBackupFolderName(name: string): boolean {
+  return BACKUP_FOLDER.test(name.toLowerCase())
+}
+
+/**
  * Whether a path lies inside a backup folder of ours.
  *
  * A backup is the file as it was before a repair, kept so the repair can be
@@ -39,13 +72,11 @@ export const BACKUP_DIRECTORY = '.videofilefixer-backups'
  * faults it is reported to have are the very faults that were repaired out of
  * the copy that replaced it, its name is the old name rather than the one the
  * pattern asks for, and repairing it would write a second repaired copy into
- * a folder whose whole purpose is to hold what the repair replaced. Backups
- * taken more than once are named `Film (2).mkv` and so on, which is how a
- * list of them gives itself away.
+ * a folder whose whole purpose is to hold what the repair replaced.
  *
- * The scan already steps over these folders when it walks a disk. This is the
- * other half, for everything that does not arrive by walking: a path handed in
- * as a root, a row saved by a build that did walk them, a file dropped on the
+ * The scan steps over these folders when it walks a disk. This is the other
+ * half, for everything that does not arrive by walking: a path handed in as a
+ * root, a row saved by a build that did walk them, a file dropped on the
  * window. Those routes bypass the walk entirely, and a row that got in by one
  * of them stayed in — "Refresh all" re-scans each row's own path when it has
  * no folder recorded, so the backup kept being found, kept being offered, and
@@ -55,7 +86,7 @@ export const BACKUP_DIRECTORY = '.videofilefixer-backups'
  * Windows client scanning a Linux NAS holds `/` paths, and vice versa.
  */
 export function isInBackupFolder(path: string): boolean {
-  return path.split(/[\\/]/).slice(0, -1).includes(BACKUP_DIRECTORY)
+  return path.split(/[\\/]/).slice(0, -1).some(isBackupFolderName)
 }
 
 /**

@@ -24,6 +24,8 @@ import { parseLaunchArgs } from '@shared/launch.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { ProbeError, probeFile } from '@shared/plex/probe.js'
+import type { BackupGuard } from '@shared/plex/backup-guard.js'
+import type { RepairHost } from '@shared/host.js'
 import { DOLBY_VISION_HDR10_FILTER } from '@shared/plex/rules.js'
 import { runScan, type KnownFile } from '@shared/plex/scan.js'
 import { loadLibrary } from '../library.js'
@@ -204,7 +206,7 @@ async function ensureRunner(): Promise<RepairRunner> {
         // let go of ones that have expired.
         if (job.state === 'done') {
           void backups
-            .prune(ready.host, ready.settings.backupRetentionDays)
+            .prune(ready.host, ready.settings.backupRetentionDays, backupGuard(ready))
             .catch((error: unknown) => console.warn('Could not prune backups', error))
         }
       },
@@ -659,6 +661,31 @@ function applyToRunningQueue(settings: AppSettings): void {
   // Taking effect while the queue runs is the point: the suggestion to change
   // it is offered from the queue, next to the copies it is about.
   runner?.setCopyBackWidth(copyBackWidth(settings))
+}
+
+/**
+ * What a backup is checked against before it is removed.
+ *
+ * Built in one place so the two things that delete backups — the retention
+ * prune and Remove all backups — ask the same question. `validate` is a real
+ * ffprobe read of the film the backup was taken from: a file of the right
+ * length that will not open is the case every cheaper check waves through,
+ * and the one where losing the backup costs the film.
+ */
+function backupGuard(ready: { ffprobePath: string; host: RepairHost; settings: AppSettings }): BackupGuard {
+  return {
+    extensions: ready.settings.mediaExtensions,
+    validate: async (path: string): Promise<boolean> => {
+      try {
+        const probed = await probeFile(path, { ffprobePath: ready.ffprobePath, host: ready.host })
+        // Readable is not enough on its own: ffprobe will happily describe a
+        // container that holds nothing. A film has a video track and a length.
+        return probed.streams.some((stream) => stream.kind === 'video') && (probed.durationSeconds ?? 0) > 0
+      } catch {
+        return false
+      }
+    }
+  }
 }
 
 function buildApi() {
@@ -1174,10 +1201,12 @@ function buildApi() {
         const { files, bytes } = await findBackups(roots, ready.host)
         return { count: files.length, bytes }
       },
-      removeAll: async (roots: string[]): Promise<{ removed: number; bytes: number }> => {
+      removeAll: async (
+        roots: string[]
+      ): Promise<{ removed: number; bytes: number; kept?: number; reasons?: string[] }> => {
         const ready = await toolchain()
         if ('problem' in ready) throw new Error(ready.problem)
-        return backups.removeAll(roots, ready.host)
+        return backups.removeAll(roots, ready.host, backupGuard(ready))
       }
     },
     jobs: {

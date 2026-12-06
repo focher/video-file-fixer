@@ -1656,12 +1656,37 @@ export default function App(): React.JSX.Element {
                     `Remove ${count} backup${count === 1 ? '' : 's'} (${formatBytes(bytes)})?\n\n` +
                       'These are the originals Video File Fixer kept when it replaced a file. The repaired files are ' +
                       'not touched. Instant (cloned) backups share their data with the file, so removing them ' +
-                      'frees less space than their size suggests.',
+                      'frees less space than their size suggests.\n\n' +
+                      'Each backup is only removed once the film it was taken from has been found beside it, ' +
+                      'is within a tenth of its size, and has been read back. Any backup that fails that is ' +
+                      'kept, and said so.',
                     'Remove the backups?'
                   )
                   if (!ok) return
-                  const { removed } = await window.videofilefixer.backups.removeAll(libraryRoots)
-                  await window.videofilefixer.dialog.say(`Removed ${removed} backup${removed === 1 ? '' : 's'}.`)
+                  const { removed, bytes: freed, kept = 0, reasons = [] } =
+                    await window.videofilefixer.backups.removeAll(libraryRoots)
+                  /*
+                   * What was kept is the part worth reading.
+                   *
+                   * "Removed 0 backups" after confirming the removal of six
+                   * hundred reads as a failure, and the reason it is not one —
+                   * the film beside each backup could not be vouched for — is
+                   * the single most important thing the app could say at that
+                   * moment. The first few reasons go in the message; the trace
+                   * has all of them.
+                   */
+                  const summary =
+                    `Removed ${removed} backup${removed === 1 ? '' : 's'}` +
+                    (removed > 0 ? ` (${formatBytes(freed)})` : '') +
+                    '.'
+                  const held =
+                    kept > 0
+                      ? `\n\nKept ${kept} because the film ${kept === 1 ? 'it was' : 'they were'} taken from ` +
+                        'could not be confirmed:\n\n' +
+                        reasons.slice(0, 5).join('\n\n') +
+                        (reasons.length > 5 ? `\n\n…and ${reasons.length - 5} more, in the trace.` : '')
+                      : ''
+                  await window.videofilefixer.dialog.say(summary + held)
                 } catch (error) {
                   await window.videofilefixer.dialog.say(
                     `Could not remove the backups: ${error instanceof Error ? error.message : String(error)}`

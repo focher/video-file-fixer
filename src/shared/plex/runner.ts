@@ -44,6 +44,7 @@ import {
   chooseScratch,
   cloneToBackup,
   discardTemporary,
+  isInBackupFolder,
   promoteFromScratch,
   promoteOutput,
   redirectOutput,
@@ -628,6 +629,46 @@ export class RepairRunner {
     this.jobs.set(id, base)
     // The one line that ties a job id in the rest of the log to a file.
     trace('job', `queued ${result.file.path} (${result.plan.strategy}, mode ${mode})`, { ref: id })
+
+    /*
+     * A backup is never repaired, whoever asked.
+     *
+     * The scan steps over backup folders and will not offer what is in one,
+     * so this should not come up. It is here because of what happened when it
+     * did: a backup folder written by an earlier build was not recognised as
+     * one, the film inside was listed and queued, and repairing it wrote the
+     * result back into that folder and moved what had been there into a new
+     * backup folder nested inside it. Each round left another full-size copy
+     * of the film and fixed nothing, because the file being repaired was not
+     * a library file. One folder held five copies of a six-gigabyte film.
+     *
+     * The scan not offering it is the fix. This is the stop that does not
+     * depend on every route into the queue having remembered.
+     */
+    if (isInBackupFolder(result.file.path)) {
+      const job: Job = {
+        ...base,
+        stage: 'finished',
+        state: 'skipped',
+        outcome: 'blocked',
+        message: 'This is a backup of a repaired file, not a file to repair',
+        log: [
+          ...base.log,
+          {
+            at: Date.now(),
+            level: 'warn',
+            text: 'Skipped: this file is inside a backup folder',
+            detail:
+              'A backup is the file as it was before a repair, kept so the repair can be undone. ' +
+              'Repairing it would write the result back into the backup folder and make a backup of ' +
+              'the backup, which costs the size of the film and fixes nothing.\n\n' +
+              'Remove all backups, under the library, clears these out.'
+          }
+        ]
+      }
+      this.update(job)
+      return job
+    }
 
     if (mode === 'report') {
       const job: Job = {

@@ -34,6 +34,50 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.5.7',
+    headline:
+      'Backup folders left by older builds are recognised at last, and no backup is removed until the film it was taken from has been found and read back.',
+    changes: [
+      {
+        title: 'Backups from older builds are no longer offered as films to repair',
+        body:
+          'A backup folder is hidden and its name ends in “-backups”. Until now only the one name this '
+          + 'build writes was recognised, so a backup folder left by a build from before the app was renamed '
+          + 'was walked like any other folder: the original inside it was listed as a film of its own, and '
+          + 'repairing it wrote the result back into that folder and moved what had been there into a new '
+          + 'backup folder nested inside. The next scan found the result and offered it again — Film (2), '
+          + 'Film (3) — a full-size copy each round and the real film never touched. Backup folders are '
+          + 'now recognised by that shape instead of by one name, so a scan steps over all of them, and a '
+          + 'repair asked for a file inside one refuses it outright.'
+      },
+      {
+        title: 'Nothing is removed until the film is found, sized and read back',
+        body:
+          'Removing a backup is not undoable, and the reason to keep one is that a repair might have gone '
+          + 'wrong — so a date alone is no longer enough to delete it. Before any backup goes, the film '
+          + 'it was taken from has to be in the library folder beside it, within a tenth of its size, and '
+          + 'readable by ffprobe. A film that is the right size and will not open is the case every cheaper '
+          + 'check waves through, and the one where losing the backup loses the film. Anything that fails is '
+          + 'kept and the reason is given. This governs the automatic clear-out as well as the button.'
+      },
+      {
+        title: 'Remove all backups sees what it never could before',
+        body:
+          'It now finds backup folders under any name, and goes down into a backup folder nested inside '
+          + 'another — where, on a library this happened to, most of the wasted space turned out to be. '
+          + 'It reports how much it actually gave back, how many it kept, and why it kept them.'
+      },
+      {
+        title: 'A re-encoded film keeps its backup',
+        body:
+          'A real re-encode makes a much smaller file, which from the outside looks exactly like a repair '
+          + 'that stopped half way through writing. Nothing can tell those apart from size alone, so the '
+          + 'backup is kept and the reason says which it might be. Remuxed files — almost all repairs '
+          + '— are within a tenth of their backups and clear normally.'
+      }
+    ]
+  },
+  {
     version: '0.5.6',
     headline:
       'The window moves on a Mac, the queue starts repairing as files arrive, backups are no longer listed as films to fix, and both naming patterns come set.',

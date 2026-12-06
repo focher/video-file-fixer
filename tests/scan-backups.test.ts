@@ -21,7 +21,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { isInBackupFolder } from '@shared/plex/output.js'
+import { isBackupFolderName, isInBackupFolder } from '@shared/plex/output.js'
 import { runScan } from '@shared/plex/scan.js'
 import { DEFAULT_SETTINGS } from '../src/shared/defaults.js'
 import type { HostStat, ProbeHost } from '../src/shared/host.js'
@@ -105,6 +105,64 @@ describe('recognising a backup', () => {
   it('is not fooled by a name that merely starts the same', () => {
     expect(isInBackupFolder('/media/.videofilefixer-backups-old/Film.mkv')).toBe(false)
     expect(isInBackupFolder('/media/My .videofilefixer-backups/Film.mkv')).toBe(false)
+  })
+})
+
+/**
+ * The failure this was written for, as it was found on a real library.
+ *
+ * `/Movies/Blonde (2022)` held five copies of a six-gigabyte film — thirty-one
+ * gigabytes for one title. The folder that made it is hidden and named
+ * `-backups`, but it was written by a build from before the app was renamed,
+ * so the one name this build matches did not match it. The scan walked in,
+ * listed the original as a film of its own, and a repair wrote the result back
+ * into that folder and moved what had been there into a *new* backup folder
+ * nested inside it. The next scan found the result and did it again:
+ * `Film (2)`, `Film (3)`, a full copy each round, nothing ever fixed.
+ *
+ * So the test is the shape rather than the name. Anything hidden and named
+ * `-backups` is a backup folder, whatever wrote it.
+ */
+describe('a backup folder an earlier build named', () => {
+  const inside = '/Volumes/MEDIA/Movies/Blonde (2022)/.earlierbuild-backups/Blonde (2022-09-16).m4v'
+  const nested =
+    '/Volumes/MEDIA/Movies/Blonde (2022)/.earlierbuild-backups/.videofilefixer-backups/Blonde (2022-09-16) (2).m4v'
+
+  it('is recognised by its shape, not by the name this build writes', () => {
+    expect(isBackupFolderName('.videofilefixer-backups')).toBe(true)
+    expect(isBackupFolderName('.earlierbuild-backups')).toBe(true)
+    // A share need not keep the case it was given.
+    expect(isBackupFolderName('.VideoFileFixer-Backups')).toBe(true)
+  })
+
+  it('is not so wide that it takes in an ordinary folder', () => {
+    // Hidden, but not backups. Backups, but not hidden. Neither is ours.
+    expect(isBackupFolderName('.AppleDouble')).toBe(false)
+    expect(isBackupFolderName('Movies')).toBe(false)
+    expect(isBackupFolderName('my-backups')).toBe(false)
+    expect(isBackupFolderName('.videofilefixer-backups-old')).toBe(false)
+  })
+
+  it('keeps what is in it out of a scan', () => {
+    expect(isInBackupFolder(inside)).toBe(true)
+  })
+
+  it('keeps out the backups of backups a repair of one left behind', () => {
+    expect(isInBackupFolder(nested)).toBe(true)
+  })
+
+  it('does not take the film beside it with them', () => {
+    expect(isInBackupFolder('/Volumes/MEDIA/Movies/Blonde (2022)/Blonde (2022-09-16).m4v')).toBe(false)
+  })
+
+  it('is dropped by the scan, both of it and the one nested inside it', async () => {
+    const { probed, foundPaths } = await scan([
+      '/Volumes/MEDIA/Movies/Blonde (2022)/Blonde (2022-09-16).m4v',
+      inside,
+      nested
+    ])
+    expect(probed).toEqual(['/Volumes/MEDIA/Movies/Blonde (2022)/Blonde (2022-09-16).m4v'])
+    expect(foundPaths).toEqual(['/Volumes/MEDIA/Movies/Blonde (2022)/Blonde (2022-09-16).m4v'])
   })
 })
 
