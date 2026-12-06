@@ -32,6 +32,33 @@ function temporaryTag(): string {
 export const BACKUP_DIRECTORY = '.videofilefixer-backups'
 
 /**
+ * Whether a path lies inside a backup folder of ours.
+ *
+ * A backup is the file as it was before a repair, kept so the repair can be
+ * undone. It is not a library file, and it must never be offered as one: the
+ * faults it is reported to have are the very faults that were repaired out of
+ * the copy that replaced it, its name is the old name rather than the one the
+ * pattern asks for, and repairing it would write a second repaired copy into
+ * a folder whose whole purpose is to hold what the repair replaced. Backups
+ * taken more than once are named `Film (2).mkv` and so on, which is how a
+ * list of them gives itself away.
+ *
+ * The scan already steps over these folders when it walks a disk. This is the
+ * other half, for everything that does not arrive by walking: a path handed in
+ * as a root, a row saved by a build that did walk them, a file dropped on the
+ * window. Those routes bypass the walk entirely, and a row that got in by one
+ * of them stayed in — "Refresh all" re-scans each row's own path when it has
+ * no folder recorded, so the backup kept being found, kept being offered, and
+ * could never be fixed.
+ *
+ * Both separators, because the path may describe another machine's disk: a
+ * Windows client scanning a Linux NAS holds `/` paths, and vice versa.
+ */
+export function isInBackupFolder(path: string): boolean {
+  return path.split(/[\\/]/).slice(0, -1).includes(BACKUP_DIRECTORY)
+}
+
+/**
  * Extensions that already name the target container.
  *
  * `.m4v` is an MP4 file — Apple's name for one with video in it, and what an

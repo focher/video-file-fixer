@@ -329,3 +329,48 @@ describe('a file that needs real work and a rename', () => {
     expect(fileStatus(result)).toBe('manual')
   })
 })
+
+/**
+ * The extension may only move when the file really is being rewrapped.
+ *
+ * `state.targetContainer` starts as the Output setting and stays there for a
+ * file nothing is converting, so an MKV left as an MKV still reads as "headed
+ * for MP4". Naming it `.mp4` on that basis would put an MP4 extension on a
+ * Matroska file — the rename copies nothing, so the bytes stay Matroska and
+ * every player that trusts the extension is lied to. `containerChange` is the
+ * signal that the file is genuinely being written into the other container.
+ */
+describe('the extension a rename gives', () => {
+  const matroska = (fileName: string): MediaFile =>
+    mkv([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'aac', language: 'eng' })], {
+      path: `/library/TV/Barry/${fileName}`,
+      fileName,
+      tags: TAGS
+    })
+
+  it('becomes the target container when the file is being rewrapped', () => {
+    const result = analyzeFile(matroska('barry.s01e08.mkv'), settings())
+    // The MKV check is on, so this really is being remuxed into an MP4.
+    expect(result.plan.rename?.to).toBe('Barry - S1E8 - Know Your Truth.mp4')
+  })
+
+  it('keeps the file’s own container when nothing is rewrapping it', () => {
+    const result = analyzeFile(
+      matroska('barry.s01e08.mkv'),
+      settings({ disabledModules: ['check.container-mkv'] })
+    )
+    // Still renamed — the stem is wrong — but it stays an .mkv, because an
+    // .mkv is what it still is.
+    expect(result.plan.rename?.to).toBe('Barry - S1E8 - Know Your Truth.mkv')
+    expect(result.plan.strategy).toBe('none')
+  })
+
+  it('says nothing about a file already named what it should be', () => {
+    const result = analyzeFile(
+      matroska('Barry - S1E8 - Know Your Truth.mkv'),
+      settings({ disabledModules: ['check.container-mkv'] })
+    )
+    expect(result.plan.rename).toBeUndefined()
+    expect(result.findings.map((finding) => finding.code)).not.toContain('naming-mismatch')
+  })
+})

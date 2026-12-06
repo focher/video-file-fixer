@@ -3,6 +3,15 @@
  *
  * Deliberately not a dependency: the requirements are "run N at a time, let me
  * cancel one or all of them, tell me when each finishes".
+ *
+ * A task starts the moment it is added and there is a slot for it. There used
+ * to be a `hold()` that kept a whole batch from starting until all of it had
+ * arrived, on the reasoning that probing the rest of the batch and repairing
+ * the first file would fight over the same disk. It was taken out: it meant
+ * the queue sat visibly idle for as long as a large selection took to probe,
+ * which is the part of the wait anybody actually watches, and the work it was
+ * saving was contention the operating system is better placed to arbitrate
+ * than we are.
  */
 
 import { setFact, trace } from '../trace.js'
@@ -141,8 +150,6 @@ export class TaskQueue {
   /** Running tasks that have given their slot up early; see `releaseSlot`. */
   private readonly released = new Set<string>()
   private active = 0
-  /** How many callers are currently keeping new tasks from starting. */
-  private holds = 0
   /** The last reason nothing started, so the same one is not said twice. */
   private lastBlocked: string | undefined
 
@@ -162,38 +169,6 @@ export class TaskQueue {
     if (was !== this.concurrency) trace('queue', `how many run at once: ${was} -> ${this.concurrency}`)
     this.report()
     this.pump()
-  }
-
-  /**
-   * Keep new tasks from starting until the returned function is called.
-   *
-   * This is what lets a whole batch be added before any of it runs. Adding is
-   * slow — every file is probed on the way in — and without this the first few
-   * files would be running, and competing for the same disk, long before the
-   * last one had even been looked at.
-   *
-   * Holds nest: tasks start again once the last one is released. Releasing
-   * twice does nothing. Anything already running carries on regardless; this
-   * only governs what has not started.
-   */
-  hold(): () => void {
-    this.holds++
-    trace('queue', `held, so nothing new starts (holds now ${this.holds})`)
-    this.report()
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      this.holds--
-      trace('queue', `hold released (holds now ${this.holds})`)
-      this.report()
-      this.pump()
-    }
-  }
-
-  /** Whether anything is keeping tasks from starting. */
-  get held(): boolean {
-    return this.holds > 0
   }
 
   get activeCount(): number {
@@ -313,18 +288,13 @@ export class TaskQueue {
    * answers that only by being read to the end.
    */
   private report(): void {
-    setFact(
-      'queue',
-      `${this.active} of ${this.concurrency} running, ${this.pending.length} waiting` +
-        (this.holds > 0 ? `, HELD by ${this.holds}` : '')
-    )
+    setFact('queue', `${this.active} of ${this.concurrency} running, ${this.pending.length} waiting`)
     setFact('queue running', this.controllers.size === 0 ? '(none)' : [...this.controllers.keys()].join(' '))
   }
 
   /** Why nothing started, when nothing did and something was waiting. */
   private blockedBecause(): string | undefined {
     if (this.pending.length === 0) return undefined
-    if (this.holds > 0) return `held by ${this.holds} caller${this.holds === 1 ? '' : 's'} still adding a batch`
     if (this.active >= this.concurrency) {
       return this.concurrency === 1 ? 'the only slot is busy' : `all ${this.concurrency} slots are busy`
     }
@@ -332,7 +302,7 @@ export class TaskQueue {
   }
 
   private pump(): void {
-    while (this.holds === 0 && this.active < this.concurrency && this.pending.length > 0) {
+    while (this.active < this.concurrency && this.pending.length > 0) {
       const task = this.pending.shift()
       if (!task) return
       const controller = new AbortController()

@@ -2,13 +2,18 @@
  * Adding a batch of repairs.
  *
  * Every file is probed on its way into the queue, so adding a hundred of them
- * takes a while. The first file used to start repairing during that wait,
- * which put one repair and a long run of probes on the same disk and left the
- * queue looking half-built while it filled. A batch arriving into an idle
- * queue now waits for the whole batch to be in.
+ * takes a while. Each repair starts as soon as its own file is in: the first
+ * is running long before the last has been looked at, and the queue never sits
+ * idle waiting for a selection to finish arriving.
  *
- * A queue that is already working is left alone: it has made its start, and
- * holding it would only idle the slots its running repairs free up.
+ * It did sit idle, for a while. A batch arriving into an idle queue used to
+ * hold it until all of the batch was in, so that one repair and a long run of
+ * probes were not on the same disk at once. That traded a real wait people
+ * watch for a contention the operating system handles anyway, and the hold is
+ * gone.
+ *
+ * What survives of the batch is cancellation: "Cancel all" stops a selection
+ * that is still arriving, so the files not yet probed are never queued.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -107,66 +112,54 @@ async function reaches(instance: RepairRunner, id: string, want: Job['state'], t
   }
 }
 
-/** Wait for a job to leave the list entirely, as a cancelled one does. */
-async function leaves(instance: RepairRunner, id: string, timeoutMs = 20_000): Promise<void> {
-  const started = Date.now()
-  for (;;) {
-    if (stateOf(instance, id) === undefined) return
-    if (Date.now() - started > timeoutMs) {
-      throw new Error(`waited ${timeoutMs}ms for ${id} to leave the list; it is ${stateOf(instance, id)}`)
-    }
-    await settle(20)
-  }
-}
-
 describe('adding a batch to an idle queue', () => {
-  it('leaves every repair waiting until the batch is finished', async () => {
+  it('starts the first repair while the rest of the batch is still arriving', async () => {
     const { instance } = await runner()
     const batch = instance.beginBatch()
 
+    // The batch is open — nothing has called `finish()` — and this file is
+    // under way regardless. That is the whole of what was asked for.
     const first = queue(instance, 'A')
-    const second = queue(instance, 'B')
-    await settle()
-
-    // Both are in the list, and neither has been handed to ffmpeg.
-    expect(instance.list()).toHaveLength(2)
-    expect(stateOf(instance, first.id)).toBe('queued')
-    expect(stateOf(instance, second.id)).toBe('queued')
-
-    batch.finish()
     await reaches(instance, first.id, 'running')
+
+    const second = queue(instance, 'B')
     await reaches(instance, second.id, 'running')
+    batch.finish()
   }, 30_000)
 
-  it('still honours the limit once the batch is in', async () => {
+  it('still honours the limit, so the rest of the batch waits its turn', async () => {
     const { instance } = await runner(1)
     const batch = instance.beginBatch()
+
     const first = queue(instance, 'A')
+    await reaches(instance, first.id, 'running')
     const second = queue(instance, 'B')
 
-    batch.finish()
-    await reaches(instance, first.id, 'running')
+    // Starting early is not starting everything: one slot, one repair.
     expect(stateOf(instance, second.id)).toBe('queued')
+    batch.finish()
   }, 30_000)
 
-  it('releases the hold even when the batch was cancelled part-way', async () => {
+  it('queues nothing more once the batch is cancelled part-way', async () => {
     const { instance } = await runner()
     const batch = instance.beginBatch()
     const first = queue(instance, 'A')
+    await reaches(instance, first.id, 'running')
 
-    // What "Cancel all" does to a batch still arriving.
+    // What "Cancel all" does to a batch still arriving. The repair that had
+    // begun is aborted and keeps its row; the caller stops adding.
     instance.cancelAll()
+    expect(batch.cancelled).toBe(true)
     batch.finish()
-    await leaves(instance, first.id)
 
-    // The hold is gone, so a later repair is not stranded behind it.
+    // Nothing is stranded behind the batch that was abandoned.
     const later = queue(instance, 'B')
     await reaches(instance, later.id, 'running')
   }, 30_000)
 })
 
 describe('adding a batch to a queue that is already working', () => {
-  it('does not hold up the repairs already running', async () => {
+  it('uses the free slots rather than waiting for the batch to finish', async () => {
     const { instance } = await runner(2)
 
     const running = queue(instance, 'A')

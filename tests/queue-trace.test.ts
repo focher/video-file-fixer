@@ -1,10 +1,12 @@
 /**
  * What the queue says about itself.
  *
- * "Nothing is running" has three quite different causes — the queue is held
- * while a batch arrives, every slot is busy, or there is nothing to run — and
- * on screen they look identical. The report has to tell them apart, because
- * the first is a bug and the last two are the queue working.
+ * "Nothing is running" used to have three quite different causes — the queue
+ * was held while a batch arrived, every slot was busy, or there was nothing to
+ * run — and on screen they looked identical. The hold is gone, so a queue that
+ * is not starting anything is a queue with no free slot or nothing to put in
+ * one. The report still has to say which, because only one of them is worth
+ * reading twice.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -17,18 +19,15 @@ const never = (): Promise<void> => new Promise<void>(() => {})
 const said = (): string => traceEntries().map((entry) => entry.text).join('\n')
 
 describe('a queue that is not starting anything', () => {
-  it('says when it is held, and by how many', () => {
-    const queue = new TaskQueue(3)
-    const release = queue.hold()
-    void queue.add({ id: 'a', run: never })
-    void queue.add({ id: 'b', run: never })
+  it('says why only once, however many files arrive behind it', () => {
+    const queue = new TaskQueue(1)
+    for (const id of ['a', 'b', 'c', 'd', 'e']) void queue.add({ id, run: never })
 
-    expect(said()).toContain('held by 1 caller still adding a batch')
+    expect(said()).toContain('the only slot is busy')
     // Said once, not once per file: a batch of eighty would otherwise bury
     // the one stretch of log worth reading under eighty copies of it.
     expect(traceEntries().filter((entry) => entry.text.startsWith('nothing is starting'))).toHaveLength(1)
-    expect(traceReport().join('\n')).toContain('0 of 3 running, 2 waiting, HELD by 1')
-    release()
+    expect(traceReport().join('\n')).toContain('1 of 1 running, 4 waiting')
   })
 
   it('says when every slot is busy, which is not a fault', () => {
@@ -50,13 +49,6 @@ describe('a queue that is not starting anything', () => {
     void queue.add({ id: 'b', run: never })
     void queue.add({ id: 'c', run: never })
     expect(traceReport().join('\n')).toContain('2 of 2 running, 1 waiting')
-  })
-
-  it('shows a hold in the state, so a wedged batch is obvious', () => {
-    const queue = new TaskQueue(2)
-    queue.hold()
-    void queue.add({ id: 'a', run: never })
-    expect(traceReport().join('\n')).toContain('HELD by 1')
   })
 })
 

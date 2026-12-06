@@ -49,8 +49,23 @@ export const DEFAULT_SETTINGS: AppSettings = {
   backupRetentionDays: 7,
   outputSuffix: '.plexfixed',
   mp4Extension: 'keep',
-  movieTemplate: '',
-  episodeTemplate: '',
+  /*
+   * The names Plex is asked for, set from the start rather than left blank.
+   *
+   * These used to be empty, which meant "leave every name alone": a repair
+   * wrote the file back under whatever it was called, and a library of
+   * `the.film.2019.1080p.x264-GROUP.mkv` stayed that way. Nothing said so
+   * either, since a file with nothing else wrong was simply listed as passing.
+   *
+   * Empty still means "leave names alone" — it is a real answer and the
+   * naming check and its repair both stand down for it. It is just no longer
+   * the answer nobody chose. Only somebody who has saved a pattern has these
+   * replaced: settings are stored as the keys that have been set, so a field
+   * never touched takes whatever is here, and a field deliberately cleared
+   * stays cleared.
+   */
+  movieTemplate: '{title} ({date})',
+  episodeTemplate: '{show} S{season}E{episode} - {title}',
 
   hardwareEncoder: 'auto',
   videoQuality: 21,

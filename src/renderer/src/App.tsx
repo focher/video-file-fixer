@@ -30,6 +30,7 @@ import type { SettingsSectionId } from '@shared/settings-sections.js'
 import RepairDialog from './components/RepairDialog.js'
 import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
 import { looksLikeEpisode } from '@shared/plex/naming.js'
+import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
 import { anythingAskable, metadataSession, type MetadataSession } from '@shared/metadata/service.js'
 import { isProblem, type HttpRequest } from '@shared/metadata/providers/types.js'
@@ -120,7 +121,14 @@ function readSort(): SortState {
 /** The folders to re-scan for "Refresh all": every scan root, minus any inside another. */
 function refreshRoots(entries: Iterable<LibraryEntry>): string[] {
   const roots = new Set<string>()
-  for (const entry of entries) roots.add(entry.scanRoot ?? entry.path)
+  // A row with no folder recorded is re-scanned by its own path, which hands
+  // the scan a file rather than a folder to walk — and a file handed in like
+  // that is taken as given. That is how a backup, once in the library, stayed
+  // in it. The scan drops them too; this keeps one from being asked for.
+  for (const entry of entries) {
+    if (isInBackupFolder(entry.path)) continue
+    roots.add(entry.scanRoot ?? entry.path)
+  }
   const sorted = [...roots].sort((a, b) => a.length - b.length)
   const kept: string[] = []
   for (const root of sorted) if (!kept.some((outer) => isWithin(root, outer))) kept.push(root)
@@ -252,10 +260,31 @@ export default function App(): React.JSX.Element {
       // notes opening again every launch would be worse than missing them.
       setWhatsNew(notesSince(readText('lastSeenVersion'), loadedAbout.version))
       writeText('lastSeenVersion', loadedAbout.version)
+      /*
+       * Backups saved by an older build are dropped on the way in, and taken
+       * out of the database so they do not come back.
+       *
+       * The scan walks past a backup folder and always has. These rows got in
+       * before that was true, or by a route that does not walk at all, and
+       * once in they stayed: every row with no folder recorded against it is
+       * re-scanned by its own path, so the backup was found again each time.
+       * On screen it was a film with faults that could not be repaired — the
+       * faults had already been repaired out of the copy that replaced it —
+       * and a second, third and fourth backup of the same film reading
+       * `Film (2)`, `Film (3)` sat beside it saying the same thing.
+       */
+      const backups = entries.filter((entry) => isInBackupFolder(entry.path)).map((entry) => entry.path)
+      const kept = entries.filter((entry) => !isInBackupFolder(entry.path))
+      if (backups.length > 0) {
+        void writeLibrary([], backups).catch((error: unknown) =>
+          console.error('Could not forget the backups in the library', error)
+        )
+      }
+
       // Merged rather than replaced: a scan started from the command line may
       // already have streamed fresher entries in while the database opened.
       setLibrary((previous) => {
-        const next = new Map(entries.map((entry) => [entry.path, entry]))
+        const next = new Map(kept.map((entry) => [entry.path, entry]))
         for (const [path, entry] of previous) next.set(path, entry)
         return next
       })
@@ -798,8 +827,10 @@ export default function App(): React.JSX.Element {
   const startRepair = useCallback(
     async (requests: RepairRequest[], mode?: RepairMode, output?: OutputOverride) => {
       // Switched before the files are queued, not after. Each one is re-probed
-      // on its way in, so a large batch takes a while to arrive — and watching
-      // it arrive, with Cancel all in reach, beats staring at the library.
+      // on its way in, so a large batch takes a while to arrive — and it is
+      // worth watching, because each repair starts as its own file lands
+      // rather than waiting for the last one. The first rows are already
+      // running, with Cancel all in reach, while the rest are still arriving.
       setTab('jobs')
       absorbProbes(await window.videofilefixer.jobs.enqueue(requests, mode, output))
     },
@@ -1062,6 +1093,12 @@ export default function App(): React.JSX.Element {
         The stylesheet used to say `-webkit-app-region: drag`, which is
         Electron's mechanism and a leftover from the port: WKWebView does not
         implement it, so on macOS the window simply could not be moved.
+
+        The attribute alone is still not enough. Tauri answers a press here by
+        invoking `plugin:window|start_dragging`, and that command has to be
+        granted in `src-tauri/capabilities/default.json`. The default window
+        permissions grant the double-click zoom and not the drag, which is why
+        the strip zoomed the window and would not move it.
 
         Tauri decides from the event's own target, so the About button inside
         this div stays a button without needing to opt out.

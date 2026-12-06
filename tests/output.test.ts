@@ -336,7 +336,10 @@ describe('resolveOutputPath — a naming pattern', () => {
   })
 
   it('leaves the name alone when no pattern is set', () => {
-    expect(resolveOutputPath('/m/Movie.mkv', 'mp4', settings(), localHost(), undefined, tags)).toBe('/m/Movie.mp4')
+    // Both templates ship with a value, so "no pattern" means one cleared on
+    // purpose — which still means what it always did: leave the name alone.
+    const noPattern = settings({ movieTemplate: '', episodeTemplate: '' })
+    expect(resolveOutputPath('/m/Movie.mkv', 'mp4', noPattern, localHost(), undefined, tags)).toBe('/m/Movie.mp4')
   })
 
   it('cannot be made to write outside the folder it was given', () => {

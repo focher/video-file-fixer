@@ -49,9 +49,18 @@ afterEach(async () => {
 async function ready(fileName: string, tags: Record<string, string> = {}): Promise<ReturnType<typeof analyzeFile>> {
   const path = join(dir, fileName)
   await writeFile(path, 'not really an mp4, but the plan never opens it')
+  /*
+   * Analysed with no pattern, because each test supplies its own to `run`.
+   *
+   * The templates ship with values, so analysing under the defaults would
+   * record a naming note against a file these tests then rename under a
+   * different pattern — a note about a question the test has not asked yet.
+   * The runner works the rename out from the settings it is given, which is
+   * what is under test here; what the analysis thought of the name is not.
+   */
   const result = analyzeFile(
     mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { path, fileName, tags }),
-    DEFAULT_SETTINGS
+    { ...DEFAULT_SETTINGS, movieTemplate: '', episodeTemplate: '' }
   )
   // The premise of every test below: nothing about the file itself is wrong.
   expect(result.plan.strategy).toBe('none')

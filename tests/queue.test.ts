@@ -1,11 +1,13 @@
 /**
  * When the queue starts things, as distinct from what it runs.
  *
- * Two rules live here. A batch arriving into an idle queue is held until all
- * of it is in, because adding probes every file and the first repair should
- * not be fighting those probes for the disk. And a change to how many run at
- * once applies to the run in front of you: up starts more now, down starts
- * nothing further — but never stops a repair that is already writing a file.
+ * Two rules live here. A task starts the moment it is added and there is a
+ * slot for it — nothing waits for the rest of a batch to arrive, because
+ * adding probes every file and a long selection would otherwise leave the
+ * queue idle for the whole of the part people watch. And a change to how many
+ * run at once applies to the run in front of you: up starts more now, down
+ * starts nothing further — but never stops a repair that is already writing a
+ * file.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -40,75 +42,42 @@ function tasks(): {
   }
 }
 
-describe('holding the queue while a batch arrives', () => {
-  it('starts nothing while held, then everything the limit allows', () => {
+describe('a batch arriving into an idle queue', () => {
+  it('starts each task as it is added, without waiting for the rest', () => {
     const queue = new TaskQueue(2)
     const { started, add } = tasks()
-    const release = queue.hold()
+
+    // The point of the whole thing: one file in, one file running. Adding is
+    // slow — every file is probed on the way — and the queue is not going to
+    // sit and watch that happen.
+    add(queue, 'a')
+    expect(started).toEqual(['a'])
+
+    add(queue, 'b')
+    expect(started).toEqual(['a', 'b'])
+  })
+
+  it('still honours the limit, so the rest of the batch waits for a slot', () => {
+    const queue = new TaskQueue(2)
+    const { started, add } = tasks()
 
     for (const id of ['a', 'b', 'c']) add(queue, id)
-    expect(started).toEqual([])
-    expect(queue.pendingCount).toBe(3)
-
-    release()
     expect(started).toEqual(['a', 'b'])
     expect(queue.activeCount).toBe(2)
+    expect(queue.pendingCount).toBe(1)
   })
 
-  it('stays held until the last holder releases', () => {
-    const queue = new TaskQueue(2)
-    const { started, add } = tasks()
-    const first = queue.hold()
-    const second = queue.hold()
-
-    add(queue, 'a')
-    first()
-    expect(queue.held).toBe(true)
-    expect(started).toEqual([])
-
-    second()
-    expect(queue.held).toBe(false)
-    expect(started).toEqual(['a'])
-  })
-
-  it('ignores a second release, so one holder cannot free another', () => {
-    const queue = new TaskQueue(2)
-    const { started, add } = tasks()
-    const first = queue.hold()
-    const second = queue.hold()
-
-    add(queue, 'a')
-    first()
-    first()
-    expect(queue.held).toBe(true)
-    expect(started).toEqual([])
-
-    second()
-    expect(started).toEqual(['a'])
-  })
-
-  it('does not start the next task when one finishes under a hold', async () => {
+  it('starts the next one the moment a slot frees, mid-batch', async () => {
     const queue = new TaskQueue(1)
     const { started, add, finish } = tasks()
 
-    add(queue, 'running')
-    expect(started).toEqual(['running'])
+    add(queue, 'first')
+    add(queue, 'second')
+    expect(started).toEqual(['first'])
 
-    const release = queue.hold()
-    add(queue, 'waiting')
-    await finish('running')
-    expect(started).toEqual(['running'])
-
-    release()
-    expect(started).toEqual(['running', 'waiting'])
-  })
-
-  it('leaves a queue that is already working alone', () => {
-    // What the runner checks before deciding to hold at all.
-    const queue = new TaskQueue(2)
-    const { add } = tasks()
-    add(queue, 'a')
-    expect(queue.activeCount).toBe(1)
+    // No hold to release: finishing is the only thing the next one waits for.
+    await finish('first')
+    expect(started).toEqual(['first', 'second'])
   })
 })
 

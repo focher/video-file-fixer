@@ -21,6 +21,7 @@ import type {
 import type { ProbeHost } from '../host.js'
 import { isTemporaryName } from '../temporary.js'
 import { analyzeFile } from './analyze.js'
+import { isInBackupFolder } from './output.js'
 import { ProbeError, probeFile } from './probe.js'
 
 export interface ScanRequest {
@@ -128,8 +129,18 @@ export async function runScan(request: ScanRequest): Promise<ScanCompleteEvent> 
   // A repair's temporary file has a media extension but is not a library file:
   // it is either in use right now or left over from a repair that never
   // finished. Either way it is not something to report on.
-  const files = found.filter((path) => !isTemporaryName(path))
   const temporaries = found.filter((path) => isTemporaryName(path))
+  /*
+   * Neither is the copy a repair set aside. The walk steps over a backup
+   * folder, so one is normally never offered here — but a path handed in
+   * directly is never walked at all, and that is exactly what "Refresh all"
+   * does with a row that has no folder recorded against it. A backup that got
+   * into the library once was re-found by its own path every time, listed with
+   * the faults that had already been repaired out of its replacement, and
+   * could not be put right by repairing it. Dropped at the door instead, for
+   * every host and however the path arrived.
+   */
+  const files = found.filter((path) => !isTemporaryName(path) && !isInBackupFolder(path))
 
   onProgress({ scanId, processed: 0, total: files.length })
 

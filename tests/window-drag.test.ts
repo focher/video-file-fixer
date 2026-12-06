@@ -12,11 +12,19 @@
  * over with the port. WKWebView does not implement it. Tauri reads an
  * attribute on the element instead.
  *
+ * The attribute was only half of it. Tauri's injected handler answers a press
+ * on a drag region with `invoke('plugin:window|start_dragging')`, and every
+ * command a window may invoke has to be granted in the capability file. The
+ * default window permission set grants `allow-internal-toggle-maximize` and
+ * does **not** grant `allow-start-dragging` — so with the attribute in place
+ * and the permission missing, double-clicking the strip zoomed the window and
+ * dragging it did nothing at all. The ACL refuses the call before any of our
+ * code runs, which is why it looked like the attribute was being ignored.
+ *
  * These are source assertions rather than a rendered test because the app has
- * no DOM harness and this needs none: the failure is a missing attribute and a
- * stylesheet declaration from the wrong framework, both of which are visible
- * in the files. What they cannot check is that Tauri honours it, which only
- * the built app can show.
+ * no DOM harness and this needs none: the failures are a missing attribute, a
+ * stylesheet declaration from the wrong framework, and an ungranted command,
+ * all three of which are visible in the files.
  */
 
 import { readFile } from 'node:fs/promises'
@@ -53,6 +61,18 @@ describe('the title bar can move the window', () => {
       const declarations = text.replace(/\/\*[\s\S]*?\*\/|\{\/\*[\s\S]*?\*\/\}/g, '')
       expect(declarations, file).not.toContain('-webkit-app-region')
     }
+  })
+
+  /*
+   * The half that the attribute test cannot see. A drag region whose
+   * `start_dragging` is not granted is a title bar that zooms on a double
+   * click and will not move — which is exactly how it shipped.
+   */
+  it('lets the window ask to be dragged', async () => {
+    const capability = JSON.parse(await read('src-tauri/capabilities/default.json')) as {
+      permissions: string[]
+    }
+    expect(capability.permissions).toContain('core:window:allow-start-dragging')
   })
 
   it('keeps the window set up so the app draws its own title bar', async () => {

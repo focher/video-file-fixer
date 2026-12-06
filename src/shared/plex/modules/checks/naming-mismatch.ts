@@ -75,11 +75,35 @@ export const namingMismatch: CheckModule = {
      */
     const named = nameFor(template, tags, stem)
 
-    // `state.targetContainer` rather than the setting: a file whose container
-    // is staying as it is keeps its own, and one that is being rewrapped is
-    // named for what it is about to become. This module runs after the
-    // container checks have settled it.
-    const wanted = `${named.stem}${extensionForName(extension, state.targetContainer, settings)}`
+    /*
+     * The container the file will actually be in — which is its own unless
+     * something has decided to rewrap it.
+     *
+     * Not `state.targetContainer` on its own. That starts as the setting and
+     * stays there for a file nothing is rewrapping, so an MKV being left as an
+     * MKV still reads as "headed for MP4". Renaming it `.mp4` on the strength
+     * of that would put an MP4 extension on a Matroska file: the rename does
+     * not convert anything, and every player that trusts the extension would
+     * then be lied to. `containerChange` is the one signal that says the file
+     * really is being rewritten into the other container.
+     *
+     * The extension can still change without a container change — an `.m4v`
+     * written as `.mp4` because Output says so — and that is `extensionForName`
+     * reading the setting. MP4 and M4V are the same container, so that rename
+     * tells the truth.
+     */
+    const container = state.containerChange
+      ? state.targetContainer
+      : file.container === 'matroska'
+        ? 'mkv'
+        : file.container === 'mp4'
+          ? 'mp4'
+          : // Anything else is a container we do not write, so there is no
+            // extension of ours to compare against and nothing is claimed.
+            undefined
+    if (container === undefined) return {}
+
+    const wanted = `${named.stem}${extensionForName(extension, container, settings)}`
     if (wanted === file.fileName) return {}
 
     return {

@@ -34,6 +34,59 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.5.6',
+    headline:
+      'The window moves on a Mac, the queue starts repairing as files arrive, backups are no longer listed as films to fix, and both naming patterns come set.',
+    changes: [
+      {
+        title: 'The window can be moved on a Mac',
+        body:
+          'Dragging the title bar did nothing, while double-clicking it still zoomed the window. The app '
+          + 'draws its own title bar, so that strip is the only thing there is to move the window by — and '
+          + 'the request to move it was being refused by the window’s own permission list, which allowed '
+          + 'the zoom and not the drag. Both are allowed now.'
+      },
+      {
+        title: 'The queue starts work as files arrive, not after the last one',
+        body:
+          'Every file is read on its way into the queue, so adding a large selection takes a while — and '
+          + 'nothing started until all of it was in. That was deliberate, to keep the first repair from '
+          + 'competing with the rest of the reading for the disk, but what it bought was a queue sitting '
+          + 'visibly idle for the part of the wait you actually watch. Each repair now begins as soon as its '
+          + 'own file is in: the first rows are running while the last are still being read.'
+      },
+      {
+        title: 'Backups are no longer listed as films to repair',
+        body:
+          'A repair keeps the original in a .videofilefixer-backups folder beside it. A scan has always '
+          + 'walked past those folders — but a file handed to the scan by name is never walked, and '
+          + 'Refresh all hands it every row that has no folder recorded. So a backup that got into the list '
+          + 'once was found again every time, shown with the very faults that had been repaired out of the '
+          + 'file replacing it, and could not be put right by repairing it. Several backups of one film read '
+          + 'as Film, Film (2), Film (3). They are now refused wherever the path comes from, and any already '
+          + 'in your list are dropped the first time this version starts.'
+      },
+      {
+        title: 'Both naming patterns come set',
+        body:
+          'Films are named “{title} ({date})” and episodes “{show} S{season}E{episode} - '
+          + '{title}” unless you have set your own. The patterns used to start empty, which meant every '
+          + 'name was left alone and nothing said so. Expect files whose only fault is their name to appear '
+          + 'as Fixable after this update — that repair copies nothing and takes no longer than renaming '
+          + 'them yourself. A pattern you cleared on purpose stays cleared, and still means “leave names '
+          + 'alone”.'
+      },
+      {
+        title: 'A rename no longer changes the extension of a file it is not converting',
+        body:
+          'With the MKV check switched off, an .mkv could be offered a rename to .mp4. A rename copies '
+          + 'nothing, so that would have put an MP4 name on a Matroska file and misled every player that '
+          + 'trusts the extension. The extension now only changes when the file really is being rewritten '
+          + 'into the other container.'
+      }
+    ]
+  },
+  {
     version: '0.5.5',
     headline:
       'Clear list and Remove all backups no longer act before you answer the question, metadata lookups work again, and a file whose name does not match your pattern is offered as a repair.',

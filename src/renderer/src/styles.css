@@ -182,9 +182,10 @@ code {
 
 /*
  * Dragging the window is `data-tauri-drag-region` on the element itself, in
- * App.tsx — not a style. `-webkit-app-region` is Electron's and WKWebView
- * ignores it, which is why this strip looked like a title bar and could not
- * be used as one.
+ * App.tsx — not a style — plus `core:window:allow-start-dragging` in the
+ * capability file, without which the drag is refused and only the double-click
+ * zoom works. `-webkit-app-region` is Electron's and WKWebView ignores it,
+ * which is why this strip looked like a title bar and could not be used as one.
  */
 .titlebar {
   height: 40px;

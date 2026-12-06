@@ -172,7 +172,12 @@ describe('buildFileReport, the parts that answer the follow-up question', () => 
   })
 
   it('says so plainly when no pattern is set, rather than leaving it out', () => {
-    const text = buildFileReport({ result: tagged, settings: DEFAULT_SETTINGS })
+    // Explicitly cleared, which is the only way there is no pattern now: both
+    // templates ship with a value, and an empty one is somebody's own answer.
+    const text = buildFileReport({
+      result: tagged,
+      settings: { ...DEFAULT_SETTINGS, movieTemplate: '', episodeTemplate: '' }
+    })
     expect(text).toContain('no naming pattern set')
   })
 
