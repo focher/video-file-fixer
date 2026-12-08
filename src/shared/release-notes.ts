@@ -34,6 +34,58 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.6.0',
+    headline:
+      'The languages you actually use sit at the top of every list, tracks are named for what they are, '
+      + 'and the metadata screen writes most of what Subler does \u2014 including the three fields ffmpeg cannot.',
+    changes: [
+      {
+        title: 'Preferred languages, and pickers that open at the top',
+        body:
+          'Settings \u2192 Metadata takes a list of the languages you actually use, and they go to the top of '
+          + 'every language list in the app, in the order you put them in, above the full alphabetical table. '
+          + 'The pickers are no longer the browser\u2019s own, because a native dropdown opens scrolled to '
+          + 'whatever is already chosen \u2014 which for seventy languages means it opens in the middle of itself '
+          + 'with the ones you pinned scrolled off the top. These open at the top, every time. Typing a few '
+          + 'letters still jumps, the arrows still move and Enter still chooses.'
+      },
+      {
+        title: 'Tracks are named for what they are',
+        body:
+          'Video Track, Sound Track, Subtitle Track, Chapter Track \u2014 the names Apple\u2019s own files carry. '
+          + 'ffmpeg writes its own, and every tagger before it wrote something different, so a library built '
+          + 'over years has the same track called four things. The companion AAC track no longer describes '
+          + 'itself either: its codec and channel count are things a player reads off the track, and writing '
+          + 'them into the name only put this app\u2019s name in front of you while you watched a film.'
+      },
+      {
+        title: 'Nothing writes an Encoding Tool annotation',
+        body:
+          'A repaired file used to come out claiming it was made by Lavf, which says nothing about where the '
+          + 'film came from and overwrites whatever really made it. It is not written any more. Clearing the '
+          + 'tag was not enough \u2014 the muxer writes its own version after the metadata has been applied \u2014 so '
+          + 'it is stopped at the muxer, which changes nothing else about the file.'
+      },
+      {
+        title: 'Sixteen more fields on the metadata screen',
+        body:
+          'Artist, album artist, album, media kind, HD video, track number, TV network, long description, and '
+          + 'the episode number and the episode ID as the two separate things they have always been. The ID '
+          + 'is a production code rather than a number, so it keeps its leading zeros, and setting the '
+          + 'episode number no longer writes itself into it as well.'
+      },
+      {
+        title: 'The rating, the cast and the series description',
+        body:
+          'Apple keeps these three outside the ordinary tag atoms, and nothing this app shells out to will '
+          + 'write them \u2014 ffmpeg drops them and mp4tags has no flag for them. They are written directly into '
+          + 'the header instead, where iTunes and Plex read them. The film is never rewritten for it: the new '
+          + 'header goes where the old one was when it fits, and is appended with the old one struck out when '
+          + 'it does not, so a certificate costs the same on a 40 GB file as on a 40 MB one.'
+      }
+    ]
+  },
+  {
     version: '0.5.9',
     headline:
       'An arrival nothing could name can be named by hand, converted into the hold folder, and asked '
