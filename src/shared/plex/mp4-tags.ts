@@ -21,6 +21,7 @@
  */
 
 import type { AnalysisResult } from '../types.js'
+import { isFreeformTag } from './itunes-atoms.js'
 
 /**
  * Video File Fixer's tag key to the mp4tags flag that writes it.
@@ -39,23 +40,54 @@ import type { AnalysisResult } from '../types.js'
  */
 export const MP4_TAG_FLAGS: Readonly<Record<string, string>> = {
   title: '-song',
-  date: '-year',
-  description: '-description',
+  artist: '-artist',
+  album_artist: '-albumartist',
+  album: '-album',
+  // `stik`. mp4tags documents a word here — `tvshow`, `movie` — but takes the
+  // atom's own number as well, and the number is what ffprobe reads back, so
+  // there is one vocabulary rather than two and nothing to translate.
+  media_type: '-type',
+  hd_video: '-hdvideo',
   genre: '-genre',
-  comment: '-comment',
+  date: '-year',
+  track: '-track',
   show: '-show',
-  season_number: '-season',
-  episode_id: '-episodeid',
   // `tves`, the episode number itself. Written beside `-episodeid` so the
   // fast path can write everything an edit asks for; without it, any edit
   // naming an episode fell back to a full rewrite of the file.
-  episode_sort: '-episode'
+  episode_sort: '-episode',
+  season_number: '-season',
+  network: '-network',
+  episode_id: '-episodeid',
+  description: '-description',
+  synopsis: '-longdesc',
+  comment: '-comment'
 }
 
-/** Whether every tag in this edit is one mp4tags can write. */
+/**
+ * The code for the Encoding Tool atom, for `mp4tags -r`.
+ *
+ * `©too` is what every muxer stamps its own name into, and it is wrong more
+ * often than it is right: a file that has been through here would say it was
+ * made by Lavf, which says nothing about where the film came from and
+ * overwrites whatever really made it. The remux path drops it with
+ * `+bitexact`; this is the same decision on the path that does not remux.
+ */
+export const ENCODING_TOOL_CODE = 'E'
+
+/**
+ * Whether every tag in this edit can be written without rewriting the film.
+ *
+ * mp4tags writes most of them. The other three — the rating, the cast and the
+ * series description — are written straight into the header by
+ * `itunes-atoms.ts`, which also leaves the film where it lies, so an edit
+ * holding one of those is still an edit worth doing the fast way. Sending it
+ * down the remux path instead would copy a six-gigabyte film to write a
+ * certificate, and the remux could not write it anyway.
+ */
 export function canWriteWithMp4Tags(tags: Record<string, string>): boolean {
   const keys = Object.keys(tags)
-  return keys.length > 0 && keys.every((key) => key in MP4_TAG_FLAGS)
+  return keys.length > 0 && keys.every((key) => key in MP4_TAG_FLAGS || isFreeformTag(key))
 }
 
 /**

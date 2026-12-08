@@ -151,12 +151,54 @@ export function isKnownLanguage(tag: string | undefined): boolean {
   return BY_ANY.has(normalizeLanguage(tag))
 }
 
+export interface LanguageChoice {
+  value: string
+  label: string
+  /** True for the handful somebody put at the top of the list themselves. */
+  preferred: boolean
+}
+
 /** The full picker list, sorted by name with `Undefined` pushed to the end. */
 export function languageOptions(): { value: string; label: string }[] {
   return LANGUAGES.filter((entry) => entry.bib !== UNDEFINED_LANGUAGE)
     .map((entry) => ({ value: entry.bib, label: entry.name }))
     .sort((a, b) => a.label.localeCompare(b.label))
     .concat({ value: UNDEFINED_LANGUAGE, label: 'Undefined' })
+}
+
+/**
+ * The same list with a few pinned to the top.
+ *
+ * A picker of seventy languages is alphabetical because that is the only
+ * order somebody can search by eye. It is also, for anybody who only ever
+ * tags English and Spanish, seventy rows of scrolling to reach two of them.
+ * Both are true, so the answer is both lists: the few that get used, in the
+ * order they were put in, and then the whole table alphabetically.
+ *
+ * A preferred language still appears in the alphabetical part. Taking it out
+ * would mean somebody who knows the list is alphabetical cannot find Spanish
+ * under S, and a list that is alphabetical except for the entries you use
+ * most is worse than one that is not.
+ *
+ * Anything preferred that this app has never heard of is dropped rather than
+ * shown as a bare code: it cannot be displayed with a name, and a picker is
+ * for choosing by name.
+ */
+export function languageChoices(preferred: readonly string[] = []): LanguageChoice[] {
+  const all = languageOptions()
+  const byValue = new Map(all.map((option) => [option.value, option]))
+
+  const seen = new Set<string>()
+  const top: LanguageChoice[] = []
+  for (const raw of preferred) {
+    const value = normalizeLanguage(raw)
+    const option = byValue.get(value)
+    if (!option || seen.has(value)) continue
+    seen.add(value)
+    top.push({ ...option, preferred: true })
+  }
+
+  return [...top, ...all.map((option) => ({ ...option, preferred: false }))]
 }
 
 /**

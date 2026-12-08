@@ -162,3 +162,29 @@ export function audioQuality(stream: AudioStream): number {
   // compatibility — hence the tier weighting dominating.
   return tierScore + Math.min(stream.channels, 8) * 5
 }
+
+/**
+ * What a track is called, in the only four names this app writes.
+ *
+ * MP4 keeps a name for every track in its `hdlr` box, and it is the name
+ * editors and inspectors show. Every tool writes a different one — ffmpeg
+ * writes `SoundHandler`, Handbrake writes the encoder settings, something
+ * else writes the release name — so a library built over years has the same
+ * track called four things.
+ *
+ * These are the names Apple's own files use. They say what the track is,
+ * which is all a name here can honestly say: which track somebody wants is
+ * decided by its language and its flags, both of which are fields of their
+ * own, and a description written into the name is a second copy of those
+ * facts that nothing keeps true.
+ *
+ * `chapter` is not a stream ffmpeg will address — chapters are written from
+ * the container's chapter list rather than mapped — so that one is set by
+ * the moov writer rather than on the command line.
+ */
+export const HANDLER_NAMES = {
+  video: 'Video Track',
+  audio: 'Sound Track',
+  subtitle: 'Subtitle Track',
+  chapter: 'Chapter Track'
+} as const satisfies Record<string, string>

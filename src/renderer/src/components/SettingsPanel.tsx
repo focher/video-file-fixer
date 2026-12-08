@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AppSettings, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
-import { languageName, languageOptions } from '@shared/languages.js'
+import { languageName } from '@shared/languages.js'
+import LanguagePicker from './LanguagePicker.js'
 import { MODE_LABEL, resolveMode } from '@shared/mode.js'
 import { RETENTION_CHOICES } from '@shared/backups.js'
 import { MOST_COPIES_AT_ONCE } from '@shared/plex/copy-back.js'
@@ -62,60 +63,51 @@ function Field({ label, hint, children, inline }: FieldProps): React.JSX.Element
  */
 function LanguageList({
   value,
+  preferred,
+  removeLabel,
   onChange
 }: {
   value: readonly string[]
+  /** Pinned to the top of the list to add from. */
+  preferred?: readonly string[]
+  /** What taking one off this particular list means, for a screen reader. */
+  removeLabel: (language: string) => string
   onChange: (languages: string[]) => void
 }): React.JSX.Element {
-  const unused = languageOptions().filter((option) => !value.includes(option.value))
-
   return (
     <div className="language-list">
       {value.map((language) => (
         <span className="chip" key={language}>
           {languageName(language)}
-          <button
-            className="ghost"
-            aria-label={`Stop looking for ${languageName(language)} subtitles`}
-            onClick={() => onChange(value.filter((entry) => entry !== language))}
-          >
+          <button className="ghost" aria-label={removeLabel(language)} onClick={() => onChange(value.filter((entry) => entry !== language))}>
             ×
           </button>
         </span>
       ))}
-      <select
+      <LanguagePicker
+        label="Add a language"
         value=""
-        onChange={(event) => {
-          if (event.target.value) onChange([...value, event.target.value])
-        }}
-      >
-        <option value="">Add a language…</option>
-        {unused.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+        placeholder="Add a language…"
+        preferred={preferred}
+        omit={value}
+        onChange={(language) => onChange([...value, language])}
+      />
     </div>
   )
 }
 
 function LanguageSelect({
   value,
+  preferred,
+  label,
   onChange
 }: {
   value: string
+  preferred?: readonly string[]
+  label?: string
   onChange: (value: string) => void
 }): React.JSX.Element {
-  return (
-    <select value={value} onChange={(event) => onChange(event.target.value)}>
-      {languageOptions().map((option) => (
-        <option key={option.value} value={option.value}>
-          {option.label}
-        </option>
-      ))}
-    </select>
-  )
+  return <LanguagePicker value={value} onChange={onChange} preferred={preferred} label={label} />
 }
 
 export interface SettingsPanelProps {
@@ -643,6 +635,17 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       </p>
 
       <Field
+        label="Preferred languages"
+        hint="Put the languages you actually use at the top of every language list. Nothing else changes: what is tagged, defaulted and searched for is still decided by the settings that say so."
+      >
+        <LanguageList
+          value={settings.preferredLanguages}
+          removeLabel={(language) => `Stop putting ${languageName(language)} at the top of language lists`}
+          onChange={(languages) => set({ preferredLanguages: languages })}
+        />
+      </Field>
+
+      <Field
         label="themoviedb.org"
         hint="Your own, not one shipped with Video File Fixer. TMDB gives these away for the asking and asks that they not be passed around — which rules out putting one inside a program anybody can open."
       >
@@ -853,6 +856,8 @@ function SubtitlesSection(props: SettingsPanelProps): React.JSX.Element {
       <Field label="Also look for" hint="Over and above your preferred subtitle language, which is always included.">
         <LanguageList
           value={settings.subtitleSearchLanguages}
+          preferred={settings.preferredLanguages}
+          removeLabel={(language) => `Stop looking for ${languageName(language)} subtitles`}
           onChange={(languages) => set({ subtitleSearchLanguages: languages })}
         />
       </Field>
@@ -1071,11 +1076,18 @@ function LanguagesSection(props: SettingsPanelProps): React.JSX.Element {
       </p>
 
       <Field label="Preferred audio language" hint="The default audio track should be in this language.">
-        <LanguageSelect value={settings.preferredAudioLanguage} onChange={(value) => set({ preferredAudioLanguage: value })} />
+        <LanguageSelect
+          label="Preferred audio language"
+          preferred={settings.preferredLanguages}
+          value={settings.preferredAudioLanguage}
+          onChange={(value) => set({ preferredAudioLanguage: value })}
+        />
       </Field>
 
       <Field label="Preferred subtitle language" hint="Used when subtitles need to come up automatically.">
         <LanguageSelect
+          label="Preferred subtitle language"
+          preferred={settings.preferredLanguages}
           value={settings.preferredSubtitleLanguage}
           onChange={(value) => set({ preferredSubtitleLanguage: value })}
         />
@@ -1086,13 +1098,20 @@ function LanguagesSection(props: SettingsPanelProps): React.JSX.Element {
         hint="Used when no audio track matches the file’s primary language."
       >
         <LanguageSelect
+          label="Fallback audio language"
+          preferred={settings.preferredLanguages}
           value={settings.fallbackAudioLanguages[0] ?? 'eng'}
           onChange={(value) => set({ fallbackAudioLanguages: [value] })}
         />
       </Field>
 
       <Field label="Treat untagged tracks as" hint="Written onto any track with no language tag.">
-        <LanguageSelect value={settings.assumeUndefinedIs} onChange={(value) => set({ assumeUndefinedIs: value })} />
+        <LanguageSelect
+          label="Treat untagged tracks as"
+          preferred={settings.preferredLanguages}
+          value={settings.assumeUndefinedIs}
+          onChange={(value) => set({ assumeUndefinedIs: value })}
+        />
       </Field>
 
       <Field label="Forced subtitles" inline hint="Auto-show signs/songs subtitles when the audio already matches.">

@@ -26,6 +26,8 @@ import type { RepairHost } from '../host.js'
 import { FfmpegError, runFfmpeg } from './ffmpeg-run.js'
 import { adviseOnMuxerRefusal, nameStreamsIn, type OutputStream } from './ffmpeg-streams.js'
 import { ProbeError, probeFile } from './probe.js'
+import { tagsFromRecord, writeFreeformRecord, writeHeader } from './itunes-atoms.js'
+import { HANDLER_NAMES } from './tracks.js'
 import { withQueuedOrder } from '../jobs.js'
 import { QtFaststartError, runQtFaststart } from './qt-faststart.js'
 import { indexMoveMismatch, isIndexMoveOnly } from './faststart.js'
@@ -118,6 +120,11 @@ export interface QueueBatch {
   readonly cancelled: boolean
   /** Done adding, whether it finished or was stopped. */
   finish(): void
+}
+
+/** Whether this path is an MP4, which is the only container these atoms exist in. */
+function toMp4Container(path: string, host: { paths: { extname: (path: string) => string } }): boolean {
+  return isMp4Container(host.paths.extname(path))
 }
 
 export class RepairRunner {
@@ -1191,6 +1198,10 @@ export class RepairRunner {
 
     try {
       await this.host.exec(mp4tags, args, { timeoutMs: 120_000 })
+      // The rating, the cast and the series description, which mp4tags has no
+      // flag for. Same file, same header, nothing copied.
+      const written = await writeFreeformRecord(result.file.path, tags, this.host)
+      if (written?.changed) this.log(id, 'info', 'Wrote the tags mp4tags has no flag for', written.note)
     } catch (error) {
       // Nothing is half-written: mp4tags either rewrites the header or leaves
       // it. The remux still works, so this is a fallback and not a failure.
@@ -1451,6 +1462,36 @@ export class RepairRunner {
           // appears nowhere else in this app. Translated before it becomes
           // the job's message, so the report says which track it was.
           throw this.nameTheTrack(id, error, outputs, result.file)
+        }
+
+        /*
+         * The rating, the cast and the series description, written into the
+         * header ffmpeg has just finished writing.
+         *
+         * Here rather than in the ffmpeg arguments because ffmpeg has no way
+         * to write them: it drops a key it does not know rather than failing
+         * on it, so an edit setting a certificate would come back looking
+         * applied and be gone. Before the verify, so that what is checked and
+         * what is filed is the finished file.
+         */
+        if (toMp4Container(temporaryPath, this.host)) {
+          try {
+            const written = await writeHeader(
+              temporaryPath,
+              {
+                tags: tagsFromRecord(result.plan.metadataTags ?? {}),
+                // The chapter track, which has no stream specifier to name it
+                // by and so comes out of ffmpeg called `SubtitleHandler`.
+                chapterName: HANDLER_NAMES.chapter
+              },
+              this.host
+            )
+            if (written.changed) this.log(id, 'info', 'Finished the header ffmpeg could not', written.note)
+          } catch (error) {
+            // Not fatal: the film is correct and one tag is missing, which is
+            // a better outcome than throwing the repair away over it.
+            this.log(id, 'warn', 'Could not write the rating, cast or series description', String(error))
+          }
         }
 
         // Confirm the output is a readable media file with the streams we asked

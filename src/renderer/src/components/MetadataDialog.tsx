@@ -25,7 +25,7 @@ import {
 } from '@shared/plex/metadata.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly, writeCost } from '@shared/plex/edit-only.js'
-import { languageOptions } from '@shared/languages.js'
+import LanguagePicker from './LanguagePicker.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '@shared/tmdb.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { tagsFor } from '@shared/metadata/tags.js'
@@ -262,14 +262,36 @@ export default function MetadataDialog({
                 <span>
                   {tag.label} <span className="block-note">{tag.hint}</span>
                 </span>
-                {tag.key === 'description' ? (
+                {tag.input === 'paragraph' ? (
                   <textarea
                     value={tags[tag.key] ?? ''}
+                    placeholder={existing[tag.key] ?? ''}
                     onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
                   />
+                ) : tag.input === 'choice' ? (
+                  <select
+                    value={tags[tag.key] ?? existing[tag.key] ?? ''}
+                    onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
+                  >
+                    {(tag.choices ?? []).map((choice) => (
+                      <option key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </option>
+                    ))}
+                    {/*
+                      * Whatever the file already says, when it is not one of
+                      * the values offered. A file tagged with a media kind
+                      * this app has no name for must not have it quietly
+                      * replaced by the first one on the list.
+                      */}
+                    {existing[tag.key] && !(tag.choices ?? []).some((choice) => choice.value === existing[tag.key]) ? (
+                      <option value={existing[tag.key]}>{existing[tag.key]} (as the file has it)</option>
+                    ) : null}
+                  </select>
                 ) : (
                   <input
-                    type="text"
+                    type={tag.input === 'number' ? 'number' : 'text'}
+                    inputMode={tag.input === 'number' ? 'numeric' : undefined}
                     value={tags[tag.key] ?? ''}
                     placeholder={existing[tag.key] ?? ''}
                     onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
@@ -426,18 +448,13 @@ export default function MetadataDialog({
                         />
                       </td>
                       <td>
-                        <select
-                          aria-label={`Language of track ${stream.index}`}
+                        <LanguagePicker
+                          label={`Language of track ${stream.index}`}
                           disabled={going}
+                          preferred={settings.preferredLanguages}
                           value={valueFor(stream.index, 'language', stream.language) ?? ''}
-                          onChange={(event) => setTrack(stream.index, { language: event.target.value })}
-                        >
-                          {languageOptions().map((option) => (
-                            <option key={option.value} value={option.value}>
-                              {option.label}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(language) => setTrack(stream.index, { language })}
+                        />
                       </td>
                       <td>
                         <input

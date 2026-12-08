@@ -28,14 +28,18 @@ import {
   type BulkEdit,
   type BulkEditId
 } from '@shared/plex/bulk-tracks.js'
-import { languageName, languageOptions } from '@shared/languages.js'
+import { languageName } from '@shared/languages.js'
+import LanguagePicker from './LanguagePicker.js'
 
 export default function BulkTracksDialog({
   files,
+  preferredLanguages,
   onApply,
   onClose
 }: {
   files: readonly MediaFile[]
+  /** The languages to put at the top of the language list. */
+  preferredLanguages: readonly string[]
   /** Queued as an edit on its own; the caller decides nothing about that. */
   onApply: (edits: { path: string; edit: MetadataEdit }[]) => void
   onClose: () => void
@@ -96,20 +100,15 @@ export default function BulkTracksDialog({
                   <span>{kind.label}</span>
                 </label>
                 {kind.input === 'language' ? (
-                  <select
-                    aria-label={`${kind.label} to set`}
+                  <LanguagePicker
+                    label={`${kind.label} to set`}
                     disabled={!on}
+                    preferred={preferredLanguages}
                     value={chosen[kind.id] ?? 'eng'}
-                    onChange={(event) =>
-                      setChosen((previous) => ({ ...previous, [kind.id]: event.target.value }))
+                    onChange={(language) =>
+                      setChosen((previous) => ({ ...previous, [kind.id]: language }))
                     }
-                  >
-                    {languageOptions().map((option) => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 ) : null}
                 <p className="block-note">{kind.hint}</p>
               </div>

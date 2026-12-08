@@ -1,0 +1,334 @@
+/**
+ * The three tags that have to be written by hand.
+ *
+ * Every one of these runs against a real MP4 made by ffmpeg and reads the
+ * result back with ffprobe, because the whole module is a claim about a byte
+ * layout and nothing but the real decoder can judge one. A test that only
+ * checked this module against itself would pass just as happily with the
+ * boxes in the wrong order.
+ *
+ * ffprobe reads `iTunEXTC` and `iTunMOVI`, so those come back through the
+ * ordinary tag path. It does not read `sdes` at all — which is the reason
+ * this module reads the header itself rather than asking ffprobe what the
+ * file says.
+ */
+
+import { execFile } from 'node:child_process'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { localHost } from './node-host.js'
+import {
+  boxesIn,
+  castFromPlist,
+  castPlist,
+  encodeTags,
+  moovWithTags,
+  readFreeformTags,
+  readTagsFromMoov,
+  writeFreeformTags,
+  writeHeader
+} from '@shared/plex/itunes-atoms.js'
+
+const run = promisify(execFile)
+const FFMPEG = process.env.FFMPEG_PATH ?? 'ffmpeg'
+const FFPROBE = process.env.FFPROBE_PATH ?? 'ffprobe'
+
+let dir: string
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'videofilefixer-atoms-'))
+})
+
+afterEach(async () => {
+  if (dir) await rm(dir, { recursive: true, force: true })
+})
+
+/** A real, small MP4, with its header at the front like everything this app writes. */
+async function film(name = 'film.m4v', extra: string[] = []): Promise<string> {
+  const path = join(dir, name)
+  await run(FFMPEG, [
+    '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
+    '-c:v', 'libx264', '-c:a', 'aac', '-shortest',
+    '-movflags', '+faststart',
+    ...extra,
+    '-f', 'mp4', '-y', path
+  ])
+  return path
+}
+
+/** What ffprobe says the file's tags are. */
+async function probeTags(path: string): Promise<Record<string, string>> {
+  const { stdout } = await run(FFPROBE, ['-v', 'error', '-show_entries', 'format_tags', '-of', 'json', path])
+  return (JSON.parse(stdout).format?.tags ?? {}) as Record<string, string>
+}
+
+/** That the film still decodes, which is the only thing that matters. */
+async function stillPlays(path: string): Promise<boolean> {
+  try {
+    await run(FFMPEG, ['-v', 'error', '-i', path, '-f', 'null', '-'])
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe('the cast list', () => {
+  it('goes out and comes back as the same names', () => {
+    const names = ['Jane Doe', 'John Roe']
+    expect(castFromPlist(castPlist(names))).toEqual(names)
+  })
+
+  it('does not let a name break the document it is written into', () => {
+    // A perfectly ordinary credit — "Alice & Bob <as themselves>" — is three
+    // characters XML treats as markup. Unescaped, the plist stops parsing
+    // there and the rest of the cast is lost.
+    const names = ['Alice & Bob', 'X <Y> Z']
+    const plist = castPlist(names)
+    expect(plist).not.toContain('& B')
+    expect(castFromPlist(plist)).toEqual(names)
+  })
+
+  it('drops the blanks rather than writing empty people', () => {
+    expect(castFromPlist(castPlist(['Jane', '  ', '']))).toEqual(['Jane'])
+  })
+})
+
+describe('what gets written', () => {
+  it("writes the rating as a freeform atom under Apple's own vendor", () => {
+    const [entry] = encodeTags({ rating: 'us-tv|TV-MA|600|' })
+    const text = new TextDecoder().decode(entry.bytes)
+    expect(entry.type).toBe('iTunEXTC')
+    expect(text).toContain('----')
+    expect(text).toContain('com.apple.iTunes')
+    expect(text).toContain('us-tv|TV-MA|600|')
+  })
+
+  it('writes the series description as a plain atom, which is where it lives', () => {
+    const [entry] = encodeTags({ seriesDescription: 'A family at Mass.' })
+    expect(entry.freeform).toBe(false)
+    expect(new TextDecoder().decode(entry.bytes.subarray(4, 8))).toBe('sdes')
+  })
+})
+
+describe('writing into a real file', () => {
+  it('puts all three where a player and this app can read them back', async () => {
+    const path = await film()
+    const written = await writeFreeformTags(
+      path,
+      { seriesDescription: 'A family at Mass.', rating: 'us-tv|TV-MA|600|', cast: ['Jane Doe', 'John Roe'] },
+      localHost()
+    )
+    expect(written.changed).toBe(true)
+
+    const tags = await probeTags(path)
+    expect(tags.iTunEXTC).toBe('us-tv|TV-MA|600|')
+    expect(tags.iTunMOVI).toContain('Jane Doe')
+
+    // `sdes` is the one ffprobe does not report, so it is read back the way
+    // the app reads it: out of the header itself.
+    const ours = await readFreeformTags(path, localHost())
+    expect(ours.seriesDescription).toBe('A family at Mass.')
+    expect(ours.rating).toBe('us-tv|TV-MA|600|')
+    expect(ours.cast).toEqual(['Jane Doe', 'John Roe'])
+
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  /*
+   * The point of the whole design. A header that has to grow is appended and
+   * the old one struck out, so not one byte of the film moves and every chunk
+   * offset in the tables stays true.
+   */
+  it('does not move the film to make room for the header', async () => {
+    const path = await film()
+    const before = await stat(path)
+    const sample = await localHost().readRange(path, 0, 32)
+
+    const written = await writeFreeformTags(path, { rating: 'us-tv|TV-14|500|' }, localHost())
+    expect(written.changed).toBe(true)
+    expect(written.inPlace).toBe(false)
+
+    const after = await stat(path)
+    expect(after.size).toBeGreaterThan(before.size)
+    // The front of the file — `ftyp`, and where `mdat` begins — is untouched.
+    expect(await localHost().readRange(path, 0, 32)).toEqual(sample)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('leaves everything else the file said exactly as it was', async () => {
+    const path = await film('tagged.m4v', ['-metadata', 'title=Heat', '-metadata', 'genre=Crime'])
+    await writeFreeformTags(path, { rating: 'mpaa|R|400|' }, localHost())
+
+    const tags = await probeTags(path)
+    expect(tags.title).toBe('Heat')
+    expect(tags.genre).toBe('Crime')
+    expect(tags.iTunEXTC).toBe('mpaa|R|400|')
+  })
+
+  /*
+   * Without this every repair of an already-tagged file would decide the tags
+   * were missing and write the header again — and since ffprobe cannot see
+   * `sdes`, nothing above this module could tell that it already matched.
+   */
+  it('does not write a file that already says all of it', async () => {
+    const path = await film()
+    const tags = { seriesDescription: 'The same words.', rating: 'us-tv|TV-MA|600|' }
+    expect((await writeFreeformTags(path, tags, localHost())).changed).toBe(true)
+
+    const size = (await stat(path)).size
+    const again = await writeFreeformTags(path, tags, localHost())
+    expect(again.changed).toBe(false)
+    expect((await stat(path)).size).toBe(size)
+  })
+
+  it('writes a changed value over the old one rather than beside it', async () => {
+    const path = await film()
+    await writeFreeformTags(path, { rating: 'us-tv|TV-MA|600|' }, localHost())
+    await writeFreeformTags(path, { rating: 'us-tv|TV-PG|200|' }, localHost())
+
+    const ours = await readFreeformTags(path, localHost())
+    expect(ours.rating).toBe('us-tv|TV-PG|200|')
+    const tags = await probeTags(path)
+    expect(tags.iTunEXTC).toBe('us-tv|TV-PG|200|')
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('says so, and changes nothing, when the file is not an MP4', async () => {
+    const path = join(dir, 'notes.txt')
+    await writeFile(path, 'this is not a film')
+    const written = await writeFreeformTags(path, { rating: 'mpaa|R|400|' }, localHost())
+    expect(written.changed).toBe(false)
+    expect(written.note).toContain('no MP4 header')
+  })
+
+  it('finds nothing in a file that was never tagged, rather than failing', async () => {
+    expect(await readFreeformTags(await film(), localHost())).toEqual({})
+  })
+})
+
+describe('reading a header', () => {
+  it('stops at a box that claims to run past the end rather than reading on', () => {
+    // A size of 4 GB in an 80-byte header. The walk has to refuse it: trusting
+    // it would index past the buffer on every later read.
+    const bytes = new Uint8Array(80)
+    bytes.set([0xff, 0xff, 0xff, 0xff], 0)
+    bytes.set(new TextEncoder().encode('udta'), 4)
+    expect(boxesIn(bytes, 0, bytes.length)).toEqual([])
+  })
+
+  it('finds nothing in a header with no tag block', () => {
+    const moov = new Uint8Array(16)
+    new DataView(moov.buffer).setUint32(0, 16)
+    moov.set(new TextEncoder().encode('moov'), 4)
+    new DataView(moov.buffer).setUint32(8, 8)
+    moov.set(new TextEncoder().encode('mvhd'), 12)
+    expect(readTagsFromMoov(moov)).toEqual({})
+    // And asks for nothing when nothing was asked of it.
+    expect(moovWithTags(moov, {})).toBeUndefined()
+  })
+})
+
+/**
+ * The one track ffmpeg will not name.
+ *
+ * Chapters are written out of the container's chapter list rather than mapped
+ * as a stream, so there is no `-metadata:s:` to hang a name on and the track
+ * comes out called `SubtitleHandler` — which is both wrong and the name a
+ * real subtitle track carries.
+ */
+describe('naming the chapter track', () => {
+  /** A film with two chapters in it. */
+  async function chaptered(): Promise<string> {
+    const meta = join(dir, 'chapters.txt')
+    await writeFile(
+      meta,
+      ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=One\n' +
+        '[CHAPTER]\nTIMEBASE=1/1000\nSTART=500\nEND=1000\ntitle=Two\n'
+    )
+    const source = await film('source.m4v')
+    const path = join(dir, 'chaptered.m4v')
+    await run(FFMPEG, [
+      '-loglevel', 'error',
+      '-i', source, '-i', meta,
+      '-map', '0', '-map_metadata', '1', '-map_chapters', '1',
+      '-c', 'copy', '-movflags', '+faststart',
+      '-f', 'mp4', '-y', path
+    ])
+    return path
+  }
+
+  /** Every track's handler name, in order. */
+  async function handlerNames(path: string): Promise<string[]> {
+    const { stdout } = await run(FFPROBE, [
+      '-v', 'error', '-show_entries', 'stream_tags=handler_name', '-of', 'json', path
+    ])
+    return (JSON.parse(stdout).streams ?? []).map(
+      (stream: { tags?: { handler_name?: string } }) => stream.tags?.handler_name ?? ''
+    )
+  }
+
+  it('renames it, and leaves every other track alone', async () => {
+    const path = await chaptered()
+    expect(await handlerNames(path)).toContain('SubtitleHandler')
+
+    const written = await writeHeader(path, { chapterName: 'Chapter Track' }, localHost())
+    expect(written.changed).toBe(true)
+
+    const names = await handlerNames(path)
+    expect(names).toContain('Chapter Track')
+    expect(names).not.toContain('SubtitleHandler')
+    // ffmpeg named these two on the command line; nothing here touched them.
+    expect(names).toContain('VideoHandler')
+    expect(names).toContain('SoundHandler')
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  /*
+   * A name one character shorter changes four box lengths. If any of them is
+   * left saying the old number the header stops parsing where the name ends,
+   * and every chapter after it is lost.
+   */
+  it('keeps the chapters themselves', async () => {
+    const path = await chaptered()
+    await writeHeader(path, { chapterName: 'Chapter Track' }, localHost())
+
+    const { stdout } = await run(FFPROBE, ['-v', 'error', '-show_chapters', '-of', 'json', path])
+    const chapters = JSON.parse(stdout).chapters ?? []
+    expect(chapters).toHaveLength(2)
+    expect(chapters[0].tags.title).toBe('One')
+    expect(chapters[1].tags.title).toBe('Two')
+  })
+
+  it('does not write a file whose chapter track is already named', async () => {
+    const path = await chaptered()
+    await writeHeader(path, { chapterName: 'Chapter Track' }, localHost())
+    const size = (await stat(path)).size
+
+    const again = await writeHeader(path, { chapterName: 'Chapter Track' }, localHost())
+    expect(again.changed).toBe(false)
+    expect((await stat(path)).size).toBe(size)
+  })
+
+  it('does nothing at all to a film with no chapters', async () => {
+    const path = await film()
+    expect((await writeHeader(path, { chapterName: 'Chapter Track' }, localHost())).changed).toBe(false)
+  })
+
+  it('writes the tags and the name in one pass', async () => {
+    const path = await chaptered()
+    const written = await writeHeader(
+      path,
+      { tags: { rating: 'us-tv|TV-14|500|' }, chapterName: 'Chapter Track' },
+      localHost()
+    )
+    expect(written.changed).toBe(true)
+    expect(await handlerNames(path)).toContain('Chapter Track')
+    expect((await probeTags(path)).iTunEXTC).toBe('us-tv|TV-14|500|')
+    expect(await stillPlays(path)).toBe(true)
+  })
+})

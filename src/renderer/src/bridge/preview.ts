@@ -524,6 +524,7 @@ export function installPreviewBridge(): void {
     // With the defaults it holds one entry — the track's own — which is what
     // made it look broken.
     subtitleSearchLanguages: ['fre', 'spa', 'deu'],
+    preferredLanguages: ['eng', 'spa', 'fre'],
     // On, so the Arrivals screen shows the list rather than the "switch this
     // on" panel. The whole point of the harness is to look at the list.
     intakeEnabled: true,

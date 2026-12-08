@@ -22,7 +22,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AnalysisResult, AppSettings, SubtitleStream } from '@shared/types.js'
-import { languageName, languageOptions, normalizeLanguage } from '@shared/languages.js'
+import { languageName, normalizeLanguage } from '@shared/languages.js'
+import LanguagePicker from './LanguagePicker.js'
 import { newId } from '@shared/ids.js'
 import { isTextSubtitle } from '@shared/plex/rules.js'
 import type { Cue } from '@shared/subtitles/cues.js'
@@ -601,15 +602,14 @@ export default function SubtitleDialog({
             {/* ---------- translation ---------- */}
             <h4 className="block-heading">Translate</h4>
             <div className="subtitle-actions">
-              <select value={target} onChange={(event) => setTarget(event.target.value)} disabled={!!busy}>
-                {languageOptions()
-                  .filter((option) => option.value !== 'und')
-                  .map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-              </select>
+              <LanguagePicker
+                label="Translate into"
+                value={target}
+                onChange={setTarget}
+                disabled={!!busy}
+                preferred={settings.preferredLanguages}
+                omit={['und']}
+              />
               <button disabled={!!busy || normalizeLanguage(target) === loaded.language} onClick={translateIt}>
                 Translate from {languageName(loaded.language)}
               </button>

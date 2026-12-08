@@ -1,0 +1,665 @@
+/**
+ * The three tags neither ffmpeg nor mp4tags will write.
+ *
+ * Apple keeps a film's rating and its cast outside the ordinary tag atoms, in
+ * freeform `----` boxes that carry their own vendor and name, and it keeps a
+ * series' description in `sdes`. Nothing this app shells out to writes any of
+ * the three: ffmpeg drops an unknown key on the floor, and with
+ * `-movflags use_metadata_tags` it writes it into the `mdta` namespace
+ * instead, where ffprobe can read it back and no player ever looks — which is
+ * worse than not writing it, because the app would then show a rating that
+ * nothing displays. mp4tags has a `-rating`, but it is the clean/explicit
+ * advisory, not the content rating a television episode carries.
+ *
+ * So they are written here, straight into `moov/udta/meta/ilst`.
+ *
+ * **The file is only ever rewritten when it has to be.** `moov` sits at the
+ * front of a file this app produces, so growing it moves every byte after it
+ * and every chunk offset with them. Where there is slack beside the header —
+ * `free` padding, which is what mp4v2 leaves and what this leaves too — the
+ * new header goes in where the old one was and not one byte of the film is
+ * touched. Only when there is no room does the file get rewritten, and the
+ * rewrite leaves padding behind so the next change to it does not.
+ *
+ * A value already in the file is not written again. These tags cannot be
+ * compared against what ffprobe reports, because ffprobe does not report
+ * `sdes` at all, so the comparison is made against the file's own bytes here.
+ * Without that, every repair of a tagged file would decide the tags were
+ * missing and rewrite six gigabytes to put back what was already there.
+ */
+
+import type { RepairHost } from '../host.js'
+
+/** What this module can write, in the app's own words rather than Apple's. */
+export interface FreeformTags {
+  /** `sdes`: the series' description, which is not this episode's. */
+  seriesDescription?: string
+  /** `----:com.apple.iTunes:iTunEXTC`, e.g. `us-tv|TV-MA|600|`. */
+  rating?: string
+  /** `----:com.apple.iTunes:iTunMOVI`, as a plain list of names. */
+  cast?: readonly string[]
+}
+
+/** The vendor every freeform atom Apple reads is filed under. */
+const VENDOR = 'com.apple.iTunes'
+
+interface Box {
+  type: string
+  /** Offset of the box itself, from the start of whatever it was parsed in. */
+  start: number
+  size: number
+  /** 8, or 16 for a 64-bit size. */
+  header: number
+}
+
+const text = new TextEncoder()
+const fromBytes = new TextDecoder()
+
+function u32(bytes: Uint8Array, at: number): number {
+  return ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3]
+}
+
+function putU32(bytes: Uint8Array, at: number, value: number): void {
+  bytes[at] = (value >>> 24) & 0xff
+  bytes[at + 1] = (value >>> 16) & 0xff
+  bytes[at + 2] = (value >>> 8) & 0xff
+  bytes[at + 3] = value & 0xff
+}
+
+/** Every box at one level, in order. */
+export function boxesIn(bytes: Uint8Array, start: number, end: number): Box[] {
+  const found: Box[] = []
+  let at = start
+  while (at + 8 <= end) {
+    let size = u32(bytes, at)
+    let header = 8
+    if (size === 1) {
+      // A 64-bit size. Anything needing the high word is far larger than a
+      // header, so a file claiming one here is not one this will touch.
+      if (at + 16 > end || u32(bytes, at + 8) !== 0) return found
+      size = u32(bytes, at + 12)
+      header = 16
+    } else if (size === 0) {
+      size = end - at
+    }
+    if (size < header || at + size > end) return found
+    found.push({ type: fromBytes.decode(bytes.subarray(at + 4, at + 8)), start: at, size, header })
+    at += size
+  }
+  return found
+}
+
+function find(bytes: Uint8Array, start: number, end: number, type: string): Box | undefined {
+  return boxesIn(bytes, start, end).find((box) => box.type === type)
+}
+
+/**
+ * Where a container box's children start.
+ *
+ * `meta` is the awkward one: in an MP4 it is a full box, so four bytes of
+ * version and flags come first, and in some QuickTime files it is not. The
+ * four bytes are zero in the first case and the start of a box size in the
+ * second, and a box size of zero is only legal for the last box in a file —
+ * so a zero there means version and flags, every time.
+ */
+function childrenOf(bytes: Uint8Array, box: Box): number {
+  const at = box.start + box.header
+  if (box.type !== 'meta') return at
+  return u32(bytes, at) === 0 ? at + 4 : at
+}
+
+function box(type: string, payload: Uint8Array): Uint8Array {
+  const out = new Uint8Array(8 + payload.length)
+  putU32(out, 0, out.length)
+  out.set(text.encode(type), 4)
+  out.set(payload, 8)
+  return out
+}
+
+function join(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((sum, part) => sum + part.length, 0)
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const part of parts) {
+    out.set(part, at)
+    at += part.length
+  }
+  return out
+}
+
+/** A `data` box holding UTF-8 text, which is type 1 in Apple's numbering. */
+function dataBox(value: string): Uint8Array {
+  const body = text.encode(value)
+  const payload = new Uint8Array(8 + body.length)
+  putU32(payload, 0, 1)
+  putU32(payload, 4, 0)
+  payload.set(body, 8)
+  return box('data', payload)
+}
+
+function readDataBox(bytes: Uint8Array, start: number, end: number): string | undefined {
+  const data = find(bytes, start, end, 'data')
+  if (!data) return undefined
+  const from = data.start + data.header + 8
+  if (from > data.start + data.size) return undefined
+  return fromBytes.decode(bytes.subarray(from, data.start + data.size))
+}
+
+/** A string box whose four bytes of flags are always zero: `mean` and `name`. */
+function labelBox(type: string, value: string): Uint8Array {
+  const body = text.encode(value)
+  const payload = new Uint8Array(4 + body.length)
+  putU32(payload, 0, 0)
+  payload.set(body, 4)
+  return box(type, payload)
+}
+
+function freeformBox(name: string, value: string): Uint8Array {
+  return box('----', join([labelBox('mean', VENDOR), labelBox('name', name), dataBox(value)]))
+}
+
+function readLabel(bytes: Uint8Array, start: number, end: number, type: string): string | undefined {
+  const found = find(bytes, start, end, type)
+  if (!found) return undefined
+  return fromBytes.decode(bytes.subarray(found.start + found.header + 4, found.start + found.size))
+}
+
+/* ------------------------------------------------------------------ *
+ * The cast list, which Apple keeps as a property list
+ * ------------------------------------------------------------------ */
+
+const PLIST_HEAD =
+  '<?xml version="1.0" encoding="UTF-8"?>\n' +
+  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
+  '<plist version="1.0">'
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
+/**
+ * The cast as `iTunMOVI` wants it.
+ *
+ * A dictionary holding one array, where every entry is a dictionary with a
+ * single `name`. It is a verbose way to write a list of people and it is the
+ * shape iTunes reads, which is the only thing that decides it here.
+ */
+export function castPlist(cast: readonly string[]): string {
+  const people = cast
+    .map((name) => name.trim())
+    .filter((name) => name !== '')
+    .map((name) => `<dict><key>name</key><string>${escapeXml(name)}</string></dict>`)
+    .join('')
+  return `${PLIST_HEAD}<dict><key>cast</key><array>${people}</array></dict></plist>`
+}
+
+/** The names back out of one, for showing what a file already says. */
+export function castFromPlist(plist: string): string[] {
+  const names: string[] = []
+  const pattern = /<key>name<\/key>\s*<string>([\s\S]*?)<\/string>/g
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(plist)) !== null) {
+    names.push(
+      match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()
+    )
+  }
+  return names
+}
+
+/* ------------------------------------------------------------------ *
+ * Reading and writing the header
+ * ------------------------------------------------------------------ */
+
+/** Which atom holds each of the three, and whether it is a freeform one. */
+const ATOMS = {
+  seriesDescription: { type: 'sdes', freeform: false },
+  rating: { type: 'iTunEXTC', freeform: true },
+  cast: { type: 'iTunMOVI', freeform: true }
+} as const
+
+/** The tags, as the ilst they would be written as. */
+export function encodeTags(tags: FreeformTags): { type: string; freeform: boolean; bytes: Uint8Array }[] {
+  const out: { type: string; freeform: boolean; bytes: Uint8Array }[] = []
+  const add = (atom: { type: string; freeform: boolean }, value: string): void => {
+    out.push({
+      ...atom,
+      bytes: atom.freeform ? freeformBox(atom.type, value) : box(atom.type, dataBox(value))
+    })
+  }
+  if (tags.seriesDescription !== undefined) add(ATOMS.seriesDescription, tags.seriesDescription)
+  if (tags.rating !== undefined) add(ATOMS.rating, tags.rating)
+  if (tags.cast !== undefined) add(ATOMS.cast, castPlist(tags.cast))
+  return out
+}
+
+/** What one ilst entry is, by the name this module files it under. */
+function nameOfEntry(bytes: Uint8Array, entry: Box): string | undefined {
+  if (entry.type !== '----') return entry.type
+  return readLabel(bytes, entry.start + entry.header, entry.start + entry.size, 'name')
+}
+
+/** The three tags a header already carries. */
+export function readTagsFromMoov(moov: Uint8Array): FreeformTags {
+  const found: FreeformTags = {}
+  const udta = find(moov, moov.length > 8 ? 8 : 0, moov.length, 'udta')
+  if (!udta) return found
+  const meta = find(moov, childrenOf(moov, udta), udta.start + udta.size, 'meta')
+  if (!meta) return found
+  const ilst = find(moov, childrenOf(moov, meta), meta.start + meta.size, 'ilst')
+  if (!ilst) return found
+
+  for (const entry of boxesIn(moov, childrenOf(moov, ilst), ilst.start + ilst.size)) {
+    const name = nameOfEntry(moov, entry)
+    const value = readDataBox(moov, entry.start + entry.header, entry.start + entry.size)
+    if (value === undefined) continue
+    if (name === ATOMS.seriesDescription.type) found.seriesDescription = value
+    else if (name === ATOMS.rating.type) found.rating = value
+    else if (name === ATOMS.cast.type) found.cast = castFromPlist(value)
+  }
+  return found
+}
+
+/**
+ * The same header with these tags in it, or nothing when it already has them.
+ *
+ * Entries this module owns are replaced wherever they already sit, and every
+ * other entry is kept exactly as it was: a file's artwork and its sort names
+ * are nothing to do with this and must come through untouched.
+ */
+export function moovWithTags(moov: Uint8Array, tags: FreeformTags): Uint8Array | undefined {
+  const wanted = encodeTags(tags)
+  if (wanted.length === 0) return undefined
+
+  const current = readTagsFromMoov(moov)
+  const sameAlready =
+    (tags.seriesDescription === undefined || tags.seriesDescription === (current.seriesDescription ?? '')) &&
+    (tags.rating === undefined || tags.rating === (current.rating ?? '')) &&
+    (tags.cast === undefined || castPlist(tags.cast) === castPlist(current.cast ?? []))
+  if (sameAlready) return undefined
+
+  const ours = new Set(wanted.map((entry) => entry.type))
+  const kept: Uint8Array[] = []
+
+  const udta = find(moov, 8, moov.length, 'udta')
+  const meta = udta ? find(moov, childrenOf(moov, udta), udta.start + udta.size, 'meta') : undefined
+  const ilst = meta ? find(moov, childrenOf(moov, meta), meta.start + meta.size, 'ilst') : undefined
+  // Whatever else lives under `meta` — the handler that says these are iTunes
+  // tags, and anything else a tagger left there.
+  const metaExtras: Uint8Array[] = []
+
+  if (meta && ilst) {
+    for (const child of boxesIn(moov, childrenOf(moov, meta), meta.start + meta.size)) {
+      if (child.type !== 'ilst') metaExtras.push(moov.subarray(child.start, child.start + child.size))
+    }
+    for (const entry of boxesIn(moov, childrenOf(moov, ilst), ilst.start + ilst.size)) {
+      const name = nameOfEntry(moov, entry)
+      if (name !== undefined && ours.has(name)) continue
+      kept.push(moov.subarray(entry.start, entry.start + entry.size))
+    }
+  } else {
+    // No tag block at all, so this file gets the handler that says one is
+    // here. Without it, players treat the whole `meta` box as unreadable.
+    const handler = new Uint8Array(8 + 'mdirappl'.length + 9)
+    handler.set(text.encode('mdirappl'), 8)
+    metaExtras.push(box('hdlr', handler))
+  }
+
+  const newIlst = box('ilst', join([...kept, ...wanted.map((entry) => entry.bytes)]))
+  const metaPayload = join([new Uint8Array(4), ...metaExtras, newIlst])
+  const newMeta = box('meta', metaPayload)
+
+  // Everything in `udta` that is not the tag block, kept in place.
+  const udtaExtras: Uint8Array[] = []
+  if (udta) {
+    for (const child of boxesIn(moov, childrenOf(moov, udta), udta.start + udta.size)) {
+      if (child.type !== 'meta') udtaExtras.push(moov.subarray(child.start, child.start + child.size))
+    }
+  }
+  const newUdta = box('udta', join([...udtaExtras, newMeta]))
+
+  // And everything in `moov` that is not `udta`.
+  const moovChildren: Uint8Array[] = []
+  for (const child of boxesIn(moov, 8, moov.length)) {
+    if (child.type !== 'udta') moovChildren.push(moov.subarray(child.start, child.start + child.size))
+  }
+  return box('moov', join([...moovChildren, newUdta]))
+}
+
+/* ------------------------------------------------------------------ *
+ * The one track ffmpeg cannot name
+ * ------------------------------------------------------------------ */
+
+/**
+ * Give the chapter track the name the other three tracks get.
+ *
+ * Every mapped track's name is set on the ffmpeg command line. Chapters are
+ * not a mapped track — they are written out of the container's chapter list
+ * — so there is no stream specifier to hang `-metadata` on, and the track
+ * comes out called `SubtitleHandler`, which is both wrong and the name a real
+ * subtitle track would have.
+ *
+ * It is found by its handler type rather than by its name: `text` is the
+ * handler a chapter track has, and `sbtl` is the one a subtitle track has, so
+ * the two are told apart by what they are rather than by what something
+ * called them.
+ *
+ * Returns the header unchanged — as `undefined` — when there is nothing to
+ * do, because a header that does not need writing must not be written.
+ */
+export function moovWithChapterName(moov: Uint8Array, name: string): Uint8Array | undefined {
+  const wanted = text.encode(name)
+  let changed = false
+
+  // Rebuilt in the order the file had them: a track's number is its position
+  // in the header, and every chapter reference in the file is by number.
+  const children: Uint8Array[] = []
+  for (const child of boxesIn(moov, 8, moov.length)) {
+    const slice = moov.subarray(child.start, child.start + child.size)
+    if (child.type !== 'trak') {
+      children.push(slice)
+      continue
+    }
+    const rebuilt = trakWithChapterName(slice, wanted)
+    if (rebuilt) changed = true
+    children.push(rebuilt ?? slice)
+  }
+
+  return changed ? box('moov', join(children)) : undefined
+}
+
+/** One track, renamed, or nothing when it is not the chapter track. */
+function trakWithChapterName(trak: Uint8Array, name: Uint8Array): Uint8Array | undefined {
+  const mdia = find(trak, 8, trak.length, 'mdia')
+  if (!mdia) return undefined
+  const hdlr = find(trak, childrenOf(trak, mdia), mdia.start + mdia.size, 'hdlr')
+  if (!hdlr) return undefined
+
+  // `hdlr` is a full box: version and flags, four reserved bytes, the handler
+  // type, twelve more reserved bytes, then the name.
+  const body = hdlr.start + hdlr.header
+  const handler = fromBytes.decode(trak.subarray(body + 8, body + 12))
+  if (handler !== 'text') return undefined
+
+  const nameAt = body + 24
+  const current = trak.subarray(nameAt, hdlr.start + hdlr.size)
+  const trimmed = current[current.length - 1] === 0 ? current.subarray(0, current.length - 1) : current
+  if (fromBytes.decode(trimmed) === fromBytes.decode(name)) return undefined
+
+  const fixed = join([
+    trak.subarray(hdlr.start + 8, nameAt),
+    name,
+    new Uint8Array([0])
+  ])
+  const newHdlr = box('hdlr', fixed)
+
+  return rebuildAround(trak, [
+    { box: mdia, replaceChild: { box: hdlr, with: newHdlr } }
+  ])
+}
+
+/**
+ * A box rebuilt with one of its grandchildren replaced.
+ *
+ * Every ancestor's size has to be recomputed, which is the whole reason this
+ * is not a byte patch: a name one character shorter changes four lengths.
+ */
+function rebuildAround(
+  outer: Uint8Array,
+  path: { box: Box; replaceChild: { box: Box; with: Uint8Array } }[]
+): Uint8Array {
+  const [{ box: container, replaceChild }] = path
+  const rebuiltChildren: Uint8Array[] = []
+  for (const child of boxesIn(outer, childrenOf(outer, container), container.start + container.size)) {
+    rebuiltChildren.push(
+      child.start === replaceChild.box.start
+        ? replaceChild.with
+        : outer.subarray(child.start, child.start + child.size)
+    )
+  }
+  const newContainer = box(container.type, join(rebuiltChildren))
+
+  const top: Uint8Array[] = []
+  for (const child of boxesIn(outer, 8, outer.length)) {
+    top.push(
+      child.start === container.start ? newContainer : outer.subarray(child.start, child.start + child.size)
+    )
+  }
+  return box(fromBytes.decode(outer.subarray(4, 8)), join(top))
+}
+
+/* ------------------------------------------------------------------ *
+ * Getting it into the file
+ * ------------------------------------------------------------------ */
+
+interface TopLevelBox {
+  type: string
+  start: number
+  size: number
+}
+
+/**
+ * Walk the top level of the file, reading only each box's header.
+ *
+ * A box says how long it is, so finding `moov` costs one sixteen-byte read
+ * per box rather than a read of the file. It matters because `moov` is at the
+ * front of a file this app wrote and at the back of one `mp4tags` has
+ * touched, and the walk has to be as cheap in the second case as the first.
+ */
+async function topLevelBoxes(
+  path: string,
+  host: Pick<RepairHost, 'readRange'>,
+  fileSize: number
+): Promise<TopLevelBox[]> {
+  const found: TopLevelBox[] = []
+  let at = 0
+  while (at + 8 <= fileSize && found.length < 64) {
+    const header = await host.readRange(path, at, 16)
+    if (header.length < 8) break
+    let size = u32(header, 0)
+    if (size === 1) {
+      if (header.length < 16 || u32(header, 8) !== 0) break
+      size = u32(header, 12)
+    } else if (size === 0) {
+      size = fileSize - at
+    }
+    if (size < 8 || at + size > fileSize) break
+    found.push({ type: fromBytes.decode(header.subarray(4, 8)), start: at, size })
+    at += size
+  }
+  return found
+}
+
+export interface TagWrite {
+  /** False when the file already said all of it. */
+  changed: boolean
+  /** True when the header went back where it was, leaving the film untouched. */
+  inPlace: boolean
+  /** For the job log. */
+  note: string
+}
+
+/**
+ * Put these tags into this MP4.
+ *
+ * The header is replaced, never the film. Where the new header fits in the
+ * space the old one had, it goes there. Where it does not, it is appended and
+ * the old one is marked `free` — which is what mp4v2 does, and the order of
+ * the two writes is what makes it safe to interrupt: until the old header is
+ * struck out the file still reads, with the old tags, and after it the file
+ * reads with the new ones. There is no moment at which it reads as neither.
+ *
+ * Nothing moves either way, so no chunk offset has to be corrected: the
+ * sample data stays exactly where every table already says it is.
+ */
+export async function writeHeader(
+  path: string,
+  wanted: { tags?: FreeformTags; chapterName?: string },
+  host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>
+): Promise<TagWrite> {
+  const tags = wanted.tags ?? {}
+  const nothing: TagWrite = { changed: false, inPlace: true, note: 'The file already said all of it.' }
+  if (encodeTags(tags).length === 0 && wanted.chapterName === undefined) return nothing
+
+  const stat = await host.stat(path)
+  if (!stat) return { changed: false, inPlace: true, note: 'The file is not there.' }
+
+  const boxes = await topLevelBoxes(path, host, stat.sizeBytes)
+  const moovBox = boxes.find((one) => one.type === 'moov')
+  if (!moovBox) return { changed: false, inPlace: true, note: 'This file has no MP4 header to write into.' }
+
+  const moov = await host.readRange(path, moovBox.start, moovBox.size)
+  if (moov.length !== moovBox.size) {
+    return { changed: false, inPlace: true, note: 'The MP4 header could not be read in full.' }
+  }
+
+  /*
+   * Both jobs on one header, because both are a rewrite of `moov` and doing
+   * them separately would write the file twice to no purpose. Either can
+   * decline — a header that already says it needs no writing — and the other
+   * still goes ahead.
+   */
+  let rebuilt = moovWithTags(moov, tags)
+  if (wanted.chapterName !== undefined) {
+    rebuilt = moovWithChapterName(rebuilt ?? moov, wanted.chapterName) ?? rebuilt
+  }
+  if (!rebuilt) return nothing
+
+  const spare = moovBox.size - rebuilt.length
+  // A gap of one to seven bytes cannot be filled: the smallest box there is
+  // has an eight-byte header. Appending is correct in that case and costs the
+  // same as everywhere else, so it is not worth a cleverer answer.
+  if (spare === 0 || spare >= 8) {
+    await host.writeRange(path, moovBox.start, rebuilt)
+    if (spare >= 8) {
+      const filler = new Uint8Array(8)
+      putU32(filler, 0, spare)
+      filler.set(text.encode('free'), 4)
+      await host.writeRange(path, moovBox.start + rebuilt.length, filler)
+    }
+    return { changed: true, inPlace: true, note: 'Wrote the tags into the header where it already was.' }
+  }
+
+  // Appended first. Two headers are in the file for as long as this takes,
+  // and a reader takes the first one it finds — which is still the old one,
+  // so the file reads correctly throughout.
+  await host.writeRange(path, stat.sizeBytes, rebuilt)
+  const struck = new Uint8Array(8)
+  putU32(struck, 0, moovBox.size)
+  struck.set(text.encode('free'), 4)
+  await host.writeRange(path, moovBox.start, struck)
+  return {
+    changed: true,
+    inPlace: false,
+    note: 'The header had to grow, so it was written to the end of the file and the old one struck out. The film itself was not touched.'
+  }
+}
+
+/** Just the tags, for a caller that has nothing to say about chapters. */
+export async function writeFreeformTags(
+  path: string,
+  tags: FreeformTags,
+  host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>
+): Promise<TagWrite> {
+  return writeHeader(path, { tags }, host)
+}
+
+/** The three tags this file already carries, for showing what is there. */
+export async function readFreeformTags(
+  path: string,
+  host: Pick<RepairHost, 'stat' | 'readRange'>
+): Promise<FreeformTags> {
+  const stat = await host.stat(path)
+  if (!stat) return {}
+  const boxes = await topLevelBoxes(path, host, stat.sizeBytes)
+  const moovBox = boxes.find((one) => one.type === 'moov')
+  if (!moovBox) return {}
+  const moov = await host.readRange(path, moovBox.start, moovBox.size)
+  return moov.length === moovBox.size ? readTagsFromMoov(moov) : {}
+}
+
+/* ------------------------------------------------------------------ *
+ * Meeting the rest of the app, which speaks in flat tag records
+ * ------------------------------------------------------------------ */
+
+/**
+ * The keys these three are known by everywhere else.
+ *
+ * Two of them are Apple's own atom names, because that is what ffprobe calls
+ * them when it reports them and a value read under one name and written under
+ * another is a value that looks ignored. `cast` is this app's own word: the
+ * atom holds a property list, and a text box showing XML is not a field
+ * anybody can edit.
+ */
+export const SERIES_DESCRIPTION_KEY = 'sdes'
+export const RATING_KEY = 'iTunEXTC'
+export const CAST_KEY = 'cast'
+
+export const FREEFORM_TAG_KEYS: readonly string[] = [SERIES_DESCRIPTION_KEY, RATING_KEY, CAST_KEY]
+
+/** Whether this tag is one only this module can write. */
+export function isFreeformTag(key: string): boolean {
+  return FREEFORM_TAG_KEYS.includes(key)
+}
+
+/** The ones ffmpeg and mp4tags can write, and the ones only this can. */
+export function splitFreeformTags(tags: Record<string, string>): {
+  plain: Record<string, string>
+  freeform: Record<string, string>
+} {
+  const plain: Record<string, string> = {}
+  const freeform: Record<string, string> = {}
+  for (const [key, value] of Object.entries(tags)) {
+    if (isFreeformTag(key)) freeform[key] = value
+    else plain[key] = value
+  }
+  return { plain, freeform }
+}
+
+/** A flat record as this module's three fields. */
+export function tagsFromRecord(record: Record<string, string>): FreeformTags {
+  const tags: FreeformTags = {}
+  if (record[SERIES_DESCRIPTION_KEY] !== undefined) tags.seriesDescription = record[SERIES_DESCRIPTION_KEY]
+  if (record[RATING_KEY] !== undefined) tags.rating = record[RATING_KEY]
+  if (record[CAST_KEY] !== undefined) {
+    tags.cast = record[CAST_KEY]
+      .split(',')
+      .map((name) => name.trim())
+      .filter((name) => name !== '')
+  }
+  return tags
+}
+
+/**
+ * What this file says, in the flat form the rest of the app reads.
+ *
+ * Merged into what ffprobe reported, for two reasons that pull the same way:
+ * ffprobe does not report `sdes` at all, and it reports the cast as the
+ * property list rather than as a list of people. Without this the editor
+ * would show both fields empty on a file that has them, and every repair
+ * would then decide they needed writing again.
+ */
+export async function freeformTagsForFile(
+  path: string,
+  host: Pick<RepairHost, 'stat' | 'readRange'>
+): Promise<Record<string, string>> {
+  const found = await readFreeformTags(path, host)
+  const record: Record<string, string> = {}
+  if (found.seriesDescription) record[SERIES_DESCRIPTION_KEY] = found.seriesDescription
+  if (found.rating) record[RATING_KEY] = found.rating
+  if (found.cast?.length) record[CAST_KEY] = found.cast.join(', ')
+  return record
+}
+
+/** Write the freeform part of a tag record, and say what happened. */
+export async function writeFreeformRecord(
+  path: string,
+  record: Record<string, string>,
+  host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>
+): Promise<TagWrite | undefined> {
+  const tags = tagsFromRecord(record)
+  if (encodeTags(tags).length === 0) return undefined
+  return writeFreeformTags(path, tags, host)
+}

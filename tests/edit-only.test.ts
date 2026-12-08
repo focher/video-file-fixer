@@ -210,7 +210,7 @@ describe('what the edit asked for', () => {
       'track 1 (audio) to be named “Commentary”',
       'track 1 (audio) to play by default',
       'track 2 (subtitle) not to be forced',
-      'Title to be “Dune”'
+      'Name to be “Dune”'
     ])
   })
 

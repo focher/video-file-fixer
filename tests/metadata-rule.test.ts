@@ -117,10 +117,10 @@ describe('tags that would change nothing', () => {
   /* A padded number and a bare one are the same season, not a change. */
   it('does not read 01 and 1 as different seasons', () => {
     const file = mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], {
-      tags: { show: 'Barry', season_number: '01', episode_id: '08' }
+      tags: { show: 'Barry', season_number: '01', episode_sort: '08' }
     })
     const result = analyzeFile(file, DEFAULT_SETTINGS, {
-      tags: { show: 'Barry', season_number: '1', episode_id: '8' }
+      tags: { show: 'Barry', season_number: '1', episode_sort: '8' }
     })
     expect(result.plan.metadataTags).toBeUndefined()
   })

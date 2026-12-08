@@ -2837,6 +2837,91 @@ button.expander:hover:not(:disabled) {
 }
 
 /* A dropdown under its trigger; the parent is `position: relative`. */
+/* ---------- language picker ---------- */
+
+/*
+ * A dropdown that opens at the top of its list rather than at what is
+ * chosen. The trigger is sized and coloured as the native selects beside it
+ * so a screen holding both does not look like two different programs.
+ */
+.language-picker {
+  position: relative;
+  display: inline-block;
+  min-width: 160px;
+}
+
+.language-picker-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg-input, var(--bg-raised));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.language-picker-trigger:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.language-picker-trigger .placeholder {
+  color: var(--text-muted);
+}
+
+.language-picker-trigger .caret {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.language-picker-list {
+  left: 0;
+  min-width: 100%;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.language-picker-item {
+  padding: 5px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: none;
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.language-picker-item.active {
+  background: var(--accent-soft);
+}
+
+.language-picker-item.chosen {
+  font-weight: 600;
+}
+
+/*
+ * The line under the pinned few. A rule rather than a heading: it says where
+ * one list stops and the next starts without adding a row that is not a
+ * language and that the keyboard would have to step over.
+ */
+.language-picker-item.first-of-all {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  padding-top: 8px;
+}
+
 .popover {
   position: absolute;
   top: calc(100% + 4px);

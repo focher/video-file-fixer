@@ -718,3 +718,105 @@ describe('buildRepairCommand — replacing incompatible audio', () => {
     expect(args.some((arg) => /^-c:a:\d+$/.test(arg))).toBe(false)
   })
 })
+
+/**
+ * What every track is called, and what the file says made it.
+ *
+ * Two decisions, both about not writing something invented into a file:
+ * a track is named for what it is, and nothing claims to be the thing that
+ * encoded it.
+ */
+describe('buildRepairCommand — names and the encoding tool', () => {
+  /** Every `-metadata:s:…` pair in the command, as [specifier, value]. */
+  function streamMetadata(args: string[], field: string): [string, string][] {
+    return args.flatMap((arg, index) =>
+      arg.startsWith('-metadata:s:') && args[index + 1]?.startsWith(`${field}=`)
+        ? [[arg.slice('-metadata:s:'.length), args[index + 1].slice(field.length + 1)] as const]
+        : []
+    ) as [string, string][]
+  }
+
+  it('names each track for what it is, in an MP4', () => {
+    const result = analyzeFile(
+      mp4([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, language: 'eng' }),
+        subtitle({ index: 2, language: 'eng' })
+      ]),
+      DEFAULT_SETTINGS
+    )
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+
+    expect(streamMetadata(args, 'handler_name')).toEqual([
+      ['v:0', 'Video Track'],
+      ['a:0', 'Sound Track'],
+      ['s:0', 'Subtitle Track']
+    ])
+  })
+
+  it('leaves the names alone for Matroska, which has no such field', () => {
+    const result = analyzeFile(mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })]), {
+      ...DEFAULT_SETTINGS,
+      targetContainer: 'mkv'
+    })
+    const { args } = buildRepairCommand({
+      result,
+      settings: { ...DEFAULT_SETTINGS, targetContainer: 'mkv' },
+      outputPath: '/out/Example (2020).mkv'
+    })
+    expect(streamMetadata(args, 'handler_name')).toEqual([])
+  })
+
+  /*
+   * The companion track used to be labelled "AAC 5.1ch (Video File Fixer)".
+   * Its codec and channel count are facts a player reads off the track
+   * itself; writing them into the name as well puts this app's name in front
+   * of somebody watching a film, and says nothing they could not already see.
+   */
+  it('does not write a description into the companion track’s name', () => {
+    // An MP4 all the way through, because the handler name is an MP4 field
+    // and a Matroska output has nowhere to put one.
+    const result = analyzeFile(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'truehd', channels: 8, language: 'eng' })]),
+      DEFAULT_SETTINGS
+    )
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+
+    expect(streamMetadata(args, 'title')).toEqual([])
+    expect(streamMetadata(args, 'handler_name')).toContainEqual(['a:0', 'Sound Track'])
+    expect(args.join(' ')).not.toContain('Video File Fixer')
+  })
+
+  it('still writes a name somebody typed', () => {
+    const file = mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
+    const result = analyzeFile(file, DEFAULT_SETTINGS, { tracks: { 1: { title: 'Commentary' } } })
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+    expect(streamMetadata(args, 'title')).toEqual([['a:0', 'Commentary']])
+  })
+
+  /*
+   * `-metadata encoder=` does not do it: the muxer writes its own version
+   * into the file after the metadata has been applied, so the tag comes back
+   * whatever the metadata said. `+bitexact` is what stops it.
+   */
+  it('stops ffmpeg stamping its own version into the file', () => {
+    const result = analyzeFile(mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })]), DEFAULT_SETTINGS)
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+    expect(valueAfter(args, '-fflags')).toBe('+bitexact')
+  })
+
+  it('does not hand ffmpeg a tag it would drop on the floor', () => {
+    // ffmpeg has no way to write a content rating and does not fail on being
+    // asked, so passing it would look like it had been written.
+    const file = mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
+    const result = analyzeFile(file, DEFAULT_SETTINGS, {
+      tags: { title: 'Heat', iTunEXTC: 'mpaa|R|400|', cast: 'Al Pacino' }
+    })
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+
+    const global = args.flatMap((arg, index) => (arg === '-metadata' ? [args[index + 1]] : []))
+    expect(global).toContain('title=Heat')
+    expect(global.some((pair) => pair.startsWith('iTunEXTC='))).toBe(false)
+    expect(global.some((pair) => pair.startsWith('cast='))).toBe(false)
+  })
+})

@@ -5,6 +5,13 @@
  * answered: an MP4 has a title, a date, a description and a genre, and the
  * question is only which of the things a service said go into which of them.
  *
+ * A lookup writes what it was asked about and nothing more. It knows the
+ * media kind for certain — a film is 9 and an episode is 10 — and still does
+ * not write it, because a tag this app adds of its own accord is a reason to
+ * rewrite a file that was already right. The field is on the metadata screen
+ * for anybody who wants it set; filling it in behind them would turn every
+ * lookup over a tidy library into a library rewritten.
+ *
  * The one decision worth stating is about episodes. The title written is the
  * episode's own, never the series' — a player showing twenty-four files all
  * called "Breaking Bad" has been told nothing — and the series goes in its own

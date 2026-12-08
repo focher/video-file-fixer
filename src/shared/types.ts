@@ -735,6 +735,18 @@ export interface AppSettings {
    * in a binary anybody can open. Empty until you paste one in, and the lookup
    * simply says so until then.
    */
+  /**
+   * The languages to put at the top of every language picker.
+   *
+   * Ordering, and nothing else. Nothing is defaulted, tagged or searched for
+   * because of what is on this list — which audio track is default is
+   * `preferredAudioLanguage` and what subtitles are searched for is
+   * `subtitleSearchLanguages`, and both remain the settings that decide it.
+   * This is the list of languages somebody actually uses, so that choosing
+   * one is not a scroll through seventy.
+   */
+  preferredLanguages: string[]
+
   tmdbCredential: string
 
   /**

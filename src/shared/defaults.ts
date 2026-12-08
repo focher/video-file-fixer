@@ -105,6 +105,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   dolbyVision7: 'keep',
 
   // Empty until somebody pastes in a key of their own.
+  // English alone, because that is what an unconfigured library is tagged
+  // in more often than not, and an empty list would make this feature
+  // invisible to anybody who never finds the setting.
+  preferredLanguages: ['eng'],
   tmdbCredential: '',
 
   subtitleProvider: 'opensubtitles',

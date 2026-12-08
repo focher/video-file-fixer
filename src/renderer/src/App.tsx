@@ -1986,6 +1986,7 @@ export default function App(): React.JSX.Element {
             const entry = library.get(path)
             return entry ? [entry.file] : []
           })}
+          preferredLanguages={settings.preferredLanguages}
           onClose={() => setEditingTracks(undefined)}
           onApply={(edits) => {
             setEditingTracks(undefined)

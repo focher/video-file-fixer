@@ -22,6 +22,7 @@ import {
   type MetadataEdit
 } from '@shared/plex/metadata.js'
 import { audio, flags, mainAudio, mkv, mp4, subtitle, video } from './fixtures.js'
+import { tagsFor } from '@shared/metadata/tags.js'
 import type { MediaFile } from '@shared/types.js'
 
 const settings = DEFAULT_SETTINGS
@@ -202,22 +203,36 @@ describe('season and episode numbers', () => {
   })
 
   it('normalises what the file says', () => {
-    const file = mp4([video()], { tags: { show: 'The Wire', season_number: '01', episode_id: '03' } })
-    expect(tagsOf(file)).toEqual({ show: 'The Wire', season_number: '1', episode_id: '3' })
+    const file = mp4([video()], { tags: { show: 'The Wire', season_number: '01', episode_sort: '03' } })
+    expect(tagsOf(file)).toEqual({ show: 'The Wire', season_number: '1', episode_sort: '3' })
   })
 
   it('normalises what is about to be written', () => {
-    expect(cleanTags({ season_number: '01', episode_id: '003' })).toEqual({
+    expect(cleanTags({ season_number: '01', episode_sort: '003' })).toEqual({
       season_number: '1',
-      episode_id: '3'
+      episode_sort: '3'
     })
   })
 
+  /*
+   * The episode ID is the other atom, and it is not a number. `0101` is a
+   * production code the people who made the episode chose; taking its leading
+   * zeros off is as wrong as taking them off a postcode, and it would then be
+   * written back into the file in its mangled form.
+   */
+  it('leaves a production code exactly as it was written', () => {
+    const file = mp4([video()], { tags: { episode_id: '0101' } })
+    expect(tagsOf(file).episode_id).toBe('0101')
+    expect(cleanTags({ episode_id: '0101' })).toEqual({ episode_id: '0101' })
+    expect(changesAnything({ tags: { episode_id: '0101' } }, file)).toBe(false)
+    expect(changesAnything({ tags: { episode_id: '101' } }, file)).toBe(true)
+  })
+
   it('does not call a padded number a change worth rewriting the file for', () => {
-    const file = mp4([video()], { tags: { season_number: '01', episode_id: '03' } })
-    expect(changesAnything({ tags: { season_number: '1', episode_id: '3' } }, file)).toBe(false)
+    const file = mp4([video()], { tags: { season_number: '01', episode_sort: '03' } })
+    expect(changesAnything({ tags: { season_number: '1', episode_sort: '3' } }, file)).toBe(false)
     // Typed back exactly as the file has it, which is the same number again.
-    expect(changesAnything({ tags: { season_number: '01', episode_id: '03' } }, file)).toBe(false)
+    expect(changesAnything({ tags: { season_number: '01', episode_sort: '03' } }, file)).toBe(false)
     // A real change is still a change.
     expect(changesAnything({ tags: { season_number: '2' } }, file)).toBe(true)
   })
@@ -269,34 +284,48 @@ describe('what the editor starts with', () => {
 /**
  * The two episode atoms, on the way out.
  *
- * The screen has one Episode field; the file has two places to put it. The
- * number goes to both — but only when it is being written anyway, because
- * mirroring it unconditionally would make every file holding one atom and not
- * the other look like it needed rewriting from end to end.
+ * There is a field for each of them now, because they are two different
+ * facts: `episode_sort` is the number that orders a season, and `episode_id`
+ * is the production code whoever made it chose. Neither is inferred from the
+ * other — a screen that shows both and then quietly writes one into the other
+ * is overwriting a field somebody looked at and left alone.
  */
-describe('writing an episode number', () => {
+describe('writing the two episode atoms', () => {
   const episode = (tags: Record<string, string>): MediaFile =>
     mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { tags })
 
-  it('writes the number to both atoms when it is being changed', () => {
-    const file = episode({ show: 'Barry', season_number: '1', episode_id: '7' })
-    expect(tagsToWrite(file, { tags: { episode_id: '8' } })).toEqual({ episode_id: '8', episode_sort: '8' })
+  it('writes the number to the atom that holds numbers', () => {
+    const file = episode({ show: 'Barry', season_number: '1', episode_sort: '7' })
+    expect(tagsToWrite(file, { tags: { episode_sort: '8' } })).toEqual({ episode_sort: '8' })
   })
 
-  it('does not rewrite a file just to add the second atom', () => {
-    // The file says episode 8 already, in the only atom it has. Adding the
-    // other one is not worth copying six gigabytes for.
-    const file = episode({ show: 'Barry', season_number: '1', episode_id: '8' })
-    expect(tagsToWrite(file, { tags: { episode_id: '8' } })).toEqual({})
+  it('writes the ID to the atom that holds IDs, and nowhere else', () => {
+    const file = episode({ show: 'Barry', season_number: '1', episode_sort: '8' })
+    expect(tagsToWrite(file, { tags: { episode_id: 'BAR-108' } })).toEqual({ episode_id: 'BAR-108' })
   })
 
-  it('reads the file back from whichever atom holds the number', () => {
-    const file = episode({ show: 'Barry', season_number: '1', episode_id: '108', episode_sort: '8' })
+  /*
+   * The number used to be copied into the ID. A file whose ID is a production
+   * code that happens to be a number would have had it silently replaced by
+   * the episode number — which is exactly the confusion the two fields exist
+   * to end.
+   */
+  it('does not copy one into the other', () => {
+    const file = episode({ show: 'Barry', season_number: '1', episode_id: '108' })
+    expect(tagsToWrite(file, { tags: { episode_sort: '8' } })).toEqual({ episode_sort: '8' })
     expect(tagsToWrite(file, { tags: { episode_id: '8' } })).toEqual({ episode_id: '8' })
   })
 
-  it('leaves a production code alone rather than mirroring it', () => {
-    const file = episode({ show: 'Barry', season_number: '1' })
-    expect(tagsToWrite(file, { tags: { episode_id: 'BAR-108' } })).toEqual({ episode_id: 'BAR-108' })
+  it('does not rewrite a file to set a field to what it already says', () => {
+    const file = episode({ show: 'Barry', season_number: '1', episode_sort: '8', episode_id: 'BAR-108' })
+    expect(tagsToWrite(file, { tags: { episode_sort: '8', episode_id: 'BAR-108' } })).toEqual({})
+  })
+
+  /* A lookup knows both, so it still fills both. */
+  it('still gets both from a lookup', () => {
+    expect(tagsFor({ provider: 'tmdb', id: '1', kind: 'tv', title: 'Barry', episodeTitle: 'Chapter One', season: 1, episode: 8, pathMatch: false })).toMatchObject({
+      episode_sort: '8',
+      episode_id: '8'
+    })
   })
 })

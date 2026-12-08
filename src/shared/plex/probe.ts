@@ -12,6 +12,7 @@
  */
 
 import type { ProbeHost } from '../host.js'
+import { freeformTagsForFile } from './itunes-atoms.js'
 import { summarizeToolFailure } from './tool-failure.js'
 import type {
   AudioStream,
@@ -440,6 +441,20 @@ export async function probeFile(filePath: string, options: ProbeOptions): Promis
         ? await walkBoxes(sizeBytes, (offset, length) => host.readRange(filePath, offset, length))
         : undefined,
     streams: await withH264Config(raw.streams.map(mapStream), filePath, options, host),
-    tags: raw.format?.tags ?? {}
+    /*
+     * What ffprobe said, plus the three it cannot say.
+     *
+     * ffprobe does not report `sdes` at all, and it reports the cast as the
+     * raw property list rather than as a list of people. Read here, from the
+     * header itself, so that everything downstream — the editor's fields,
+     * and the comparison that decides whether an edit changes anything —
+     * sees these three exactly as it sees every other tag. Without it the
+     * editor would show them empty on a file that has them, and every repair
+     * would decide they needed writing again.
+     */
+    tags:
+      container === 'mp4'
+        ? { ...(raw.format?.tags ?? {}), ...(await freeformTagsForFile(filePath, host)) }
+        : (raw.format?.tags ?? {})
   }
 }

@@ -26,48 +26,165 @@ export type { MetadataEdit, TrackEdit }
  * works is worth more than a key that is possible. And the keys reach ffmpeg
  * as arguments: a list means nothing arrives there that was not put on it.
  */
-export const EDITABLE_TAGS: readonly {
+export type TagInput = 'text' | 'paragraph' | 'number' | 'choice'
+
+export interface EditableTag {
   key: string
   label: string
   hint: string
   /** Only means anything for an episode, so it is folded away for a film. */
   forEpisodes?: boolean
-}[] = [
-  { key: 'title', label: 'Title', hint: 'The name a player shows, which is not the file name' },
-  { key: 'date', label: 'Year', hint: 'Release year, or a full date' },
-  { key: 'description', label: 'Summary', hint: 'A sentence or two about the film' },
+  /** How it is typed in. Plain text where nothing says otherwise. */
+  input?: TagInput
+  /** The only values worth having, for a field that is a code and not prose. */
+  choices?: readonly { value: string; label: string }[]
+}
+
+/**
+ * The file-level tags worth offering.
+ *
+ * A closed list rather than a free-form key box, for two reasons. Containers
+ * disagree about what they will store and what players read, so a key that
+ * works is worth more than a key that is possible. And the keys reach ffmpeg
+ * as arguments: a list means nothing arrives there that was not put on it.
+ *
+ * The keys are ffmpeg's names for the atoms, because ffprobe is what reads
+ * them back: a field written under one name and read under another is a field
+ * that looks ignored. `mp4tags` has a third vocabulary again, and the
+ * translation lives in `mp4-tags.ts` rather than here.
+ *
+ * The order is the order they appear on screen, which is the order the fields
+ * belong in rather than the order the atoms were invented in: what the file
+ * is, then what it belongs to, then what it says about itself.
+ */
+export const EDITABLE_TAGS: readonly EditableTag[] = [
+  { key: 'title', label: 'Name', hint: 'The name a player shows, which is not the file name' },
+  { key: 'artist', label: 'Artist', hint: 'For an episode, the series; for a film, the director or studio' },
+  { key: 'album_artist', label: 'Album Artist', hint: 'What a player groups several of these under' },
+  { key: 'album', label: 'Album', hint: 'For an episode, usually the series and season' },
+  {
+    key: 'media_type',
+    label: 'Media Kind',
+    hint: 'What a player should treat this as. A film filed as a TV show is filed in the wrong place.',
+    input: 'choice',
+    // The numbers are the `stik` atom's own, and both ffmpeg and mp4tags take
+    // them as written, so nothing here has to be translated on the way out.
+    choices: [
+      { value: '', label: 'Unset' },
+      { value: '9', label: 'Movie' },
+      { value: '10', label: 'TV Show' },
+      { value: '6', label: 'Music Video' },
+      { value: '2', label: 'Audiobook' },
+      { value: '1', label: 'Music' },
+      { value: '11', label: 'Booklet' }
+    ]
+  },
+  {
+    key: 'hd_video',
+    label: 'HD Video',
+    hint: 'What the file is, not what you would like it to be',
+    input: 'choice',
+    choices: [
+      { value: '', label: 'Unset' },
+      { value: '0', label: 'Standard definition' },
+      { value: '1', label: '720p' },
+      { value: '2', label: '1080p' },
+      { value: '3', label: '4K' }
+    ]
+  },
   { key: 'genre', label: 'Genre', hint: 'Comma separated' },
-  { key: 'comment', label: 'Comment', hint: 'Anything else worth keeping with the file' },
-  { key: 'show', label: 'Series', hint: 'The name of the series', forEpisodes: true },
-  { key: 'season_number', label: 'Season', hint: 'The season number', forEpisodes: true },
-  { key: 'episode_id', label: 'Episode', hint: 'The episode number', forEpisodes: true }
+  { key: 'date', label: 'Release Date', hint: 'A year, or a full date' },
+  { key: 'track', label: 'Track #', hint: 'Where this sits in a set', input: 'number' },
+  { key: 'show', label: 'TV Show', hint: 'The name of the series', forEpisodes: true },
+  {
+    key: 'episode_sort',
+    label: 'TV Episode #',
+    hint: 'The episode number, which is what orders a season',
+    forEpisodes: true,
+    input: 'number'
+  },
+  { key: 'season_number', label: 'TV Season', hint: 'The season number', forEpisodes: true, input: 'number' },
+  { key: 'network', label: 'TV Network', hint: 'Who it first went out on', forEpisodes: true },
+  {
+    key: 'episode_id',
+    label: 'TV Episode ID',
+    hint: 'The production code, where there is one. Not the episode number — that is the field above.',
+    forEpisodes: true
+  },
+  { key: 'description', label: 'Description', hint: 'A sentence or two', input: 'paragraph' },
+  { key: 'synopsis', label: 'Long Description', hint: 'The full summary, where the short one is a trailer for it', input: 'paragraph' },
+  {
+    key: 'sdes',
+    label: 'Series Description',
+    hint: 'What the series is, as against what this episode is',
+    forEpisodes: true,
+    input: 'paragraph'
+  },
+  {
+    key: 'iTunEXTC',
+    label: 'Rating',
+    hint: 'The certificate, in the form Apple stores it',
+    input: 'choice',
+    /*
+     * The string is three facts in one: the system that issued the rating,
+     * the rating, and a sort order. Apple's players read all three, and a
+     * rating written without the system in front of it is ignored, so these
+     * are offered whole rather than as a box to type `TV-MA` into.
+     */
+    choices: [
+      { value: '', label: 'Unset' },
+      { value: 'us-tv|TV-Y|100|', label: 'TV-Y' },
+      { value: 'us-tv|TV-Y7|200|', label: 'TV-Y7' },
+      { value: 'us-tv|TV-G|300|', label: 'TV-G' },
+      { value: 'us-tv|TV-PG|400|', label: 'TV-PG' },
+      { value: 'us-tv|TV-14|500|', label: 'TV-14' },
+      { value: 'us-tv|TV-MA|600|', label: 'TV-MA' },
+      { value: 'mpaa|G|100|', label: 'G' },
+      { value: 'mpaa|PG|200|', label: 'PG' },
+      { value: 'mpaa|PG-13|300|', label: 'PG-13' },
+      { value: 'mpaa|R|400|', label: 'R' },
+      { value: 'mpaa|NC-17|500|', label: 'NC-17' },
+      { value: 'mpaa|Unrated|600|', label: 'Unrated' }
+    ]
+  },
+  { key: 'cast', label: 'Cast', hint: 'Comma separated, in billing order' },
+  { key: 'comment', label: 'Comment', hint: 'Anything else worth keeping with the file' }
 ]
 
 /**
- * Written and read back, but never shown as a field of its own.
+ * Keys written and read back without a field of their own.
  *
- * An MP4 keeps two different things about an episode. `tves` is the episode
- * *number*, and ffmpeg calls it `episode_sort`. `tven` is the episode *ID* — a
- * free-form string — and ffmpeg calls it `episode_id`.
+ * Empty, and kept because the distinction it was built for is still live. An
+ * MP4 holds two different things about an episode: `tves` is the episode
+ * *number*, which ffmpeg calls `episode_sort`, and `tven` is the episode
+ * *ID* — a free-form string, which ffmpeg calls `episode_id`.
  *
  * This app used to read the number out of `episode_id`, on the reasoning that
  * it was the field it also wrote. That holds for a file this app tagged and
  * fails for every file anything else tagged: iTunes, Subler and MetaX all
  * write a production code into `tven`, and for a television episode that code
  * is very often season and episode run together. So a perfectly well named
- * `English Teacher S2E2 - Trash.m4v` reads back as episode **202**, and a
- * naming pattern then renames it to `S2E202`.
+ * `English Teacher S2E2 - Trash.m4v` read back as episode **202**, and a
+ * naming pattern then renamed it to `S2E202`.
  *
- * So the number is read from `episode_sort` first and written to both. There
- * is one field on screen, it is the episode number, and it lands in the atom
- * that holds episode numbers.
+ * Both are now fields somebody can see and set, which is the honest answer to
+ * two atoms that mean two things: the number orders a season, and the ID is
+ * whatever the people who made it called it.
  */
-const ALSO_WRITTEN: readonly string[] = ['episode_sort']
+const ALSO_WRITTEN: readonly string[] = []
 
 const TAG_KEYS = new Set([...EDITABLE_TAGS.map((tag) => tag.key), ...ALSO_WRITTEN])
 
-/** The tags that hold a number, and are read back as one. */
-const NUMBERED = new Set(['season_number', 'episode_id', 'episode_sort'])
+/**
+ * The tags that hold a number, and are read back as one.
+ *
+ * `episode_id` is deliberately not one of them. It is the production code,
+ * and a code of `0101` is not the number 101 — stripping its leading zeros
+ * is as wrong as stripping them from a postcode. The one place it is read as
+ * a number is `episodeNumberFrom`, which asks for that explicitly and only
+ * believes the answer when nothing better is on offer.
+ */
+const NUMBERED = new Set(['season_number', 'episode_sort', 'track'])
 
 /**
  * The episode number this file states, from the tag that actually holds one.
@@ -141,12 +258,11 @@ export function cleanTags(tags: Record<string, string> | undefined): Record<stri
  * path compared first and the whole-repair path did not, so a lookup writing
  * the title a file already carried rewrote the file from end to end.
  *
- * The episode number is written to both atoms — `episode_sort`, which is the
- * number, and `episode_id`, which is where this app has always put it — but
- * only when the number is being written anyway. Mirroring it unconditionally
- * would make every file that has one atom and not the other look like it
- * needed rewriting, which for a six-gigabyte film is a poor trade for an atom
- * nobody asked about.
+ * Nothing is written that was not asked for. The episode number used to be
+ * copied into the episode ID as well, because there was one box on screen and
+ * two atoms behind it; there are now two boxes, so copying one into the other
+ * would overwrite a field somebody can see and chose to leave alone. A lookup
+ * still fills both, because a lookup knows both.
  */
 export function tagsToWrite(file: MediaFile, edits: MetadataEdit): Record<string, string> {
   const current = tagsOf(file)
@@ -155,14 +271,6 @@ export function tagsToWrite(file: MediaFile, edits: MetadataEdit): Record<string
     if ((current[key] ?? '') !== value) out[key] = value
   }
 
-  const mirrorWanted =
-    out.episode_sort === undefined &&
-    out.episode_id !== undefined &&
-    /^\d+$/.test(out.episode_id) &&
-    // Not when the file already says it: the number is being corrected in the
-    // ID, and the atom that holds the number is already right.
-    (current.episode_sort ?? '') !== out.episode_id
-  if (mirrorWanted) out.episode_sort = out.episode_id
   return out
 }
 

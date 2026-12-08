@@ -18,7 +18,8 @@ import type {
 import { canStreamCopyIntoMp4, DOLBY_VISION_HDR10_FILTER, isMp4NativeSubtitle } from './rules.js'
 import { UNDEFINED_LANGUAGE, languageForContainer } from '../languages.js'
 import { h264LevelLabel } from './h264-level.js'
-import { isCoverArt } from './tracks.js'
+import { HANDLER_NAMES, isCoverArt } from './tracks.js'
+import { isFreeformTag } from './itunes-atoms.js'
 import type { OutputStream } from './ffmpeg-streams.js'
 
 /** Per-type output ordinal for a mapped stream. */
@@ -520,6 +521,21 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
       args.push(`-metadata:s:${target}`, `title=${change.setTitle}`)
     }
 
+    /*
+     * The handler name, which is the name editors and inspectors show for a
+     * track. ffmpeg writes its own — `VideoHandler`, `SoundHandler`,
+     * `SubtitleHandler` — and whatever made the file before it wrote
+     * something else again, so a library ends up with four spellings of the
+     * same fact. These are the names Apple's own files carry, and they say
+     * what the track is and nothing more. A track is identified by its
+     * language and its disposition; a name invented for it is one more thing
+     * to be wrong.
+     */
+    if (toMp4) {
+      const handler = HANDLER_NAMES[entry.source.kind as keyof typeof HANDLER_NAMES] as string | undefined
+      if (handler) args.push(`-metadata:s:${target}`, `handler_name=${handler}`)
+    }
+
     // Dispositions are copied from the source by default, so only emit an
     // override where the plan actually changes something.
     const setDefault = change?.setDefault
@@ -543,11 +559,17 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     args.push(
       `-metadata:s:a:${compatAudioOrdinal}`,
       `language=${languageForContainer(spec.language, outputContainer)}`,
-      `-metadata:s:a:${compatAudioOrdinal}`,
-      `title=AAC ${spec.channels > 2 ? `${spec.channels}ch` : 'Stereo'} (Video File Fixer)`,
       `-disposition:a:${compatAudioOrdinal}`,
       'default'
     )
+    // Named like every other track, rather than described. What this track is
+    // — stereo AAC, added so the file plays everywhere — is a fact about its
+    // codec and channel count, which a player already reads off the track
+    // itself; writing it into the name as well only puts this app's name in
+    // front of somebody watching a film.
+    if (toMp4) {
+      args.push(`-metadata:s:a:${compatAudioOrdinal}`, `handler_name=${HANDLER_NAMES.audio}`)
+    }
   }
 
   /* --- 4. Container options -------------------------------------------- */
@@ -573,6 +595,23 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     args.push('-movflags', '+faststart')
   }
 
+  /*
+   * No Encoding Tool annotation.
+   *
+   * ffmpeg stamps its own version into the file — `©too` in an MP4, the
+   * writing application in Matroska — and it does it whatever the metadata
+   * says: `-metadata encoder=` does not clear it, because the muxer writes
+   * the tag itself after the metadata has been applied. `+bitexact` is what
+   * stops it, and it stops nothing else: every other tag is written exactly
+   * as before, and the encoder is untouched.
+   *
+   * It is worth stopping because the tag is wrong as often as it is right. A
+   * file that has been through here says it was made by Lavf, which says
+   * nothing about where the film came from and overwrites whatever the real
+   * encoder wrote there.
+   */
+  args.push('-fflags', '+bitexact')
+
   // Chapters and global metadata carry over by default; keep them explicit so
   // the behaviour does not shift with ffmpeg versions.
   args.push('-map_metadata', '0', '-map_chapters', '0')
@@ -581,6 +620,10 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   // the file already said. The keys come from a closed list; nothing reaches
   // here that was not offered on the screen.
   for (const [key, value] of Object.entries(plan.metadataTags ?? {})) {
+    // Three of them go nowhere from here: ffmpeg drops a key it does not know
+    // rather than writing it, so passing them would look like they had been
+    // written. They are put in afterwards, straight into the header.
+    if (isFreeformTag(key)) continue
     args.push('-metadata', `${key}=${value}`)
   }
   // Remuxing a long file with many streams can overflow the default queue.

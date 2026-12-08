@@ -22,6 +22,7 @@
 
 import { useState } from 'react'
 import type { AnalysisResult, AppSettings, AudioStream, MediaStream, SubtitleStream, VideoStream } from '@shared/types.js'
+import LanguagePicker from './LanguagePicker.js'
 import { languageName } from '@shared/languages.js'
 import { translationTargets } from '@shared/subtitles/models.js'
 import { formatLevel, isTextSubtitle } from '@shared/plex/rules.js'
@@ -105,6 +106,7 @@ export default function TrackList(props: TrackListProps): React.JSX.Element {
             props.settings.preferredSubtitleLanguage,
             props.settings.subtitleSearchLanguages ?? []
           )}
+          preferredLanguages={props.settings.preferredLanguages}
           busy={props.busy?.has(stream.index) ?? false}
           onResync={props.onResync}
           onTranslate={props.onTranslate}
@@ -122,12 +124,14 @@ export default function TrackList(props: TrackListProps): React.JSX.Element {
 function TrackRow({
   stream,
   languages,
+  preferredLanguages,
   busy,
   onResync,
   onTranslate
 }: {
   stream: MediaStream
   languages: string[]
+  preferredLanguages: readonly string[]
   busy: boolean
   onResync?: (streamIndex: number) => void
   onTranslate?: (streamIndex: number, language: string) => void
@@ -187,18 +191,14 @@ function TrackRow({
                 as broken, and it was.
               */}
               {options.length > 0 ? (
-                <select
+                <LanguagePicker
                   value={target}
                   disabled={busy}
-                  aria-label={`Language to translate track ${stream.index} into`}
-                  onChange={(event) => setChosen(event.target.value)}
-                >
-                  {options.map((language) => (
-                    <option key={language} value={language}>
-                      {languageName(language)}
-                    </option>
-                  ))}
-                </select>
+                  label={`Language to translate track ${stream.index} into`}
+                  preferred={preferredLanguages}
+                  only={options}
+                  onChange={setChosen}
+                />
               ) : null}
               <button
                 className="icon-button"

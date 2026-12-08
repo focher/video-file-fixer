@@ -20,18 +20,30 @@ import {
   isTagEditOnly
 } from '@shared/plex/mp4-tags.js'
 import { EDITABLE_TAGS } from '@shared/plex/metadata.js'
+import { isFreeformTag } from '@shared/plex/itunes-atoms.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { DEFAULT_SETTINGS } from '../src/shared/defaults.js'
 import { audio, mainAudio, mp4, video } from './fixtures.js'
 
 describe('the mapping to mp4tags', () => {
   it('covers every tag the editor can change', () => {
-    // If a tag is added to the editor and not here, `canWriteWithMp4Tags`
-    // refuses the whole edit and it silently falls back to a full remux —
-    // a performance cliff nobody would think to look for.
+    // If a tag is added to the editor and nothing can write it in place,
+    // `canWriteWithMp4Tags` refuses the whole edit and it silently falls back
+    // to a full remux — a performance cliff nobody would think to look for.
+    //
+    // Three of them are written by `itunes-atoms.ts` instead, because mp4tags
+    // has no flag for a content rating, a cast or a series description. They
+    // are still written without copying the film, which is what this is
+    // actually guarding.
     for (const { key } of EDITABLE_TAGS) {
-      expect(MP4_TAG_FLAGS[key], `${key} has no mp4tags flag`).toBeDefined()
+      const writable = MP4_TAG_FLAGS[key] !== undefined || isFreeformTag(key)
+      expect(writable, `${key} can only be written by rewriting the whole file`).toBe(true)
     }
+  })
+
+  it('takes an edit that is nothing but a rating the fast way', () => {
+    // The remux could not write it even if it ran: ffmpeg drops the key.
+    expect(canWriteWithMp4Tags({ iTunEXTC: 'mpaa|R|400|' })).toBe(true)
   })
 
   it('writes the title as -song, which is the field players show', () => {
