@@ -6,15 +6,29 @@
  * is converted and filed away at four in the morning, the only way anybody can
  * trust it is if the list afterwards says exactly what happened to each one.
  *
- * So every row carries its stage, its reason, and where the file ended up —
- * and a held file carries the findings that held it, because "held" with no
- * reason is indistinguishable from broken.
+ * So every row carries its stage, its reason, and — opened — where the file
+ * ended up, because "held" with no reason is indistinguishable from broken.
+ *
+ * It is built as the library list is built, down to the same grid, the same
+ * draggable column edges and the same select-all box, because it is the same
+ * kind of thing: a list of files with something to be done to each. Two lists
+ * that behave differently for no reason are two lists to learn.
  */
 
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import type { IntakeItem } from '@shared/intake/types.js'
-import { describeStage, isSettled } from '@shared/intake/types.js'
-import { formatAge } from '../format.js'
+import { describeStage, isIdentified, isSettled } from '@shared/intake/types.js'
+import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
+import { useColumns } from '../columns.js'
+import {
+  CheckIcon,
+  FolderIcon,
+  PencilIcon,
+  RefreshIcon,
+  SearchIcon,
+  TrashIcon,
+  WrenchIcon
+} from './icons.js'
 
 /** The badge tones the rest of the app already uses, plus a neutral wait. */
 const TONE: Record<IntakeItem['stage'], string> = {
@@ -28,16 +42,44 @@ const TONE: Record<IntakeItem['stage'], string> = {
   failed: 'fail'
 }
 
+/** Stages where the file is in hand, and nothing new should be started on it. */
+const WORKING = new Set<IntakeItem['stage']>(['converting', 'checking', 'placing'])
+
+/** A converted file sitting somewhere other than where it came from. */
+function hasConverted(item: IntakeItem): boolean {
+  return item.writtenTo != null && item.writtenTo !== item.sourcePath
+}
+
+/**
+ * An action's place in the row, whether or not it applies to this one.
+ *
+ * Every row has the same seven slots, and one that does not apply is left
+ * empty rather than closed up. Icons that slide along as the rows change mean
+ * the button under the pointer is not the button that was there a moment ago
+ * — and the last of them deletes things.
+ */
+function Slot({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return children ? <>{children}</> : <span className="icon-slot" aria-hidden="true" />
+}
+
 export default function IntakePanel({
   items,
   enabled,
   watching,
+  selected,
+  servicesConfigured,
+  identifying,
+  onToggleSelect,
+  onToggleAll,
   onPoll,
   onRelease,
   onRetry,
   onDiscard,
   onClearSettled,
   onReveal,
+  onIdentify,
+  onAskServices,
+  onProcess,
   onOpenSettings
 }: {
   items: readonly IntakeItem[]
@@ -45,16 +87,42 @@ export default function IntakePanel({
   enabled: boolean
   /** The folders being watched, for the line at the top. */
   watching: readonly string[]
+  /** The ids ticked, which the toolbar's buttons act on. */
+  selected: ReadonlySet<string>
+  /** Whether Radarr or Sonarr is set up, so the ask button can say why not. */
+  servicesConfigured: boolean
+  /** The item whose file is being read before its metadata screen opens. */
+  identifying?: string
+  onToggleSelect: (id: string) => void
+  onToggleAll: () => void
   onPoll: () => void
   onRelease: (id: string) => void
   onRetry: (id: string) => void
   onDiscard: (id: string) => void
   onClearSettled: () => void
   onReveal: (path: string) => void
+  /** Open the metadata screen against what arrived, to say what it is. */
+  onIdentify: (id: string) => void
+  /** Ask Radarr and Sonarr about this file, now. */
+  onAskServices: (id: string) => void
+  /** Convert it into the hold folder, under the name those details give it. */
+  onProcess: (id: string) => void
   onOpenSettings: () => void
 }): React.JSX.Element {
   const [open, setOpen] = useState<string>()
+  const { style, Grip } = useColumns('videofilefixer.columns.arrivals', 7)
   const settled = items.filter((item) => isSettled(item.stage)).length
+  const allSelected = items.length > 0 && items.every((item) => selected.has(item.id))
+
+  /*
+   * What the toolbar can do to a selection, worked out once.
+   *
+   * A button that is there but does nothing to half of what is ticked is
+   * worse than one that says how many it applies to, so each counts its own.
+   */
+  const chosen = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected])
+  const convertible = chosen.filter((item) => !WORKING.has(item.stage) && isIdentified(item))
+  const retryable = chosen.filter((item) => isSettled(item.stage))
 
   if (!enabled) {
     return (
@@ -81,8 +149,33 @@ export default function IntakePanel({
             ? 'No folders are being watched'
             : `Watching ${watching.length} folder${watching.length === 1 ? '' : 's'}`}
           {items.length > 0 ? ` · ${items.length} file${items.length === 1 ? '' : 's'}` : ''}
+          {selected.size > 0 ? ` · ${selected.size} selected` : ''}
         </span>
         <span className="spacer" />
+        {selected.size > 0 ? (
+          <>
+            <button
+              disabled={convertible.length === 0}
+              onClick={() => convertible.forEach((item) => onProcess(item.id))}
+              title="Convert each to an m4v the rules pass, into the hold folder"
+            >
+              Convert to hold ({convertible.length})
+            </button>
+            <button
+              disabled={retryable.length === 0}
+              onClick={() => retryable.forEach((item) => onRetry(item.id))}
+              title="Take each of them from the top again"
+            >
+              Try again ({retryable.length})
+            </button>
+            <button
+              onClick={() => chosen.forEach((item) => onDiscard(item.id))}
+              title="Forget these. What arrived is left exactly where it is."
+            >
+              Dismiss ({chosen.length})
+            </button>
+          </>
+        ) : null}
         <button onClick={onPoll} title="Read the folders and the download queues now">
           Check now
         </button>
@@ -102,23 +195,166 @@ export default function IntakePanel({
           </p>
         </div>
       ) : (
-        <div className="intake-list">
+        <div className="results arrivals" style={style}>
+          <div className="row header">
+            <span className="head">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={onToggleAll}
+                aria-label={allSelected ? 'Unselect all arrivals' : 'Select all arrivals'}
+                title={allSelected ? 'Unselect all' : 'Select all'}
+              />
+              <Grip index={0} label="first" />
+            </span>
+            <span className="head">
+              <span>Stage</span>
+              <Grip index={1} label="Stage" />
+            </span>
+            <span className="head">
+              <span>File</span>
+              <Grip index={2} label="File" />
+            </span>
+            <span className="head">
+              <span>What happened</span>
+              <Grip index={3} label="What happened" />
+            </span>
+            <span className="head">
+              <span>Date</span>
+              <Grip index={4} label="Date" />
+            </span>
+            <span className="head">
+              <span>Time</span>
+              <Grip index={5} label="Time" />
+            </span>
+            <span className="head">Action</span>
+          </div>
+
           {items.map((item) => {
             const showing = open === item.id
+            const working = WORKING.has(item.stage)
+            const known = isIdentified(item)
             return (
-              <div className={`intake-row${showing ? ' is-open' : ''}`} key={item.id}>
-                <button
-                  className="intake-head"
-                  onClick={() => setOpen((current) => (current === item.id ? undefined : item.id))}
-                  aria-expanded={showing}
+              <div key={item.id}>
+                <div
+                  className={`row${showing ? ' open' : ''}`}
+                  aria-current={showing ? 'true' : undefined}
+                  onClick={(event) => {
+                    // The controls in the row do their own thing, and dragging
+                    // to select a filename should not open the detail.
+                    if ((event.target as HTMLElement).closest('button, input, select, a, label')) return
+                    if (window.getSelection()?.toString()) return
+                    setOpen((current) => (current === item.id ? undefined : item.id))
+                  }}
                 >
-                  <span className={`badge ${TONE[item.stage]}`}>{describeStage(item)}</span>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(item.id)}
+                    onChange={() => onToggleSelect(item.id)}
+                    aria-label={`Select ${item.fileName}`}
+                  />
+                  <span>
+                    <span className={`badge ${TONE[item.stage]}`}>{describeStage(item)}</span>
+                  </span>
                   <span className="intake-name" title={item.sourcePath}>
                     {item.fileName}
                   </span>
-                  <span className="intake-note">{item.note}</span>
-                  <span className="muted nowrap">{formatAge(item.since)}</span>
-                </button>
+                  <span className="intake-note" title={item.note}>
+                    {item.note}
+                  </span>
+                  {/*
+                    When it turned up, not when the stage last changed: a list
+                    is sorted and scanned by when things arrived. How long it
+                    has been in this stage is on the row as a title, where it
+                    answers "is this stuck" without taking a column.
+                  */}
+                  <span className="intake-when" title={`In this stage for ${formatAge(item.since)}`}>
+                    {formatDay(item.seenAt)}
+                  </span>
+                  <span className="intake-when">{formatTimeOfDay(item.seenAt)}</span>
+
+                  <span className="intake-row-actions">
+                    <Slot>
+                      {working ? null : (
+                        <button
+                          className="icon-button"
+                          onClick={() => onIdentify(item.id)}
+                          disabled={identifying === item.id}
+                          aria-label={`Say what ${item.fileName} is`}
+                          data-label={identifying === item.id ? 'Reading…' : 'Identify'}
+                        >
+                          <PencilIcon />
+                        </button>
+                      )}
+                    </Slot>
+                    <Slot>
+                      {working ? null : (
+                        <button
+                          className="icon-button"
+                          onClick={() => onAskServices(item.id)}
+                          disabled={!servicesConfigured}
+                          aria-label={`Ask Radarr and Sonarr about ${item.fileName}`}
+                          data-label={servicesConfigured ? 'Ask Radarr/Sonarr' : 'Neither is set up'}
+                        >
+                          <SearchIcon />
+                        </button>
+                      )}
+                    </Slot>
+                    <Slot>
+                      {working ? null : (
+                        <button
+                          className="icon-button"
+                          onClick={() => onProcess(item.id)}
+                          disabled={!known}
+                          aria-label={`Convert ${item.fileName} into the hold folder`}
+                          data-label={known ? 'Convert to hold' : 'Say what it is first'}
+                        >
+                          <WrenchIcon />
+                        </button>
+                      )}
+                    </Slot>
+                    <Slot>
+                      {item.stage === 'held' && hasConverted(item) ? (
+                        <button
+                          className="icon-button"
+                          onClick={() => onRelease(item.id)}
+                          aria-label={`Put ${item.fileName} into the library anyway`}
+                          data-label="Place it anyway"
+                        >
+                          <CheckIcon />
+                        </button>
+                      ) : null}
+                    </Slot>
+                    <Slot>
+                      {isSettled(item.stage) ? (
+                        <button
+                          className="icon-button"
+                          onClick={() => onRetry(item.id)}
+                          aria-label={`Take ${item.fileName} from the top again`}
+                          data-label="Try again"
+                        >
+                          <RefreshIcon />
+                        </button>
+                      ) : null}
+                    </Slot>
+                    <button
+                      className="icon-button"
+                      onClick={() => onReveal(item.writtenTo ?? item.sourcePath)}
+                      aria-label={item.writtenTo ? 'Show the file' : 'Show what arrived'}
+                      data-label={item.writtenTo ? 'Show the file' : 'Show what arrived'}
+                    >
+                      <FolderIcon />
+                    </button>
+                    <button
+                      className="icon-button danger"
+                      onClick={() => onDiscard(item.id)}
+                      aria-label={`Forget ${item.fileName}`}
+                      data-label="Dismiss"
+                    >
+                      <TrashIcon />
+                    </button>
+                  </span>
+                </div>
 
                 {showing ? (
                   <div className="intake-detail">
@@ -136,6 +372,11 @@ export default function IntakePanel({
                     <dl className="intake-facts">
                       <dt>Came from</dt>
                       <dd className="mono">{item.sourcePath}</dd>
+                      <dt>First seen</dt>
+                      <dd>
+                        {formatDay(item.seenAt)} at {formatTimeOfDay(item.seenAt)}
+                        <span className="muted"> · {describeStage(item).toLowerCase()} for {formatAge(item.since)}</span>
+                      </dd>
                       {item.match ? (
                         <>
                           <dt>Identified as</dt>
@@ -148,6 +389,17 @@ export default function IntakePanel({
                                 : ''}
                             {item.match.episodeTitle ? ` — ${item.match.episodeTitle}` : ''}
                             <span className="muted"> · from {item.match.provider}</span>
+                          </dd>
+                        </>
+                      ) : null}
+                      {item.edit?.tags?.title || item.edit?.tags?.show ? (
+                        <>
+                          <dt>Set by hand</dt>
+                          <dd>
+                            {item.edit.tags.show
+                              ? `${item.edit.tags.show}${item.edit.tags.season_number ? ` S${item.edit.tags.season_number}E${item.edit.tags.episode_id ?? ''}` : ''}`
+                              : item.edit.tags.title}
+                            {item.edit.tags.show && item.edit.tags.title ? ` — ${item.edit.tags.title}` : ''}
                           </dd>
                         </>
                       ) : null}
@@ -176,38 +428,10 @@ export default function IntakePanel({
                     <ul className="intake-log">
                       {item.log.map((note, index) => (
                         <li key={`${note.at}-${index}`} className={note.level}>
-                          {note.text}
+                          <span className="muted">{formatTimeOfDay(note.at)}</span> {note.text}
                         </li>
                       ))}
                     </ul>
-
-                    <div className="intake-actions">
-                      {item.stage === 'held' && item.writtenTo && item.writtenTo !== item.sourcePath ? (
-                        <button
-                          onClick={() => onRelease(item.id)}
-                          title="Put it into the library anyway, exactly as it is"
-                        >
-                          Place it anyway
-                        </button>
-                      ) : null}
-                      {isSettled(item.stage) ? (
-                        <button onClick={() => onRetry(item.id)} title="Take the file from the top again">
-                          Try again
-                        </button>
-                      ) : null}
-                      {item.writtenTo ? (
-                        <button onClick={() => onReveal(item.writtenTo!)}>Show the file</button>
-                      ) : (
-                        <button onClick={() => onReveal(item.sourcePath)}>Show what arrived</button>
-                      )}
-                      <span className="spacer" />
-                      <button
-                        onClick={() => onDiscard(item.id)}
-                        title="Forget this one. What arrived is left exactly where it is."
-                      >
-                        Dismiss
-                      </button>
-                    </div>
                   </div>
                 ) : null}
               </div>

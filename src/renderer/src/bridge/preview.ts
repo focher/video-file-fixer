@@ -222,6 +222,7 @@ function arrivals(): IntakeItem[] {
       sourcePath: '/downloads/complete/Heat.1995.1080p.BluRay.DTS.x264-GROUP/heat.1995.mkv',
       fileName: 'heat.1995.mkv',
       watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 60 * 20,
       stage: 'held',
       since: now - 1000 * 60 * 14,
       note: 'No universally compatible audio track — the rules still want work done on it.',
@@ -248,10 +249,34 @@ function arrivals(): IntakeItem[] {
       ]
     },
     {
+      /*
+       * The case the Identify button exists for, and the commonest row in a
+       * real hold list: nothing could say what this is, so it was never
+       * converted at all. Until somebody says, there is nothing to convert.
+       */
+      id: 'intake-unknown',
+      sourcePath: '/downloads/complete/tt0133093.remux/VTS_01_1.mkv',
+      fileName: 'VTS_01_1.mkv',
+      watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 60 * 41,
+      stage: 'held',
+      since: now - 1000 * 60 * 40,
+      note: 'Nothing could say what this file is.',
+      heldFor: [
+        'Nothing could say what this file is. Radarr and Sonarr have no download at this path, and no lookup matched the name it arrived under.'
+      ],
+      log: [
+        note('Found in /downloads/complete', 1000 * 60 * 41),
+        note('Nothing claims this download; taking it anyway.', 1000 * 60 * 41),
+        note('Held: nothing could say what this file is.', 1000 * 60 * 40)
+      ]
+    },
+    {
       id: 'intake-done',
       sourcePath: '/downloads/complete/Severance.S01E01.1080p.WEB-DL/severance.s01e01.mkv',
       fileName: 'severance.s01e01.mkv',
       watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 60 * 12,
       stage: 'done',
       since: now - 1000 * 60 * 6,
       note: 'Placed as Severance - S1E1 - Good News About Hell.m4v.',
@@ -282,6 +307,7 @@ function arrivals(): IntakeItem[] {
       sourcePath: '/downloads/complete/Arrival.2016.2160p.UHD.BluRay/arrival.2016.mkv',
       fileName: 'arrival.2016.mkv',
       watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 150,
       stage: 'converting',
       since: now - 1000 * 95,
       note: 'Queued: stream copy into an m4v',
@@ -305,6 +331,7 @@ function arrivals(): IntakeItem[] {
       sourcePath: '/downloads/incomplete/Dune.Part.Two.2024.2160p/dune.part.two.mkv',
       fileName: 'dune.part.two.mkv',
       watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 46,
       stage: 'waiting',
       since: now - 1000 * 40,
       note: 'Radarr is still downloading “Dune Part Two 2024 2160p”.',
@@ -496,7 +523,18 @@ export function installPreviewBridge(): void {
     // Languages to translate into, so the per-track picker has something in it.
     // With the defaults it holds one entry — the track's own — which is what
     // made it look broken.
-    subtitleSearchLanguages: ['fre', 'spa', 'deu']
+    subtitleSearchLanguages: ['fre', 'spa', 'deu'],
+    // On, so the Arrivals screen shows the list rather than the "switch this
+    // on" panel. The whole point of the harness is to look at the list.
+    intakeEnabled: true,
+    intakeWatchFolders: ['/downloads/complete'],
+    intakeMoviesRoot: '/library/Movies',
+    intakeSeriesRoot: '/library/TV Shows',
+    // Set, so the "ask the services" button shows live rather than disabled.
+    radarrUrl: 'http://radarr.preview',
+    radarrApiKey: 'preview',
+    sonarrUrl: 'http://sonarr.preview',
+    sonarrApiKey: 'preview'
   }
   let overrides: Record<string, string> = {}
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -593,7 +631,26 @@ export function installPreviewBridge(): void {
        */
       rescanFile: async (path: string) => {
         const found = library(settings).find((entry) => entry.file.path === path)
-        return found ? { result: { ...found, scannedAt: Date.now() } } : { missing: true }
+        if (found) return { result: { ...found, scannedAt: Date.now() } }
+        /*
+         * An arrival is not in the library, and the metadata screen is opened
+         * against a reading of it — so without this the harness could only
+         * ever show the "could not be read" message. Any library file stands
+         * in; what is being looked at is the screen, not the film.
+         */
+        if (path.startsWith('/downloads/')) {
+          const stand = library(settings)[0]
+          if (stand) {
+            return {
+              result: {
+                ...stand,
+                scannedAt: Date.now(),
+                file: { ...stand.file, path, fileName: path.split('/').pop() ?? stand.file.fileName }
+              }
+            }
+          }
+        }
+        return { missing: true }
       },
       onProgress: (listener: (event: unknown) => void) => {
         progressListeners.add(listener)
@@ -616,6 +673,9 @@ export function installPreviewBridge(): void {
       sync: async (): Promise<boolean> => true,
       list: async (): Promise<IntakeItem[]> => arrivals(),
       poll: async (): Promise<void> => undefined,
+      identify: async (): Promise<void> => undefined,
+      askServices: async (): Promise<void> => undefined,
+      process: async (): Promise<void> => undefined,
       release: async (): Promise<void> => undefined,
       retry: async (): Promise<void> => undefined,
       discard: async (): Promise<void> => undefined,

@@ -48,3 +48,33 @@ export function formatAge(since: number, now = Date.now()): string {
   const hours = Math.floor(minutes / 60)
   return hours < 48 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
+
+/**
+ * The day something happened, for a column of its own.
+ *
+ * Today and yesterday are named rather than dated: in a watch-folder list
+ * almost everything is from today, and a column of identical dates says
+ * nothing while a column saying "Today" at least reads as current. Anything
+ * older gets a real date, and the year only once it is not this one — a
+ * four-digit year repeated down a column is noise every time.
+ */
+export function formatDay(at: number, now = Date.now()): string {
+  const when = new Date(at)
+  const today = new Date(now)
+  const sameDay = (a: Date, b: Date): boolean =>
+    a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+  if (sameDay(when, today)) return 'Today'
+  const yesterday = new Date(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (sameDay(when, yesterday)) return 'Yesterday'
+  return when.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(when.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' })
+  })
+}
+
+/** The time of day, in whatever form this machine writes it. */
+export function formatTimeOfDay(at: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+}

@@ -22,6 +22,7 @@ import FileDetail from './components/FileDetail.js'
 import { FilterMenu, HidePassed, SearchBox } from './components/LibraryControls.js'
 import MenuButton from './components/MenuButton.js'
 import BulkMetadataDialog from './components/BulkMetadataDialog.js'
+import MetadataDialog from './components/MetadataDialog.js'
 import BulkTracksDialog from './components/BulkTracksDialog.js'
 import IntakePanel from './components/IntakePanel.js'
 import type { IntakeItem } from '@shared/intake/types.js'
@@ -184,6 +185,12 @@ export default function App(): React.JSX.Element {
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   const [removingBackups, setRemovingBackups] = useState(false)
   const [removingDuplicates, setRemovingDuplicates] = useState(false)
+  /** The arrival whose file is being read, before its metadata screen opens. */
+  const [identifyingArrival, setIdentifyingArrival] = useState<string>()
+  /** Which arrivals are ticked, for the toolbar's buttons to act on. */
+  const [selectedArrivals, setSelectedArrivals] = useState<Set<string>>(new Set())
+  /** The arrival being identified, and the reading the screen is built from. */
+  const [arrivalEdit, setArrivalEdit] = useState<{ id: string; result: AnalysisResult }>()
   // Leftover repair temporaries the last scan removed, for a line of feedback.
   const [cleaned, setCleaned] = useState<{ path: string; bytes: number }[]>([])
   /**
@@ -731,6 +738,56 @@ export default function App(): React.JSX.Element {
   const refreshAll = useCallback(async () => {
     await startScan(refreshRoots(libraryRef.current.values()), true)
   }, [startScan])
+
+  /*
+   * A ticked row that is no longer in the list is a ghost.
+   *
+   * Dismiss and Clear finished both take rows away, and a selection that
+   * still counts them reports a number nobody can see and acts on nothing.
+   * Pruned here rather than in each of the handlers, so a row that vanishes
+   * for a reason nobody thought of is handled too.
+   */
+  useEffect(() => {
+    setSelectedArrivals((previous) => {
+      if (previous.size === 0) return previous
+      const present = new Set(intake.map((item) => item.id))
+      const next = new Set([...previous].filter((id) => present.has(id)))
+      return next.size === previous.size ? previous : next
+    })
+  }, [intake])
+
+  /**
+   * Open the metadata screen against a file that has arrived.
+   *
+   * The screen is built from a reading of the file, so the file is read first
+   * — the same probe the library rows are made of. It is read and nothing
+   * more: an arrival belongs to whatever put it there, and the details set
+   * here are kept against the item rather than written into it.
+   */
+  const identifyArrival = useCallback(
+    async (id: string) => {
+      const item = intake.find((one) => one.id === id)
+      if (!item) return
+      setIdentifyingArrival(id)
+      try {
+        const response = await window.videofilefixer.scan.rescanFile(item.sourcePath)
+        if (!response.result) {
+          await window.videofilefixer.dialog.say(
+            `${item.fileName} could not be read. It may still be arriving, or it may not be a video file.`
+          )
+          return
+        }
+        setArrivalEdit({ id, result: response.result })
+      } catch (error) {
+        await window.videofilefixer.dialog.say(
+          `Could not read ${item.fileName}: ${error instanceof Error ? error.message : String(error)}`
+        )
+      } finally {
+        setIdentifyingArrival(undefined)
+      }
+    },
+    [intake]
+  )
 
   /**
    * Queue repairs. The stored probe goes along with each path; the main process
@@ -1618,6 +1675,32 @@ export default function App(): React.JSX.Element {
             onDiscard={(id) => void window.videofilefixer.intake.discard(id)}
             onClearSettled={() => void window.videofilefixer.intake.clearSettled()}
             onReveal={(path) => void window.videofilefixer.shell.reveal(path)}
+            identifying={identifyingArrival}
+            selected={selectedArrivals}
+            servicesConfigured={
+              (settings.radarrUrl.trim() !== '' && settings.radarrApiKey.trim() !== '') ||
+              (settings.sonarrUrl.trim() !== '' && settings.sonarrApiKey.trim() !== '')
+            }
+            onToggleSelect={(id) =>
+              setSelectedArrivals((previous) => {
+                const next = new Set(previous)
+                if (next.has(id)) next.delete(id)
+                else next.add(id)
+                return next
+              })
+            }
+            onToggleAll={() =>
+              setSelectedArrivals((previous) =>
+                // Every row ticked means the box is a clear-all; anything else
+                // means select the lot, which is what a half-ticked box is for.
+                intake.length > 0 && intake.every((item) => previous.has(item.id))
+                  ? new Set()
+                  : new Set(intake.map((item) => item.id))
+              )
+            }
+            onIdentify={(id) => void identifyArrival(id)}
+            onAskServices={(id) => void window.videofilefixer.intake.askServices(id)}
+            onProcess={(id) => void window.videofilefixer.intake.process(id)}
             onOpenSettings={() => {
               setSettingsSection('watch')
               setTab('settings')
@@ -1851,6 +1934,33 @@ export default function App(): React.JSX.Element {
             const started = confirming
             setConfirming(undefined)
             void startRepair(started.requests, started.mode, output)
+          }}
+        />
+      ) : null}
+
+      {/*
+        The library's own metadata screen, pointed at a file that has arrived.
+        Same lookup, same fields, same track list — but nothing it offers is a
+        write to that file, so the two Save buttons are replaced by the one
+        thing that really happens: the details are remembered, and the
+        conversion is what uses them.
+      */}
+      {arrivalEdit && settings ? (
+        <MetadataDialog
+          result={arrivalEdit.result}
+          settings={settings}
+          intent={{
+            label: 'Use these details',
+            note:
+              'Nothing is written to the file that arrived; it is left exactly where it is. These details '
+              + 'are what the converted copy will be named and tagged by, once you convert it to the hold '
+              + 'folder.'
+          }}
+          onClose={() => setArrivalEdit(undefined)}
+          onApply={(edit) => {
+            const id = arrivalEdit.id
+            setArrivalEdit(undefined)
+            void window.videofilefixer.intake.identify(id, edit)
           }}
         />
       ) : null}

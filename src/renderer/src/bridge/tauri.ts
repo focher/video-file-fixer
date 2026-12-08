@@ -46,6 +46,7 @@ import type {
   HostKeyFingerprint,
   Job,
   MediaStream,
+  MetadataEdit,
   ModeOverrides,
   OutputOverride,
   RemoteCheck,
@@ -1358,6 +1359,24 @@ function buildApi() {
       poll: async (): Promise<void> => {
         const run = await ensureIntake()
         await run?.round()
+      },
+      /**
+       * Say what an arrival is, without touching it.
+       *
+       * The source file belongs to whatever put it in the watch folder, so
+       * this writes nothing: it records the edit against the item, and the
+       * conversion is what uses it.
+       */
+      identify: async (id: string, edit: MetadataEdit): Promise<void> => intake?.identifyBy(id, edit),
+      /** Ask Radarr and Sonarr about this file, now, because somebody asked. */
+      askServices: async (id: string): Promise<void> => {
+        const run = await ensureIntake()
+        await run?.askServices(id)
+      },
+      /** Convert it into the hold folder, under the name its details give it. */
+      process: async (id: string): Promise<void> => {
+        const run = await ensureIntake()
+        await run?.process(id)
       },
       release: async (id: string): Promise<void> => intake?.release(id),
       retry: async (id: string): Promise<void> => intake?.retry(id),

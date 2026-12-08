@@ -40,18 +40,38 @@ type Lookup =
 
 const KIND_LABEL: Record<TmdbKind, string> = { movie: 'Film', tv: 'Series' }
 
+/**
+ * What this screen is being used for, when it is not editing a library file.
+ *
+ * An arrival in a watch folder is not ours to write to — the download client
+ * still owns it and the torrent may still be seeding — so for those the two
+ * Save buttons would both be lies. Given this, the screen keeps everything
+ * that matters, which is the lookup and the fields, and the two buttons
+ * become the one thing that really happens next.
+ */
+export interface MetadataIntent {
+  /** What the single button says. */
+  label: string
+  /** One line in place of the repair preview, saying where this goes. */
+  note: string
+}
+
 export default function MetadataDialog({
   result,
   settings,
+  intent,
   onApply,
   onClose
 }: {
   result: AnalysisResult
   settings: AppSettings
+  intent?: MetadataIntent
   /**
    * `onlyThis` writes the edit and leaves the rest of the file alone — which
    * is usually a few bytes written where the file lies rather than a copy of
    * the whole film.
+   *
+   * With an `intent`, there is only one thing to do and `onlyThis` is false.
    */
   onApply: (edit: MetadataEdit, onlyThis: boolean) => void
   onClose: () => void
@@ -471,7 +491,9 @@ export default function MetadataDialog({
 
           <section className="metadata-preview">
             <h4 className="block-heading">What this will do</h4>
-            {worthDoing ? (
+            {intent ? (
+              <p className="block-note">{intent.note}</p>
+            ) : worthDoing ? (
               <>
                 {/*
                  * Two offers, because they are genuinely different jobs. The
@@ -516,12 +538,27 @@ export default function MetadataDialog({
           <button ref={closeButton} onClick={onClose}>
             Cancel
           </button>
-          <button disabled={!worthDoing} onClick={() => onApply(edit, false)}>
-            Save and repair
-          </button>
-          <button className="primary" disabled={!worthDoing} onClick={() => onApply(edit, true)}>
-            Save this alone
-          </button>
+          {intent ? (
+            /*
+             * No `worthDoing` guard. That asks whether the edit differs from
+             * what the file already says, which is the right question when the
+             * answer is a write to that file. Here the answer is a conversion
+             * somewhere else, and confirming what an arrival already says is
+             * a real thing to want to do.
+             */
+            <button className="primary" onClick={() => onApply(edit, false)}>
+              {intent.label}
+            </button>
+          ) : (
+            <>
+              <button disabled={!worthDoing} onClick={() => onApply(edit, false)}>
+                Save and repair
+              </button>
+              <button className="primary" disabled={!worthDoing} onClick={() => onApply(edit, true)}>
+                Save this alone
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

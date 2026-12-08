@@ -22,6 +22,7 @@
 
 import type { RepairHost } from '../host.js'
 import type { AnalysisResult, AppSettings, Job, MetadataEdit, RepairMode } from '../types.js'
+import { explainProblem, nameFor } from '../plex/naming.js'
 import type { HttpReply, HttpRequest, MetadataMatch } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
 import { newId } from '../ids.js'
@@ -31,6 +32,7 @@ import { resolveOutput } from '../plex/output.js'
 import { tagsFor, isEpisodeMatch } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
 import { guessEpisode, guessTitle } from '../tmdb.js'
+import { bareNumber } from '../plex/metadata.js'
 import { claimFor, queueRequest, readQueue, type DownloadClaim, type DownloadService } from './downloads.js'
 import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, readiness, sight, type Sighting } from './watch.js'
 import { placementFor, type Placement } from './place.js'
@@ -212,6 +214,7 @@ export class IntakeRun {
           sourcePath: path,
           fileName: name,
           watchRoot: root,
+          seenAt: this.now(),
           stage: 'waiting',
           since: this.now(),
           note: 'Just seen.',
@@ -328,7 +331,7 @@ export class IntakeRun {
       `Identified as ${describeMatch(match)}.`
     )
     this.put(next)
-    await this.convert(next, match, tags, placement, settings)
+    await this.convert(next, { tags }, isEpisodeMatch(match), placement, settings)
   }
 
   private async lookUp(item: IntakeItem): Promise<MetadataMatch | undefined> {
@@ -381,19 +384,28 @@ export class IntakeRun {
 
   private async convert(
     item: IntakeItem,
-    match: MetadataMatch,
-    tags: Record<string, string>,
-    placement: Extract<Placement, { kind: 'ok' }>,
-    settings: AppSettings
+    edits: MetadataEdit,
+    isEpisode: boolean,
+    placement: Extract<Placement, { kind: 'ok' }> | undefined,
+    settings: AppSettings,
+    /**
+     * Where the conversion writes, when that is not the staging folder.
+     *
+     * A conversion somebody asked for writes straight into the hold folder:
+     * it is never going into the library of its own accord, so staging it
+     * next to the library and moving it afterwards would be a second trip
+     * across the disk for a film, to end up where it could have been written.
+     */
+    into?: string
   ): Promise<void> {
     const { host } = this.deps
-    const root = isEpisodeMatch(match) ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
+    const root = isEpisode ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
     // Staged on the destination's own volume, so putting it in place at the
     // end is a rename rather than a second copy of the film.
-    const staging = host.paths.join(root, INTAKE_WORKING_FOLDER)
+    const staging = into ?? host.paths.join(root, INTAKE_WORKING_FOLDER)
     await host.mkdirp(staging)
 
-    const edits: MetadataEdit = { tags }
+    const tags = edits.tags ?? {}
     const probed = await probeFile(item.sourcePath, { ffprobePath: this.deps.ffprobePath, host })
     const convertWith = conversionSettings(settings, staging)
     const result = analyzeFile(probed, convertWith, edits)
@@ -405,10 +417,34 @@ export class IntakeRun {
      * purpose.
      */
     if (result.plan.strategy === 'none') {
+      /*
+       * Nothing to convert — but a conversion asked for by hand still has to
+       * produce a file, because what was asked for is a copy in the hold
+       * folder and the source is not ours to move. So it is copied, under the
+       * name the templates give it.
+       */
+      if (item.byHand) {
+        const target = await uniqueTarget(
+          resolveOutput(item.sourcePath, result.plan.targetContainer, convertWith, host, undefined, {
+            ...tags
+          }).path,
+          host
+        )
+        await host.copyFile(item.sourcePath, target)
+        this.put(
+          moveTo(
+            { ...item, writtenTo: target, converted: probed, findings: result.findings },
+            'checking',
+            'Already in the right shape — copied into the hold folder.'
+          )
+        )
+        return
+      }
+
       const target = resolveOutput(
         item.sourcePath,
         result.plan.targetContainer,
-        { ...convertWith, outputDirectory: placement.directory },
+        { ...convertWith, outputDirectory: placement?.directory ?? staging },
         host,
         undefined,
         { ...tags }
@@ -426,7 +462,14 @@ export class IntakeRun {
       return
     }
 
-    const job = this.deps.convert(result, convertWith, settings.intakeMode)
+    /*
+     * A conversion asked for by hand is asked to make the file pass, so it is
+     * allowed to re-encode what a remux cannot fix. The automatic pass still
+     * obeys the mode set under Watch folders, where a surprise eight-hour
+     * encode at four in the morning is nobody's idea of unattended.
+     */
+    const mode: RepairMode = item.byHand ? 'force-transcode' : settings.intakeMode
+    const job = this.deps.convert(result, convertWith, mode)
     if (!job) {
       this.put(moveTo(item, 'failed', 'The conversion could not be queued.'))
       return
@@ -492,6 +535,19 @@ export class IntakeRun {
       this.put(this.hold(seen, verdict.reasons))
       return
     }
+    /*
+     * A conversion somebody asked for is not filed away on their behalf. They
+     * asked for a file in the hold folder; what happens to it next is theirs
+     * to decide, and "Place it anyway" is already the button for it.
+     */
+    if (item.byHand) {
+      this.put(
+        this.hold(seen, [
+          'Converted on request, and it passes the rules. It is in the hold folder, ready to be placed.'
+        ])
+      )
+      return
+    }
     this.put(moveTo(seen, 'placing', 'It passes; putting it in the library.'))
   }
 
@@ -551,8 +607,15 @@ export class IntakeRun {
     const { settings, host } = this.deps
     const set = settings.intakeHoldFolder.trim()
     if (set !== '') return set
-    const root =
-      item.match && isEpisodeMatch(item.match) ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
+    // What somebody set by hand comes first, as it does everywhere else: an
+    // episode identified by hand has no match to read, and parking it under
+    // the films root would put it where nobody would look for it.
+    const episode = item.edit?.tags
+      ? looksLikeEpisodeTags(item.edit.tags)
+      : item.match
+        ? isEpisodeMatch(item.match)
+        : false
+    const root = episode ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
     // Beside the library it would have joined, so parking it is a rename.
     return root.trim() === '' ? host.paths.join(item.watchRoot, INTAKE_HOLD_FOLDER) : host.paths.join(root, INTAKE_HOLD_FOLDER)
   }
@@ -574,6 +637,12 @@ export class IntakeRun {
 
     const { host } = this.deps
     const folder = this.holdRoot(item)
+    // A conversion asked for by hand wrote itself into the hold folder to
+    // begin with. Moving it would be a rename onto its own path at best, and
+    // across a volume it would be a copy of the whole film to no end.
+    if (host.paths.dirname(written) === folder) {
+      return moveTo(held, 'held', reasons[0] ?? 'Held.')
+    }
     void (async () => {
       try {
         await host.mkdirp(folder)
@@ -594,6 +663,200 @@ export class IntakeRun {
   /* ---------------------------------------------------------------- *
    * What the list's buttons do
    * ---------------------------------------------------------------- */
+
+  /**
+   * Record what somebody said this file is.
+   *
+   * Nothing is written. The source belongs to whatever put it there, and this
+   * app does not edit it — so an identification made by hand lives on the item
+   * until a conversion is asked for and uses it. It outranks anything a
+   * provider said, because somebody looked.
+   */
+  async identifyBy(id: string, edit: MetadataEdit): Promise<void> {
+    const item = this.items().find((one) => one.id === id)
+    if (!item) return
+    const named = describeTags(edit.tags ?? {})
+    this.put(
+      noted(
+        { ...item, edit },
+        'info',
+        named ? `Identified by hand as ${named}.` : 'Metadata set by hand.'
+      )
+    )
+    this.publish()
+  }
+
+  /**
+   * Ask Radarr and Sonarr about this file, now, because somebody asked.
+   *
+   * The automatic pass asks once and moves on. A file usually arrives before
+   * the service that fetched it has finished importing, so the answer a
+   * minute later is often different from the answer at the time — and asking
+   * again is both the cheapest thing to try and the one nobody could do.
+   *
+   * What a queue says about a path is taken as fact: the service fetched that
+   * file and knows what it asked for. A search that only matches on the name
+   * is not, however good it looks — that is a database's guess at a release
+   * string, and acting on it is how a library ends up with the wrong film
+   * under the right name. Those are reported for somebody to confirm.
+   */
+  async askServices(id: string): Promise<void> {
+    const item = this.items().find((one) => one.id === id)
+    if (!item) return
+    const { settings } = this.deps
+    const radarr = settingsHave(settings, 'radarr')
+    const sonarr = settingsHave(settings, 'sonarr')
+    if (!radarr && !sonarr) {
+      this.put(
+        noted(
+          item,
+          'warn',
+          'Neither Radarr nor Sonarr is set up. Add one under Settings → Watch folders, and they will be asked first from then on.'
+        )
+      )
+      this.publish()
+      return
+    }
+
+    // The queue first. A service that downloaded this file to this path is
+    // not guessing, and nothing a search says can outrank it.
+    let claims: DownloadClaim[] = []
+    try {
+      claims = await this.readQueues()
+    } catch {
+      /* A service that is down is reported by what follows, not by throwing. */
+    }
+    const claim = claimFor(claims, item.sourcePath)
+    if (claim?.match) {
+      const who = claim.service === 'sonarr' ? 'Sonarr' : 'Radarr'
+      this.put(
+        noted({ ...item, match: claim.match }, 'info', `${who} says this is ${describeMatch(claim.match)}.`)
+      )
+      this.publish()
+      return
+    }
+
+    const net: MetadataNet = { fetch: (request) => this.deps.fetch(request) }
+    const session = metadataSession(net, settings)
+    const episode = guessEpisode(item.fileName)
+    const guessed = guessTitle(item.fileName)
+    const answer = await session.lookUp({
+      kind: episode ? 'tv' : 'movie',
+      filePath: item.sourcePath,
+      title: episode ? episode.show : guessed.title,
+      year: (episode?.year ?? guessed.year) || undefined,
+      season: episode?.season,
+      episode: episode?.episode
+    })
+
+    /*
+     * A lookup comes back short in three ways that read the same from here:
+     * nothing is switched on to look things up, a service refused, or every
+     * service searched and had never heard of it. The session's own words say
+     * which — "Radarr has no film at that path. themoviedb.org found nothing"
+     * — and that is worth repeating rather than flattening, because the first
+     * is a setting under Metadata and the last is a file nobody can name.
+     */
+    if (isProblem(answer)) {
+      this.put(
+        noted(
+          item,
+          'warn',
+          `Nothing claims this file, and no search found it: ${answer.problem} ` +
+            'Open Identify to say what it is.'
+        )
+      )
+      this.publish()
+      return
+    }
+
+    const exact = answer.matches.find((one) => one.pathMatch)
+    if (exact) {
+      const full = await session.fillIn({ ...exact, filePath: item.sourcePath })
+      const match = isProblem(full) ? exact : full
+      this.put(noted({ ...item, match }, 'info', `${exact.provider} says this is ${describeMatch(match)}.`))
+      this.publish()
+      return
+    }
+
+    const names = answer.matches.slice(0, 3).map(describeMatch).join(', ')
+    this.put(
+      noted(
+        item,
+        'warn',
+        `Nothing claims this file. The closest by name ${answer.matches.length === 1 ? 'is' : 'are'} ${names} — ` +
+          'open Identify to confirm which, if any, it is.'
+      )
+    )
+    this.publish()
+  }
+
+  /**
+   * Convert this arrival into the hold folder, on request.
+   *
+   * The automatic pass identifies, converts, checks and files. This is the
+   * same machinery with the last step taken off: it produces an m4v named and
+   * tagged the way the rules want, parks it in the hold folder, and stops. It
+   * is for the files the automatic pass could not identify — which is most of
+   * the ones sitting held — where somebody has now said what they are.
+   */
+  async process(id: string): Promise<void> {
+    const item = this.items().find((one) => one.id === id)
+    if (!item) return
+    if (item.stage === 'converting' || item.stage === 'checking' || item.stage === 'placing') return
+
+    const { host, settings } = this.deps
+    const tags = item.edit?.tags ?? (item.match ? tagsFor(item.match) : undefined)
+    if (!tags) {
+      this.put(
+        noted(item, 'warn', 'Nothing says what this file is yet. Open Identify and set a title first.')
+      )
+      this.publish()
+      return
+    }
+
+    const isEpisode = looksLikeEpisodeTags(tags)
+    const template = isEpisode ? settings.intakeEpisodeTemplate : settings.intakeMovieTemplate
+    const sourceStem = host.paths.basename(item.fileName, host.paths.extname(item.fileName))
+    const named = nameFor(template, tags, sourceStem)
+    if (named.problem) {
+      this.put(
+        noted(
+          item,
+          'warn',
+          `It cannot be named yet: ${explainProblem(named.problem)} Open Identify and fill in what is missing.`
+        )
+      )
+      this.publish()
+      return
+    }
+
+    const folder = this.holdRoot(item)
+    const started = moveTo(
+      {
+        ...item,
+        byHand: true,
+        heldFor: undefined,
+        jobId: undefined,
+        writtenTo: undefined,
+        converted: undefined,
+        findings: undefined,
+        destination: host.paths.join(folder, named.stem)
+      },
+      'converting',
+      `Converting ${named.stem} into the hold folder.`
+    )
+    this.put(started)
+    this.publish()
+
+    try {
+      await this.convert(started, item.edit ?? { tags }, isEpisode, undefined, settings, folder)
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      this.put(moveTo(this.byPath.get(item.sourcePath) ?? started, 'failed', `Could not convert it: ${why}`))
+    }
+    this.publish()
+  }
 
   /** Put a held file into the library anyway. */
   async release(id: string): Promise<void> {
@@ -663,6 +926,31 @@ function describeMatch(match: MetadataMatch): string {
     return match.episodeTitle ? `${match.title} ${numbers} — ${match.episodeTitle}` : `${match.title} ${numbers}`
   }
   return match.year ? `${match.title} (${match.year})` : match.title
+}
+
+/**
+ * Whether a set of tags describes an episode.
+ *
+ * A match says so itself. Tags set by hand have to be read: a series name and
+ * a season number is what an episode is, and it is also exactly what the
+ * episode template needs, so a file with one and not the other is a film as
+ * far as naming is concerned and will be refused before it is written.
+ */
+export function looksLikeEpisodeTags(tags: Record<string, string>): boolean {
+  return (tags.show ?? '').trim() !== '' && (tags.season_number ?? '').trim() !== ''
+}
+
+/** What to call tags set by hand, in a line of the log. */
+export function describeTags(tags: Record<string, string>): string {
+  const title = (tags.title ?? '').trim()
+  if (looksLikeEpisodeTags(tags)) {
+    const show = (tags.show ?? '').trim()
+    const numbers = `S${bareNumber(tags.season_number ?? '')}E${bareNumber(tags.episode_id ?? tags.episode_sort ?? '')}`
+    return title ? `${show} ${numbers} — ${title}` : `${show} ${numbers}`
+  }
+  const year = (tags.date ?? '').trim().slice(0, 4)
+  if (title === '') return ''
+  return year ? `${title} (${year})` : title
 }
 
 function describePlanShort(result: AnalysisResult): string {

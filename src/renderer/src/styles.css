@@ -4152,38 +4152,82 @@ body.resizing-columns * {
   color: var(--text-dim);
 }
 
-.intake-list {
+/*
+ * The arrivals list is the library list with different columns: same grid,
+ * same header, same draggable edges. Only the track widths differ, and they
+ * are set here rather than by overriding each rule.
+ */
+.arrivals {
   margin-top: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
 }
 
-.intake-row + .intake-row {
-  border-top: 1px solid var(--border);
-}
-
-.intake-row.is-open {
-  background: rgba(127, 150, 180, 0.05);
-}
-
-.intake-head {
-  display: grid;
-  grid-template-columns: 96px minmax(140px, 1.1fr) minmax(0, 2fr) 44px;
-  gap: 12px;
-  align-items: center;
-  width: 100%;
-  padding: 9px 12px;
-  border: none;
-  background: none;
-  text-align: left;
-  font: inherit;
-  color: inherit;
+.arrivals .row {
+  grid-template-columns:
+    var(--col-0, 24px) var(--col-1, 96px) var(--col-2, minmax(0, 1.2fr))
+    var(--col-3, minmax(0, 1.5fr)) var(--col-4, 92px) var(--col-5, 72px) var(--col-6, 236px);
   cursor: pointer;
 }
 
-.intake-head:hover {
-  background: rgba(127, 150, 180, 0.07);
+.arrivals .row.header {
+  cursor: default;
+}
+
+@media (max-width: 1120px) {
+  .arrivals .row {
+    grid-template-columns:
+      var(--col-0, 22px) var(--col-1, 88px) var(--col-2, minmax(0, 1.1fr))
+      var(--col-3, minmax(0, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px) var(--col-6, 236px);
+  }
+}
+
+/* When it turned up. Dimmed, because it is reference rather than news. */
+.intake-when {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The same hover label every other row of icons in the app uses. */
+.intake-row-actions {
+  display: flex;
+  gap: 2px;
+  justify-content: flex-end;
+}
+
+.intake-row-actions .icon-button {
+  position: relative;
+}
+
+/* An action this row does not have. It still takes its place, so the icons
+   below and above it stay in the same column. */
+.icon-slot {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+
+.intake-row-actions .icon-button::after {
+  content: attr(data-label);
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg-raised);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.intake-row-actions .icon-button:hover::after,
+.intake-row-actions .icon-button:focus-visible::after {
+  display: block;
 }
 
 .intake-name,
@@ -4200,7 +4244,8 @@ body.resizing-columns * {
 
 .intake-detail {
   padding: 4px 14px 14px;
-  border-top: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
 }
 
 .intake-detail .block-subheading {

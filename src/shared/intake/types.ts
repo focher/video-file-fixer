@@ -15,7 +15,7 @@
  * is not taken again on the next round.
  */
 
-import type { Finding, MediaFile } from '../types.js'
+import type { Finding, MediaFile, MetadataEdit } from '../types.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 
 export type IntakeStage =
@@ -61,6 +61,14 @@ export interface IntakeItem {
   fileName: string
   /** The folder it was found under. */
   watchRoot: string
+  /**
+   * When this file was first seen, which is not when it was made.
+   *
+   * `since` restarts at every stage, so it answers "how long has it been
+   * converting" and never "when did this turn up". A list sorted by when
+   * things arrived needs the second, and nothing else records it.
+   */
+  seenAt: number
   stage: IntakeStage
   /** When it entered this stage, for "waiting 3m". */
   since: number
@@ -68,6 +76,25 @@ export interface IntakeItem {
   note: string
   /** What it was decided to be, once something said. */
   match?: MetadataMatch
+  /**
+   * What somebody said this is, on the metadata screen.
+   *
+   * Separate from `match` because it did not come from a provider and is not
+   * a provider's opinion: it is an instruction, it outranks anything looked
+   * up, and it carries track edits a match never has. Holding it here rather
+   * than writing it anywhere is the point — the source file is never touched,
+   * so what was decided has to live with the item until a conversion uses it.
+   */
+  edit?: MetadataEdit
+  /**
+   * This conversion was asked for by hand, so the result is parked.
+   *
+   * An automatic arrival that passes the rules goes into the library. One
+   * somebody converted themselves goes to the hold folder either way, because
+   * they asked for a file, not for a filing — and because the reason they are
+   * doing it by hand is usually that the automatic pass got it wrong.
+   */
+  byHand?: boolean
   /** What the file will be named, once that is worked out. */
   destination?: string
   /** The repair job doing the conversion, while there is one. */
@@ -103,6 +130,20 @@ export function describeStage(item: IntakeItem): string {
     case 'failed':
       return 'Failed'
   }
+}
+
+/**
+ * Whether anything has said what this file is.
+ *
+ * Either a provider matched it or somebody typed it in, and what was typed
+ * wins — that is the rule everywhere else, and it is the same rule here. A
+ * title names a film; a series name names an episode. Without one of the two
+ * there is nothing to name a converted file by, so there is nothing to
+ * convert.
+ */
+export function isIdentified(item: IntakeItem): boolean {
+  const tags = item.edit?.tags
+  return item.match != null || (tags?.title ?? '') !== '' || (tags?.show ?? '') !== ''
 }
 
 export function noted(item: IntakeItem, level: IntakeNote['level'], text: string): IntakeItem {
