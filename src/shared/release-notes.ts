@@ -34,6 +34,46 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.5.9',
+    headline:
+      'An arrival nothing could name can be named by hand, converted into the hold folder, and asked '
+      + 'about again \u2014 and the list works the way the library list does.',
+    changes: [
+      {
+        title: 'Say what an arrival is',
+        body:
+          'Most of what sits held is there because nothing could say what it was. Identify opens the '
+          + 'same lookup the library uses, with the saving taken off: nothing is written to the file '
+          + 'that arrived, which still belongs to the download client and may still be seeding. What '
+          + 'you say it is lives on the arrival until something is made from it.'
+      },
+      {
+        title: 'Convert it into the hold folder on request',
+        body:
+          'The same machinery the automatic pass runs, with the last step removed. It produces an m4v '
+          + 'that passes the rules, named and tagged from whatever said what the file is, and parks it '
+          + 'in the hold folder rather than placing it in the library \u2014 so the result is there to '
+          + 'look at before anything is filed. The file that arrived is still only read.'
+      },
+      {
+        title: 'Ask Radarr or Sonarr again',
+        body:
+          'A download usually lands before the service that fetched it has finished importing it, so '
+          + 'the answer a minute later is often the one that was missing at the time. A queue saying it '
+          + 'put that file at that path is knowledge and is taken as fact. A search matching a release '
+          + 'name is a guess, however good it looks, so the closest few are reported for you to '
+          + 'recognise and none of them is acted on.'
+      },
+      {
+        title: 'The arrivals list works like the library list',
+        body:
+          'Tick boxes with a select-all in the header row, so several files can be converted, retried '
+          + 'or dismissed at once. Resizable columns, including the day and time each file turned up. '
+          + 'The actions for a row are now icons on the row itself rather than buttons under it.'
+      }
+    ]
+  },
+  {
     version: '0.5.8',
     headline:
       'A film that ended up in its folder twice can be cleared out, and a folder holding two copies no '
