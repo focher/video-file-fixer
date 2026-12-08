@@ -11,6 +11,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -26,26 +27,45 @@ import { localHost } from './node-host.js'
 
 const run = promisify(execFile)
 
-describe('a repaired file, end to end', () => {
+/**
+ * ffmpeg, where this machine keeps it.
+ *
+ * The tests that write real files need a real ffmpeg, and the runner that
+ * typechecks and runs the suite has none. They skip there rather than fail:
+ * a missing tool is not a broken module, and a check job that cannot be
+ * green is a check job nobody reads.
+ */
+function which(binary: string): string | undefined {
+  for (const dir of [...(process.env.PATH ?? '').split(':'), '/opt/homebrew/bin', '/usr/local/bin']) {
+    if (dir && existsSync(join(dir, binary))) return join(dir, binary)
+  }
+  return undefined
+}
+
+const FFMPEG = which('ffmpeg')
+const FFPROBE = which('ffprobe')
+const hasFfmpeg = Boolean(FFMPEG && FFPROBE)
+
+describe.skipIf(!hasFfmpeg)('a repaired file, end to end', () => {
   it('produces a file with standard track names, no encoding tool, and a rating', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'vff-e2e-'))
     try {
       const source = join(dir, 'source.mkv')
-      await run('ffmpeg', ['-loglevel', 'error',
+      await run(FFMPEG!, ['-loglevel', 'error',
         '-f', 'lavfi', '-i', 'testsrc=duration=1:size=64x48:rate=5',
         '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1',
         '-c:v', 'libx264', '-c:a', 'aac', '-shortest',
         '-metadata:s:v:0', 'handler_name=Whatever Made This',
         '-y', source])
 
-      const file = await probeFile(source, { ffprobePath: 'ffprobe', host: localHost() })
+      const file = await probeFile(source, { ffprobePath: FFPROBE!, host: localHost() })
       const settings = { ...DEFAULT_SETTINGS, remuxMkvToMp4: true }
       const result = analyzeFile(file, settings, {
         tags: { title: 'Heat', iTunEXTC: 'mpaa|R|400|', cast: 'Al Pacino, Robert De Niro' }
       })
       const out = join(dir, 'out.m4v')
       const { args } = buildRepairCommand({ result, settings, outputPath: out })
-      await run('ffmpeg', ['-loglevel', 'error', ...args])
+      await run(FFMPEG!, ['-loglevel', 'error', ...args])
 
       await writeHeader(
         out,
@@ -53,7 +73,7 @@ describe('a repaired file, end to end', () => {
         localHost()
       )
 
-      const { stdout } = await run('ffprobe', ['-v', 'error',
+      const { stdout } = await run(FFPROBE!, ['-v', 'error',
         '-show_entries', 'format_tags:stream_tags=handler_name', '-of', 'json', out])
       const probed = JSON.parse(stdout)
       const tags = probed.format.tags as Record<string, string>
@@ -64,7 +84,7 @@ describe('a repaired file, end to end', () => {
       expect(tags.title).toBe('Heat')
       expect(tags.iTunEXTC).toBe('mpaa|R|400|')
       expect(tags.iTunMOVI).toContain('Robert De Niro')
-      await run('ffmpeg', ['-v', 'error', '-i', out, '-f', 'null', '-'])
+      await run(FFMPEG!, ['-v', 'error', '-i', out, '-f', 'null', '-'])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
