@@ -94,9 +94,16 @@ exec "${FFPROBE}" "$@"
   return path
 }
 
-async function repair(path: string, binaries: Partial<RunnerBinaries>, host: Host = localHost()): Promise<Job> {
+async function repair(
+  path: string,
+  binaries: Partial<RunnerBinaries>,
+  host: Host = localHost(),
+  /** Tags only the header writer can write, to put that step in the way. */
+  tags?: Record<string, string>
+): Promise<Job> {
   const probed = await probeFile(path, { ffprobePath: FFPROBE!, host: localHost() })
   const result = analyzeFile(probed, DEFAULT_SETTINGS)
+  if (tags) result.plan.metadataTags = { ...result.plan.metadataTags, ...tags }
   let finished: Job | undefined
   const runner = new RepairRunner(
     { ffmpegPath: FFMPEG!, ffprobePath: FFPROBE!, ...binaries },
@@ -185,4 +192,108 @@ describe.runIf(enabled)('measuring the output a share has not finished writing',
     // Nothing to warn about: it was asked again and the second answer agreed.
     expect(logText(job)).not.toContain('reports less than ffmpeg says it wrote')
   })
+})
+
+/**
+ * Telling a header this app wrote apart from a film ffmpeg never wrote.
+ *
+ * The rating, the cast and the series description go in after ffmpeg has
+ * finished, by replacing the file's header — so when the finished file will
+ * not read back, the last thing to have touched it is this app. That makes it
+ * a suspect and nothing more: a file ffmpeg itself produced badly fails the
+ * same read at the same moment, and the log cannot tell the two apart.
+ *
+ * From a real batch of failures where exactly this happened and three days
+ * went into proving, by hand, that the header writer was innocent. The
+ * experiment that proves it takes a second: put the header back and ask
+ * again. Either answer is worth having — the repair survives, or ffmpeg's own
+ * output is named as the cause.
+ */
+describe.runIf(enabled)('a file that will not read back after the header was written', () => {
+  /**
+   * An ffprobe that refuses the repair's temporary file for exactly as long
+   * as the appended header is live, and reads it perfectly once it is gone.
+   *
+   * It decides by looking, rather than by counting calls: a header written
+   * past the end of the film leaves `moov` as the last top-level box, and
+   * putting it back makes that box `free` again. So this is the real
+   * condition — "the file has the new header on it" — and not a stand-in for
+   * it that would pass whatever the undo actually did.
+   */
+  async function refusesTheNewHeader(name: string, always = false): Promise<string> {
+    const path = join(dir, name)
+    await writeFile(
+      path,
+      `#!/usr/bin/env node
+const fs = require('fs')
+const { spawnSync } = require('child_process')
+const args = process.argv.slice(2)
+const target = args.find((arg) => arg.includes('.videofilefixer-'))
+
+function lastBoxType(file) {
+  const fd = fs.openSync(file, 'r')
+  try {
+    const size = fs.fstatSync(fd).size
+    const head = Buffer.alloc(8)
+    let at = 0
+    let type = ''
+    while (at + 8 <= size) {
+      fs.readSync(fd, head, 0, 8, at)
+      const boxSize = head.readUInt32BE(0)
+      if (boxSize < 8 || at + boxSize > size) break
+      type = head.toString('latin1', 4, 8)
+      at += boxSize
+    }
+    return type
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
+if (target && fs.existsSync(target) && (${always} || lastBoxType(target) === 'moov')) {
+  process.stderr.write(target + ': Invalid data found when processing input\\n')
+  process.exit(1)
+}
+const done = spawnSync(${JSON.stringify(FFPROBE ?? '')}, args, { stdio: 'inherit' })
+process.exit(done.status === null ? 1 : done.status)
+`
+    )
+    await chmod(path, 0o755)
+    return path
+  }
+
+  it('puts the header back, and keeps the repair, when the header was the problem', async () => {
+    const path = await indexAtEnd('header-undo.mp4')
+    const job = await repair(path, { ffprobePath: await refusesTheNewHeader('ffprobe-header') }, localHost(), {
+      iTunEXTC: 'mpaa|R|400|'
+    })
+
+    expect(job.state, logText(job)).toBe('done')
+    expect(logText(job)).toContain('the header was put back as ffmpeg wrote it')
+    expect(logText(job)).toContain('the tags are what broke it')
+    // Said on the row, not just buried in the log: the film is right and some
+    // of what was asked for is missing, which is not a clean repair.
+    expect(job.message).toContain('could not be written')
+    // And the film itself survived, which is the whole point of not throwing
+    // it away over three strings.
+    expect((await probeFile(job.outputPath, { ffprobePath: FFPROBE!, host: localHost() })).streams.length).toBe(2)
+  }, 90_000)
+
+  it('rules the header out when putting it back does not help', async () => {
+    const path = await indexAtEnd('header-innocent.mp4')
+    const job = await repair(
+      path,
+      { ffprobePath: await refusesTheNewHeader('ffprobe-innocent', true) },
+      localHost(),
+      { iTunEXTC: 'mpaa|R|400|' }
+    )
+
+    expect(job.state).toBe('failed')
+    expect(logText(job)).toContain('the header was put back as ffmpeg wrote it')
+    expect(logText(job)).toContain('ffmpeg’s own output was unreadable')
+    // The failure reported is ffprobe's verdict on the file, not anything
+    // about the undo, because that is the one that is true.
+    expect(job.message).toContain('Invalid data found when processing input')
+    expect(existsSync(path)).toBe(true)
+  }, 90_000)
 })

@@ -26,7 +26,8 @@ import type { RepairHost } from '../host.js'
 import { FfmpegError, runFfmpeg } from './ffmpeg-run.js'
 import { adviseOnMuxerRefusal, nameStreamsIn, type OutputStream } from './ffmpeg-streams.js'
 import { ProbeError, probeFile } from './probe.js'
-import { tagsFromRecord, writeFreeformRecord, writeHeader } from './itunes-atoms.js'
+import { type HeaderUndo, tagsFromRecord, undoHeaderWrite, writeFreeformRecord, writeHeader } from './itunes-atoms.js'
+import { FFMPEG_ACCESS_DENIED, accessDeniedMessage, isAccessDenied, refusedPath } from './access.js'
 import { HANDLER_NAMES } from './tracks.js'
 import { withQueuedOrder } from '../jobs.js'
 import { QtFaststartError, runQtFaststart } from './qt-faststart.js'
@@ -164,6 +165,24 @@ export class RepairRunner {
    * than the quiet period with the file untouched throughout.
    */
   private readonly writingTo = new Map<string, Set<string>>()
+
+  /**
+   * Writes this job has already had refused, before ffmpeg was asked.
+   *
+   * The backup and the in-place edit both fail softly — each has a fallback,
+   * and taking it is the right thing to do when the refusal was about the one
+   * file. When the folder is the problem the fallback fails too, and what was
+   * learned on the way there is exactly what says why. Kept per job and
+   * dropped with the rest of the job's working state.
+   */
+  private readonly refused = new Map<string, string[]>()
+
+  /** Remember a refused write, for the message if everything else fails too. */
+  private noteRefusal(id: string, error: unknown): void {
+    const text = error instanceof Error ? error.message : String(error)
+    if (!isAccessDenied(text)) return
+    this.refused.set(id, [...(this.refused.get(id) ?? []), text])
+  }
 
   /** Say that a job owns a working file, so nothing else sweeps it away. */
   private claim(id: string, path: string): void {
@@ -1007,6 +1026,7 @@ export class RepairRunner {
     try {
       backupPath = await cloneToBackup(result.file.path, settings, this.host)
     } catch (error) {
+      this.noteRefusal(id, error)
       this.log(id, 'warn', 'Could not make an instant backup; editing without one', String(error))
     }
     if (backupPath) {
@@ -1040,7 +1060,10 @@ export class RepairRunner {
     try {
       await applyPatches(result.file.path, patches, this.host)
     } catch (error) {
-      // Nothing was written, or it was put back. The remux still works.
+      // Nothing was written, or it was put back. The remux still works —
+      // unless this was the folder refusing the write, in which case it will
+      // not, and remembering why is what lets the failure say so.
+      this.noteRefusal(id, error)
       this.log(id, 'warn', 'Could not edit in place; falling back to a full remux', String(error))
       return false
     }
@@ -1428,6 +1451,10 @@ export class RepairRunner {
     // failure with the repair already done, and must not be reported — or
     // cleaned up after — as though nothing had been touched.
     let promotedTo: string | undefined
+    // How to put the header back as ffmpeg wrote it, and whether that was
+    // done. Only the append path can be undone cheaply; both are recorded.
+    let headerUndo: HeaderUndo | undefined
+    let headerPutBack = false
 
     try {
       // ffmpeg writes the temporary file beside the destination, and it will
@@ -1487,6 +1514,7 @@ export class RepairRunner {
               this.host
             )
             if (written.changed) this.log(id, 'info', 'Finished the header ffmpeg could not', written.note)
+            headerUndo = written.undo
           } catch (error) {
             // Not fatal: the film is correct and one tag is missing, which is
             // a better outcome than throwing the repair away over it.
@@ -1498,7 +1526,31 @@ export class RepairRunner {
         // for. ffmpeg can exit 0 having produced something unplayable.
         this.setStage(id, 'verifying')
         const verifyStarted = performance.now()
-        probed = await this.verifyOutput(id, temporaryPath, signal, scratch.directory !== undefined)
+        try {
+          probed = await this.verifyOutput(id, temporaryPath, signal, scratch.directory !== undefined)
+        } catch (error) {
+          if (signal.aborted || !headerUndo) throw error
+          /*
+           * The last thing to touch this file was the header write, and the
+           * file will now not read. That is either cause or coincidence, and
+           * nothing in the log can tell which — so the write is undone and
+           * the question asked again. The answer settles it both ways: the
+           * file reads, and the repair is saved at the cost of a few tags; or
+           * it does not, and ffmpeg's own output was never readable, which is
+           * worth saying out loud rather than leaving somebody to deduce it.
+           */
+          this.log(
+            id,
+            'warn',
+            'The output would not read back, so the header was put back as ffmpeg wrote it',
+            `${error instanceof Error ? error.message : String(error)}\n\n` +
+              'Writing the rating, cast and series description replaces the file’s header. That is the ' +
+              'last thing to have touched this file, which makes it a suspect and not yet a cause. ' +
+              'Putting it back and reading again is what tells the two apart.'
+          )
+          probed = await this.verifyAfterUndo(id, temporaryPath, headerUndo, error, signal, scratch.directory !== undefined)
+          headerPutBack = true
+        }
         this.addPhase(id, 'verify', performance.now() - verifyStarted)
       }
       this.log(id, 'info', 'Re-probed the output', describeStreams(probed))
@@ -1672,6 +1724,9 @@ export class RepairRunner {
       if (retimedSubtitles.length > 0) {
         notes.push(`${retimedSubtitles.length} subtitle track${retimedSubtitles.length === 1 ? '' : 's'} retimed`)
       }
+      // The film is right and some of its tags are not, which is a different
+      // thing from a clean repair and is said rather than left to be noticed.
+      if (headerPutBack) notes.push('the rating, cast and series description could not be written')
 
       const running = this.jobs.get(id)
       if (running) {
@@ -1703,7 +1758,9 @@ export class RepairRunner {
       const job = this.jobs.get(id) ?? running
       const text = cancelled
         ? 'Cancelled'
-        : (this.connectionLost(error) ?? (error instanceof Error ? error.message : String(error)))
+        : (this.connectionLost(error) ??
+          this.writeRefused(id, error, temporaryPath) ??
+          (error instanceof Error ? error.message : String(error)))
 
       // ffmpeg's own stderr is the part worth sharing; without it a failure
       // report says only that something went wrong.
@@ -1750,6 +1807,7 @@ export class RepairRunner {
       // nothing a sweep sees; it keeps the map from growing by one entry per
       // repair for as long as the app is open.
       this.writingTo.delete(id)
+      this.refused.delete(id)
       // The converted Dolby Vision stream is the size of the film's video and
       // is of no use once the mux has read it. It goes whether the repair
       // worked, failed or was cancelled — a scratch file this large left
@@ -1768,6 +1826,35 @@ export class RepairRunner {
    * link going down, not the encode failing. Saying so is the difference
    * between "try again" and "go and look at the file".
    */
+  /**
+   * A folder that refused the write, told apart from a film ffmpeg choked on.
+   *
+   * ffmpeg reports both the same way — a negative exit code and a line of
+   * stderr — and the code for a refused write is the errno negated, so this
+   * arrives as `ffmpeg exited with code -13`. Said that way it sends somebody
+   * to look at the film, which is the one thing that is fine. The folder is
+   * named rather than the file because the permission is the folder's, and
+   * fixing it fixes everything else in there at the same time.
+   *
+   * The path ffmpeg printed is preferred over the temporary file's own folder:
+   * they are the same in every ordinary case, and where they are not, the one
+   * ffmpeg named is the one that said no.
+   */
+  private writeRefused(id: string, error: unknown, temporaryPath: string): string | undefined {
+    const earlier = this.refused.get(id) ?? []
+    const text = error instanceof Error ? error.message : String(error)
+    const stderr = error instanceof FfmpegError ? error.stderrTail : ''
+    const denied =
+      (error instanceof FfmpegError && error.exitCode === FFMPEG_ACCESS_DENIED) ||
+      isAccessDenied(text) ||
+      isAccessDenied(stderr)
+    if (!denied) return undefined
+
+    const named = refusedPath(stderr) ?? refusedPath(text)
+    const folder = named ? this.host.paths.dirname(named) : this.host.paths.dirname(temporaryPath)
+    return accessDeniedMessage(folder, earlier)
+  }
+
   private connectionLost(error: unknown): string | undefined {
     if (this.host.kind !== 'remote') return undefined
     if (!(error instanceof FfmpegError) || error.exitCode !== 255) return undefined
@@ -1971,6 +2058,65 @@ export class RepairRunner {
    * A genuinely broken output fails every attempt and is still refused — this
    * buys it a few seconds, not the benefit of the doubt.
    */
+  /**
+   * Put the header back as ffmpeg wrote it, then ask again whether the file
+   * reads.
+   *
+   * Reached only when the file would not read and a header was written into
+   * it. Both outcomes are results rather than guesses, which is the whole
+   * point of coming here:
+   *
+   *   - **It reads now.** The header write broke it. The repair is kept — the
+   *     film is ffmpeg's, whole and correct — and the few tags that could not
+   *     be written are reported as missing. Throwing away a finished copy of
+   *     a film over three strings would be the worse trade by a long way.
+   *   - **It still does not read.** Then nothing here did it, and the output
+   *     ffmpeg produced was never readable. The original error is what is
+   *     raised, because that is the real one, with a line in the log saying
+   *     the header has been ruled out.
+   *
+   * The undo can itself fail — the same share that lost the write can lose
+   * this one — and that is reported and then stepped over, since it changes
+   * nothing about the verdict being sought.
+   */
+  private async verifyAfterUndo(
+    id: string,
+    temporaryPath: string,
+    undo: HeaderUndo,
+    original: unknown,
+    signal: AbortSignal,
+    wroteToTempFolder: boolean
+  ): Promise<MediaFile> {
+    try {
+      await undoHeaderWrite(temporaryPath, undo, this.host)
+    } catch (error) {
+      this.log(id, 'warn', 'Could not put the header back', String(error))
+    }
+
+    try {
+      const probed = await this.verifyOutput(id, temporaryPath, signal, wroteToTempFolder)
+      this.log(
+        id,
+        'warn',
+        'The file reads again with its original header, so the tags are what broke it',
+        'The repair itself is good and is being kept. What is missing is the rating, the cast and the ' +
+          'series description — everything else ffmpeg was asked for is in the file. This is worth ' +
+          'reporting: it is the header writer at fault, not the film and not the disk.'
+      )
+      return probed
+    } catch (error) {
+      if (signal.aborted) throw error
+      this.log(
+        id,
+        'error',
+        'It still does not read with the original header, so ffmpeg’s own output was unreadable',
+        'The header write has been ruled out: the file was put back exactly as ffmpeg left it and ' +
+          'still cannot be opened. Look at what ffmpeg read from, and at the link it wrote across.'
+      )
+      throw original
+    }
+  }
+
   private async verifyOutput(
     id: string,
     temporaryPath: string,

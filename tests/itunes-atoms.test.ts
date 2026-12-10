@@ -29,6 +29,7 @@ import {
   moovWithTags,
   readFreeformTags,
   readTagsFromMoov,
+  undoHeaderWrite,
   writeFreeformTags,
   writeHeader
 } from '@shared/plex/itunes-atoms.js'
@@ -381,5 +382,79 @@ describe.skipIf(!hasFfmpeg)('naming the chapter track', () => {
     expect(await handlerNames(path)).toContain('Chapter Track')
     expect((await probeTags(path)).iTunEXTC).toBe('us-tv|TV-14|500|')
     expect(await stillPlays(path)).toBe(true)
+  })
+})
+
+/**
+ * Putting the header back.
+ *
+ * The reason this exists is a judgement that cannot otherwise be made. A file
+ * that will not read back after a header write is either a file the header
+ * write broke or a file ffmpeg never wrote properly, and the log looks the
+ * same both ways. Undoing the write and reading again is the experiment that
+ * decides it — so what these check is that the undo is a true undo: the file
+ * reads, it says exactly what it said before, and not a byte of the film has
+ * moved.
+ */
+describe.skipIf(!hasFfmpeg)('undoing a header write', () => {
+  it('takes an appended header back off, leaving the film playing and untagged', async () => {
+    const path = await film()
+    const front = await localHost().readRange(path, 0, 64)
+
+    const written = await writeHeader(path, { tags: { rating: 'mpaa|R|400|' } }, localHost())
+    expect(written.inPlace).toBe(false)
+    expect(written.undo).toBeDefined()
+    expect((await probeTags(path)).iTunEXTC).toBe('mpaa|R|400|')
+
+    await undoHeaderWrite(path, written.undo!, localHost())
+
+    expect((await probeTags(path)).iTunEXTC).toBeUndefined()
+    expect(await readFreeformTags(path, localHost())).toEqual({})
+    expect(await localHost().readRange(path, 0, 64)).toEqual(front)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  /*
+   * The appended header is struck out rather than cut off, because striking
+   * out needs only the eight bytes everything else here uses and truncating
+   * would need a capability the host does not have. So the file keeps the
+   * size it grew to and carries a `free` box at the end — which is padding,
+   * and which every reader is required to skip.
+   */
+  it('strikes the spare header out rather than cutting the file short', async () => {
+    const path = await film()
+    const written = await writeHeader(path, { tags: { rating: 'mpaa|R|400|' } }, localHost())
+    const grown = (await stat(path)).size
+
+    await undoHeaderWrite(path, written.undo!, localHost())
+
+    expect((await stat(path)).size).toBe(grown)
+    // Read straight rather than through `boxesIn`, which refuses a box that
+    // runs past the end of the buffer it is given — and this one does, by
+    // the whole length of the header it is covering up.
+    const header = await localHost().readRange(path, written.undo!.strike!.at, 8)
+    expect(new DataView(header.buffer, header.byteOffset).getUint32(0)).toBe(written.undo!.strike!.size)
+    expect(new TextDecoder().decode(header.subarray(4, 8))).toBe('free')
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('puts back a header that was written where it already was', async () => {
+    const path = await film()
+    // The first write grows the header; the second is the same length as the
+    // first, so it fits where that one sits and is written in place.
+    await writeHeader(path, { tags: { rating: 'us-tv|TV-MA|600|' } }, localHost())
+    const written = await writeHeader(path, { tags: { rating: 'us-tv|TV-PG|200|' } }, localHost())
+    expect(written.inPlace).toBe(true)
+    expect((await probeTags(path)).iTunEXTC).toBe('us-tv|TV-PG|200|')
+
+    await undoHeaderWrite(path, written.undo!, localHost())
+
+    expect((await probeTags(path)).iTunEXTC).toBe('us-tv|TV-MA|600|')
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('offers nothing to undo when it wrote nothing', async () => {
+    const path = await film()
+    expect((await writeHeader(path, { tags: {} }, localHost())).undo).toBeUndefined()
   })
 })

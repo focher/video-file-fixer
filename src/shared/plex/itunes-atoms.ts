@@ -539,6 +539,64 @@ export interface TagWrite {
   inPlace: boolean
   /** For the job log. */
   note: string
+  /**
+   * How to put the file back the way ffmpeg left it. Absent when nothing was
+   * written, so there is nothing to undo.
+   *
+   * This exists because of what a failed verify cannot otherwise tell you.
+   * The header is written, and then the finished file is read back; when the
+   * read fails, the last thing to have touched the file is this, and the
+   * repair is thrown away on the strength of that coincidence. It is only a
+   * coincidence — a file ffmpeg itself could not write correctly fails the
+   * same read at the same moment — and the way to tell the two apart is to
+   * undo this and ask again. An answer either way is worth having: the file
+   * comes back minus a few tags, or the verdict is that ffmpeg's own output
+   * was the problem, which is the thing somebody would otherwise spend an
+   * evening proving.
+   */
+  undo?: HeaderUndo
+}
+
+/**
+ * The two writes that reverse a header write, in the order they must happen.
+ *
+ * Reversing an append is the forward operation run backwards and it keeps the
+ * same guarantee: the old header is made readable again *before* the new one
+ * is struck out, so at every instant between the two writes the file has at
+ * least one `moov` a reader will accept, and the first one it meets is the
+ * one meant for it.
+ */
+export interface HeaderUndo {
+  /** Bytes to put back where they came from. */
+  restore: { at: number; bytes: Uint8Array }
+  /**
+   * A header appended past the end of the film, to be struck out as `free`
+   * once the original is readable again.
+   *
+   * Nothing is truncated. Striking it out needs only the eight bytes already
+   * used everywhere else here, where truncating would need a capability the
+   * host does not have — and it leaves a well-formed filler box that costs
+   * the file the size of one header and no correctness at all.
+   */
+  strike?: { at: number; size: number }
+}
+
+/** Put a header write back, leaving the file as ffmpeg wrote it. */
+export async function undoHeaderWrite(
+  path: string,
+  undo: HeaderUndo,
+  host: Pick<RepairHost, 'writeRange'>
+): Promise<void> {
+  await host.writeRange(path, undo.restore.at, undo.restore.bytes)
+  if (undo.strike) await host.writeRange(path, undo.strike.at, freeHeader(undo.strike.size))
+}
+
+/** The eight bytes that turn a box of this size into ignored padding. */
+function freeHeader(size: number): Uint8Array {
+  const bytes = new Uint8Array(8)
+  putU32(bytes, 0, size)
+  bytes.set(text.encode('free'), 4)
+  return bytes
 }
 
 /**
@@ -593,27 +651,32 @@ export async function writeHeader(
   // same as everywhere else, so it is not worth a cleverer answer.
   if (spare === 0 || spare >= 8) {
     await host.writeRange(path, moovBox.start, rebuilt)
-    if (spare >= 8) {
-      const filler = new Uint8Array(8)
-      putU32(filler, 0, spare)
-      filler.set(text.encode('free'), 4)
-      await host.writeRange(path, moovBox.start + rebuilt.length, filler)
+    if (spare >= 8) await host.writeRange(path, moovBox.start + rebuilt.length, freeHeader(spare))
+    return {
+      changed: true,
+      inPlace: true,
+      note: 'Wrote the tags into the header where it already was.',
+      // The whole of it, because the whole of it was overwritten — including
+      // the gap the filler went into, which the old header covers as well.
+      undo: { restore: { at: moovBox.start, bytes: moov } }
     }
-    return { changed: true, inPlace: true, note: 'Wrote the tags into the header where it already was.' }
   }
 
   // Appended first. Two headers are in the file for as long as this takes,
   // and a reader takes the first one it finds — which is still the old one,
   // so the file reads correctly throughout.
   await host.writeRange(path, stat.sizeBytes, rebuilt)
-  const struck = new Uint8Array(8)
-  putU32(struck, 0, moovBox.size)
-  struck.set(text.encode('free'), 4)
-  await host.writeRange(path, moovBox.start, struck)
+  await host.writeRange(path, moovBox.start, freeHeader(moovBox.size))
   return {
     changed: true,
     inPlace: false,
-    note: 'The header had to grow, so it was written to the end of the file and the old one struck out. The film itself was not touched.'
+    note: 'The header had to grow, so it was written to the end of the file and the old one struck out. The film itself was not touched.',
+    // Only the eight bytes that were struck out: everything behind them is
+    // the original header, untouched, and still says what it always said.
+    undo: {
+      restore: { at: moovBox.start, bytes: moov.slice(0, 8) },
+      strike: { at: stat.sizeBytes, size: rebuilt.length }
+    }
   }
 }
 
