@@ -34,6 +34,34 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.1',
+    headline:
+      'Two failures that reported themselves as something else: a folder you are not allowed to write in, '
+      + 'and a file that will not read back after its tags were written.',
+    changes: [
+      {
+        title: 'A read-only folder now says it is a read-only folder',
+        body:
+          'A folder the system refuses to let the app write in used to be reported as “ffmpeg exited with '
+          + 'code -13” — the errno, negated — which sends you to look at the film. The film is '
+          + 'fine. The folder is now named, along with the fact that it is the folder’s permissions and '
+          + 'not anything about the file, and the refusals the app had already stepped over on the way there '
+          + '(the backup that could not make its folder, the edit that could not open the file) are quoted as '
+          + 'the confirmation they always were.'
+      },
+      {
+        title: 'The header write is put back rather than blamed',
+        body:
+          'The rating, cast and series description are written into the file’s header after ffmpeg has '
+          + 'finished, so when the finished file will not read back, that write is the last thing to have '
+          + 'touched it — which makes it a suspect and nothing more. The app now puts the header back '
+          + 'exactly as ffmpeg left it and reads again. If the file reads, the repair is kept and the missing '
+          + 'tags are reported; if it still does not, the header is ruled out in as many words and the output '
+          + 'ffmpeg produced is named as the cause.'
+      }
+    ]
+  },
+  {
     version: '0.7.0',
     headline:
       'The arrivals list sorts, keeps what you dismissed instead of hiding the decision, and finds out '
