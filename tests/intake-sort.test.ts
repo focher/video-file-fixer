@@ -85,6 +85,19 @@ describe('ordering the arrivals list', () => {
     ])
   })
 
+  it('sorts episode 10 after episode 9, not after episode 1', () => {
+    const items = ['S01E11', 'S01E02', 'S01E10', 'S01E01', 'S01E09'].map((number) =>
+      item({ sourcePath: `/d/Barney Miller - ${number}.mkv` })
+    )
+    expect(names(sortArrivals(items, { key: 'name', direction: 'asc' }))).toEqual([
+      'Barney Miller - S01E01.mkv',
+      'Barney Miller - S01E02.mkv',
+      'Barney Miller - S01E09.mkv',
+      'Barney Miller - S01E10.mkv',
+      'Barney Miller - S01E11.mkv'
+    ])
+  })
+
   it('sorts by what happened', () => {
     const items = [
       item({ sourcePath: '/d/b.mkv', note: 'Waiting for it to stop changing.' }),

@@ -15,6 +15,7 @@ import type {
 import { withQueuedOrder } from '@shared/jobs.js'
 import { resolveMode } from '@shared/mode.js'
 import { newId } from '@shared/ids.js'
+import { compareNames } from '@shared/natural-order.js'
 import { isLatest, newLedger, noteWrite, reconcile } from '@shared/settings-writes.js'
 import { DEFAULT_SORT, nextSort, sortResults, type SortState } from '@shared/sort.js'
 import ResultsTable from './components/ResultsTable.js'
@@ -1052,7 +1053,7 @@ export default function App(): React.JSX.Element {
   const results = useMemo(() => {
     if (!settings) return []
     return [...library.values()]
-      .sort((a, b) => a.path.localeCompare(b.path))
+      .sort((a, b) => compareNames(a.path, b.path))
       .map((entry) => analyzeEntry(entry, settings))
   }, [library, settings])
 

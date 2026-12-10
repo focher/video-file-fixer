@@ -13,6 +13,7 @@
 
 import type { AppSettings } from '../types.js'
 import type { ExecOptions, HostEntry, HostStat, RepairHost } from '../host.js'
+import { compareNames } from '../natural-order.js'
 import { pathsFor } from '../paths.js'
 import { isBackupFolderName } from './output.js'
 import { kindOfFilesystem, parseDf } from './volumes.js'
@@ -252,7 +253,7 @@ export function remoteHost(target: SshTarget, local: RepairHost): RepairHost {
         }
       }
 
-      return [...found].sort((a, b) => a.localeCompare(b))
+      return [...found].sort((a, b) => compareNames(a, b))
     }
   }
 

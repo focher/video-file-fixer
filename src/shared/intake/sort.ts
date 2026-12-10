@@ -23,6 +23,7 @@
  */
 
 import type { IntakeItem, IntakeStage } from './types.js'
+import { compareNames } from '../natural-order.js'
 import { isDismissed } from './types.js'
 
 export type IntakeSortKey = 'stage' | 'name' | 'note' | 'date' | 'time'
@@ -100,9 +101,9 @@ export function sortArrivals(items: readonly IntakeItem[], sort: IntakeSortState
       const comparison =
         typeof a.key === 'number' && typeof b.key === 'number'
           ? a.key - b.key
-          : String(a.key).localeCompare(String(b.key))
+          : compareNames(String(a.key), String(b.key))
       if (comparison !== 0) return comparison * sign
-      return a.path.localeCompare(b.path)
+      return compareNames(a.path, b.path)
     })
     .map((entry) => entry.item)
 }

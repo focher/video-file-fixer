@@ -34,6 +34,24 @@ describe('sortResults', () => {
     expect(names(sortResults(all, { key: 'name', direction: 'desc' }))).toEqual(['Zulu.mp4', 'Mike.mkv', 'Alpha.mp4'])
   })
 
+  it('sorts episode 10 after episode 9, not after episode 1', () => {
+    const episodes = ['S01E01', 'S01E02', 'S01E09', 'S01E10', 'S01E11'].map((number) =>
+      result({ path: `/tv/Barney Miller/Barney Miller - ${number}.mkv` })
+    )
+    expect(names(sortResults([...episodes].reverse(), DEFAULT_SORT))).toEqual(
+      episodes.map((entry) => entry.file.fileName)
+    )
+  })
+
+  it('reads the season number in the path when two episodes share a name', () => {
+    const second = result({ path: '/tv/Show/Season 2/Pilot.mp4' })
+    const tenth = result({ path: '/tv/Show/Season 10/Pilot.mp4' })
+    expect(sortResults([tenth, second], DEFAULT_SORT).map((entry) => entry.file.path)).toEqual([
+      '/tv/Show/Season 2/Pilot.mp4',
+      '/tv/Show/Season 10/Pilot.mp4'
+    ])
+  })
+
   it('sorts by size and by when the file was scanned', () => {
     expect(names(sortResults(all, { key: 'size', direction: 'desc' }))).toEqual(['Zulu.mp4', 'Mike.mkv', 'Alpha.mp4'])
     expect(names(sortResults(all, { key: 'scanned', direction: 'desc' }))).toEqual(['Alpha.mp4', 'Mike.mkv', 'Zulu.mp4'])

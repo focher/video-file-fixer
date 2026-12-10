@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AppSettings, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
+import { compareNames } from '@shared/natural-order.js'
 import { languageName } from '@shared/languages.js'
 import LanguagePicker from './LanguagePicker.js'
 import { MODE_LABEL, resolveMode } from '@shared/mode.js'
@@ -1154,7 +1155,7 @@ function ModesSection(props: SettingsPanelProps): React.JSX.Element {
 
   // Longest paths last would put a nested folder above its parent; sorting by
   // path keeps a folder and the entries inside it together.
-  const overrideKeys = Object.keys(props.overrides).sort((a, b) => a.localeCompare(b))
+  const overrideKeys = Object.keys(props.overrides).sort(compareNames)
 
   /** What a path would fall back to if its own override were removed. */
   const inheritedFor = (path: string): RepairMode => {

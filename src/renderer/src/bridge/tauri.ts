@@ -21,6 +21,7 @@ import { ask, message as showMessage, open as openDialog, save as saveDialog } f
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { withDefaults } from '@shared/defaults.js'
 import { parseLaunchArgs } from '@shared/launch.js'
+import { compareNames } from '@shared/natural-order.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { ProbeError, probeFile } from '@shared/plex/probe.js'
@@ -1031,7 +1032,7 @@ function buildApi() {
               sizeBytes: entry.sizeBytes,
               isMedia: !entry.isDirectory && extensions.has(far.paths.extname(entry.name).slice(1).toLowerCase())
             }))
-            .sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : a.isDirectory ? -1 : 1))
+            .sort((a, b) => (a.isDirectory === b.isDirectory ? compareNames(a.name, b.name) : a.isDirectory ? -1 : 1))
           return {
             path: directory,
             parent: directory === '/' ? undefined : far.paths.dirname(directory),

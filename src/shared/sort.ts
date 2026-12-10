@@ -8,6 +8,7 @@
  */
 
 import type { AnalysisResult, PlanStrategy } from './types.js'
+import { compareNames } from './natural-order.js'
 import { STATUS_ORDER, fileStatus } from './plex/facets.js'
 import { summarizeReason } from './plex/reason.js'
 
@@ -72,9 +73,9 @@ export function sortResults(results: AnalysisResult[], sort: SortState): Analysi
       const comparison =
         typeof a.key === 'number' && typeof b.key === 'number'
           ? a.key - b.key
-          : String(a.key).localeCompare(String(b.key))
+          : compareNames(String(a.key), String(b.key))
       if (comparison !== 0) return comparison * sign
-      return a.path.localeCompare(b.path)
+      return compareNames(a.path, b.path)
     })
     .map((entry) => entry.result)
 }
