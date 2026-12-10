@@ -34,6 +34,34 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.2',
+    headline:
+      'Dragging a repair up or down the queue works on Windows, and an arrival whose conversion you '
+      + 'cancelled stops saying it is still converting.',
+    changes: [
+      {
+        title: 'Reordering the queue works on Windows',
+        body:
+          'Taking hold of a row\u2019s handle and moving it started a drag that no row would accept \u2014 '
+          + 'the cursor sat on the no-entry symbol until you let go. The cause was not the queue: the app '
+          + 'keeps the handler that turns files dropped on the window into paths it can read, and on '
+          + 'Windows that same handler takes HTML5 drag and drop away from the page. The queue now reorders '
+          + 'with pointer events instead, which nothing intercepts \u2014 so it works on Windows, macOS and '
+          + 'Linux alike, and on a touchscreen, and dragging files in still works as it did.'
+      },
+      {
+        title: 'A cancelled conversion lets go of the arrival',
+        body:
+          'Clearing the queue, or cancelling it, before an arrival\u2019s conversion had started left that '
+          + 'arrival saying \u201CConverting\u201D for good \u2014 and because that is a working stage, it '
+          + 'could not be sent to the queue again either. The repair was dropped without anyone being told '
+          + 'how it ended. It now says so, and the arrival goes back to being held, with a note that it was '
+          + 'cancelled and nothing was written, ready to be sent again. Cancelling is also no longer '
+          + 'reported as a failure: nothing went wrong, you just changed your mind.'
+      }
+    ]
+  },
+  {
     version: '0.7.1',
     headline:
       'Two failures that reported themselves as something else: a folder you are not allowed to write in, '
