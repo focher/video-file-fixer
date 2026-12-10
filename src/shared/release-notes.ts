@@ -34,6 +34,60 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.0',
+    headline:
+      'The arrivals list sorts, keeps what you dismissed instead of hiding the decision, and finds out '
+      + 'what a file is by its name rather than by its path \u2014 then tags it the way Subler would.',
+    changes: [
+      {
+        title: 'A list you can sort, and a dismissal you can see',
+        body:
+          'Every column on Arrivals sorts, and the choice is remembered. Dismissing an arrival no longer '
+          + 'makes the row disappear: it stays, greyed and marked Dismissed, with a button to offer it again, '
+          + 'because a decision you cannot see is one you cannot undo. \u201CHide dismissed\u201D puts them '
+          + 'away when you would rather not look at them, and the app forgets a dismissal by itself once the '
+          + 'file is no longer in any folder it watches.'
+      },
+      {
+        title: 'Bulk, at the top of the list',
+        body:
+          'Select some arrivals and the Bulk menu does Rescan, Look up metadata, Convert to hold, Dismiss and '
+          + 'Restore over all of them, each with its own count \u2014 the same menu, in the same place, as the '
+          + 'Library tab.'
+      },
+      {
+        title: 'Matched by name, not by path',
+        body:
+          'Radarr and Sonarr are now asked what they are downloading and what they have just imported, not '
+          + 'only what is in their libraries, because a file that landed two minutes ago is named in the queue '
+          + 'and nowhere else. A match is made on the name of the file or the folder it came in, so a download '
+          + 'that has been moved since is still recognised. It is still a match and not a resemblance: the '
+          + 'names have to agree exactly once punctuation and case are set aside, a folder called '
+          + '\u201Cdownloads\u201D never counts, and a short name cannot claim a folder that merely starts '
+          + 'with it.'
+      },
+      {
+        title: 'Look up metadata now fills the answer in',
+        body:
+          'It used to find three possibilities and tell you to go and choose. It now applies the best one and '
+          + 'says how it knows: a service that fetched the file is reported as fact, a database that matched '
+          + 'the name says so, and a doubtful match says what is doubtful about it \u2014 the year disagrees, '
+          + 'or there was no year to confirm it. The unattended pass has not changed: it still holds anything '
+          + 'it cannot be certain of, because nobody is watching it at four in the morning.'
+      },
+      {
+        title: 'The tags Apple\u2019s players actually read',
+        body:
+          'Cast, directors, producers, screenwriters, composer and studio are written, along with the '
+          + 'certificate in the form a player understands and a flag saying whether the picture is SD, 720p, '
+          + '1080p or 4K \u2014 measured off the file itself rather than taken from a database. The mapping is '
+          + 'Subler\u2019s, down to the entries that look wrong and are not: a film\u2019s Artist is its '
+          + 'director, an episode\u2019s Album is \u201CSeries, Season 5\u201D, and the TV Episode ID of '
+          + 'S05E14 is 514.'
+      }
+    ]
+  },
+  {
     version: '0.6.0',
     headline:
       'The languages you actually use sit at the top of every list, tracks are named for what they are, '
