@@ -34,6 +34,22 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.3',
+    headline: 'Sorting by name counts, so episode 10 comes after episode 9 rather than after episode 1.',
+    changes: [
+      {
+        title: 'Episode 10 sorts after episode 9',
+        body:
+          'Every list that orders by name \u2014 the library, Arrivals, the folders you browse on a remote '
+          + 'machine \u2014 compared the digits in a name one character at a time, which is how "S01E10" '
+          + 'came to sit between "S01E01" and "S01E02", and how "Season 10" came to sit above "Season 2". '
+          + 'A run of digits is now read as the number it is, so a season or an episode numbered 10 or '
+          + 'higher follows 9, padded or not, and a name with two numbers in it ("S10E02") is ordered by '
+          + 'both. Names without numbers sort exactly as they did.'
+      }
+    ]
+  },
+  {
     version: '0.7.2',
     headline:
       'Dragging a repair up or down the queue works on Windows, and an arrival whose conversion you '
