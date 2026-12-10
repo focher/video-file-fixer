@@ -35,7 +35,7 @@ import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js
 import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
 import { repairModeFor } from '@shared/mode.js'
 import { withOutput } from '@shared/plex/destination.js'
-import { IntakeRun } from '@shared/intake/run.js'
+import { IntakeRun, type Dismissal } from '@shared/intake/run.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import type { BackupRecord } from '@shared/backups.js'
 import type {
@@ -288,6 +288,46 @@ function writeHandled(entries: readonly HandledFile[]): void {
   }
 }
 
+/**
+ * Which arrivals somebody has told the app to stop offering.
+ *
+ * Kept apart from the list above, and for a different length of time. That
+ * one is "this has been done"; this one is "do not do this", and the run
+ * lets go of an entry itself as soon as the file leaves the watched folders,
+ * so nothing here prunes and nothing here expires.
+ */
+const DISMISSED_KEY = 'videofilefixer.intake.dismissed'
+
+function readDismissed(): Dismissal[] {
+  try {
+    const raw = localStorage.getItem(DISMISSED_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (entry): entry is Dismissal =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        typeof (entry as Dismissal).path === 'string' &&
+        typeof (entry as Dismissal).fileName === 'string' &&
+        typeof (entry as Dismissal).watchRoot === 'string' &&
+        typeof (entry as Dismissal).at === 'number'
+    )
+  } catch {
+    // A corrupt list means some dismissed files are offered again, which
+    // somebody can see and redo. Refusing to watch at all is not.
+    return []
+  }
+}
+
+function writeDismissed(entries: readonly Dismissal[]): void {
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(entries))
+  } catch (error) {
+    console.warn('Could not remember which arrivals were dismissed', error)
+  }
+}
+
 let intake: IntakeRun | undefined
 let intakeTimer: ReturnType<typeof setInterval> | undefined
 let intakeItems: IntakeItem[] = []
@@ -381,9 +421,11 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
       onHandled: (path, sizeBytes) => {
         const kept = readHandled().filter((entry) => entry.path !== path)
         writeHandled([...kept, { path, sizeBytes }])
-      }
+      },
+      onDismissals: (entries) => writeDismissed(entries)
     })
     run.remember(readHandled())
+    run.rememberDismissed(readDismissed())
     intake = run
     // Built here rather than on the first repair: an arrival needs ffmpeg,
     // and discovering that it is missing halfway through a round would fail
@@ -1368,10 +1410,10 @@ function buildApi() {
        * conversion is what uses it.
        */
       identify: async (id: string, edit: MetadataEdit): Promise<void> => intake?.identifyBy(id, edit),
-      /** Ask Radarr and Sonarr about this file, now, because somebody asked. */
-      askServices: async (id: string): Promise<void> => {
+      /** Find out what this file is, now, and write the answer onto the row. */
+      lookUp: async (id: string): Promise<void> => {
         const run = await ensureIntake()
-        await run?.askServices(id)
+        await run?.lookUp(id)
       },
       /** Convert it into the hold folder, under the name its details give it. */
       process: async (id: string): Promise<void> => {
@@ -1381,6 +1423,8 @@ function buildApi() {
       release: async (id: string): Promise<void> => intake?.release(id),
       retry: async (id: string): Promise<void> => intake?.retry(id),
       discard: async (id: string): Promise<void> => intake?.discard(id),
+      /** Take it back out of the dismissed pile, and carry on where it was. */
+      restore: async (id: string): Promise<void> => intake?.restore(id),
       clearSettled: async (): Promise<void> => intake?.clearSettled(),
       onUpdate: (listener: (items: IntakeItem[]) => void): Unsubscribe => intakeUpdate.on(listener)
     },

@@ -30,6 +30,7 @@
 import type { MediaFile } from '../types.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '../tmdb.js'
 import { labelFor, tagsFor } from '../metadata/tags.js'
+import { hdVideoFor } from './metadata.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 
 /** The terms a row is searched on, which a person may correct. */
@@ -60,9 +61,18 @@ export interface Found {
   tags: Record<string, string>
 }
 
-/** A result, turned into what the row would write. */
-export function foundFrom(match: MetadataMatch): Found {
-  return { match, label: labelFor(match), tags: tagsFor(match) }
+/**
+ * A result, turned into what the row would write.
+ *
+ * The file is passed in for one tag: `hdvd`, which no database can know and
+ * which is read off the video track instead. Everything else comes from the
+ * service.
+ */
+export function foundFrom(match: MetadataMatch, file?: MediaFile): Found {
+  const tags = tagsFor(match)
+  const hd = file ? hdVideoFor(file) : undefined
+  if (hd !== undefined) tags.hd_video = hd
+  return { match, label: labelFor(match), tags }
 }
 
 export interface Proposal {
@@ -199,7 +209,7 @@ export function movieProposal(
   // whole reason for showing it.
   return {
     ...base,
-    found: foundFrom(best),
+    found: foundFrom(best, file),
     confidence,
     take: confidence.level !== 'check'
   }
@@ -247,7 +257,7 @@ export function episodeProposal(
     // from the series itself.
     return {
       ...base,
-      found: foundFrom(episode),
+      found: foundFrom(episode, file),
       confidence: { level: 'certain', why: 'matched by where the file is, not by its name' },
       take: true
     }
@@ -263,7 +273,7 @@ export function episodeProposal(
     ...base,
     // The same numbers the file will be named with, so the row predicts the
     // rename rather than contradicting it.
-    found: foundFrom(episode),
+    found: foundFrom(episode, file),
     confidence,
     take: confidence.level === 'good'
   }

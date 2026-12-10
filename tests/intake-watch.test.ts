@@ -18,7 +18,7 @@ import {
   sight,
   type ReadinessOptions
 } from '@shared/intake/watch.js'
-import type { DownloadClaim } from '@shared/intake/downloads.js'
+import type { DownloadClaim } from '@shared/metadata/providers/queue.js'
 
 const EXTENSIONS = ['mkv', 'mp4', 'm4v', 'avi']
 

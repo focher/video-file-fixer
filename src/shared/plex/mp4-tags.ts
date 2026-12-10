@@ -61,6 +61,9 @@ export const MP4_TAG_FLAGS: Readonly<Record<string, string>> = {
   episode_id: '-episodeid',
   description: '-description',
   synopsis: '-longdesc',
+  // `©wrt`. mp4tags calls it the writer and means the composer, which is what
+  // the atom is and what ffprobe reports it as.
+  composer: '-writer',
   comment: '-comment'
 }
 

@@ -115,6 +115,70 @@ describe('the order services are asked in', () => {
     expect(net.asked.some((url) => url.includes('themoviedb'))).toBe(false)
   })
 
+  /*
+   * The case the whole of `activity.ts` exists for. A download has just
+   * landed in a watch folder: Radarr has not imported it, so its library
+   * honestly says no — and its queue is fetching that exact release and knows
+   * precisely which film it is. For as long as the library's "no" ended the
+   * conversation, the one moment this app most needed an answer was the one
+   * moment nothing would give it one.
+   */
+  it('asks the download queue when the library has not imported the file yet', async () => {
+    const arrival = '/Volumes/MEDIA/seedbox/Solaris.1972.1080p.BluRay-GROUP/solaris.mkv'
+    const net = transport({
+      '/api/v3/movie': [],
+      '/api/v3/queue': {
+        records: [
+          {
+            title: 'Solaris.1972.1080p.BluRay-GROUP',
+            outputPath: '/data/downloads/Solaris.1972.1080p.BluRay-GROUP',
+            status: 'completed',
+            trackedDownloadState: 'importPending',
+            movie: { id: 11, title: 'Solaris', year: 1972, tmdbId: 593 }
+          }
+        ]
+      },
+      'themoviedb.org': TMDB_SEARCH
+    })
+    const session = metadataSession(net, EVERYTHING)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: arrival, title: 'Solaris' })
+    if (isProblem(answer)) throw new Error(answer.problem)
+
+    expect(answer.provider.id).toBe('radarr')
+    expect(answer.matches[0].pathMatch, 'the service fetched it; that is not a guess').toBe(true)
+    expect(answer.matches[0].note).toContain('finished downloading')
+    // And the history was never needed, because the queue answered.
+    expect(net.asked.some((url) => url.includes('/api/v3/history'))).toBe(false)
+    expect(net.asked.some((url) => url.includes('themoviedb'))).toBe(false)
+  })
+
+  it('asks the history when the download has already left the queue', async () => {
+    const arrival = '/Volumes/MEDIA/seedbox/Solaris.1972.1080p.BluRay-GROUP/solaris.mkv'
+    const net = transport({
+      '/api/v3/movie': [],
+      '/api/v3/queue': { records: [] },
+      '/api/v3/history': {
+        records: [
+          {
+            eventType: 'downloadFolderImported',
+            sourceTitle: 'Solaris.1972.1080p.BluRay-GROUP',
+            movie: { id: 11, title: 'Solaris', year: 1972, tmdbId: 593 }
+          }
+        ]
+      },
+      'themoviedb.org': TMDB_SEARCH
+    })
+    const session = metadataSession(net, EVERYTHING)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: arrival, title: 'Solaris' })
+    if (isProblem(answer)) throw new Error(answer.problem)
+
+    expect(answer.provider.id).toBe('radarr')
+    expect(answer.matches[0].title).toBe('Solaris')
+    expect(net.asked.some((url) => url.includes('themoviedb'))).toBe(false)
+  })
+
   it('falls through to the database for a file the library manager never imported', async () => {
     const net = transport({ '/api/v3/movie': [], 'themoviedb.org': TMDB_SEARCH })
     const session = metadataSession(net, EVERYTHING)
@@ -205,15 +269,45 @@ describe('filling in what the search did not say', () => {
     expect(full.pathMatch).toBe(true)
   })
 
-  it('hands back a match unchanged from a service with nothing more to say', async () => {
-    const net = transport({ '/api/v3/movie': RADARR })
+  /*
+   * Radarr is the right answer to *which* film this is and it is never going
+   * to be the answer to who is in it. Nobody wants a file identified with
+   * certainty and then tagged with half of what Subler would have written, so
+   * the credits are fetched from the database under the id Radarr carried —
+   * which is not a second guess at the film, it is asking the database to
+   * describe the film that has already been decided.
+   */
+  it('fills in the credits from the database for a match the library made', async () => {
+    const net = transport({
+      '/api/v3/movie': RADARR,
+      'themoviedb.org/3/movie/593': {
+        id: 593,
+        title: 'Solaris — the database’s own title',
+        credits: { cast: [{ name: 'Donatas Banionis' }], crew: [{ name: 'Andrei Tarkovsky', job: 'Director' }] }
+      }
+    })
     const session = metadataSession(net, EVERYTHING)
 
     const answer = await session.lookUp({ kind: 'movie', filePath: FILM })
     if (isProblem(answer)) throw new Error(answer.problem)
+    const full = await session.fillIn(answer.matches[0])
+    if (isProblem(full)) throw new Error(full.problem)
 
-    // Radarr said everything it knows in the listing. "Nothing more" is an
-    // answer and not a gap, so this must not read as a failure.
+    expect(full.cast).toEqual(['Donatas Banionis'])
+    expect(full.directors).toEqual(['Andrei Tarkovsky'])
+    // The service that put the file there still owns the answer.
+    expect(full.provider).toBe('radarr')
+    expect(full.title).toBe('Solaris')
+    expect(full.pathMatch).toBe(true)
+  })
+
+  it('asks nobody else when there is no database set up to ask', async () => {
+    const net = transport({ '/api/v3/movie': RADARR })
+    const session = metadataSession(net, { ...EVERYTHING, tmdbCredential: '' })
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: FILM })
+    if (isProblem(answer)) throw new Error(answer.problem)
+
     const full = await session.fillIn(answer.matches[0])
     expect(isProblem(full)).toBe(false)
     expect(net.asked).toHaveLength(1)

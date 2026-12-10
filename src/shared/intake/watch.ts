@@ -19,7 +19,7 @@
  * stat. Nothing reads or writes one.
  */
 
-import type { DownloadClaim } from './downloads.js'
+import type { DownloadClaim } from '../metadata/providers/queue.js'
 
 /**
  * Suffixes download clients put on a file that is still being written.

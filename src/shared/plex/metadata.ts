@@ -16,6 +16,30 @@
 import type { MediaFile, MediaStream, MetadataEdit, TrackEdit } from '../types.js'
 import { isCoverArt } from './tracks.js'
 
+/**
+ * The `hdvd` atom, read off the film rather than out of a database.
+ *
+ * Which is the whole point of it. No lookup knows what resolution the copy on
+ * this disk is — the database describes the film, not the file — so a service
+ * that offered a value here would be guessing at something sitting right
+ * there in the header. Subler takes it from the video track's dimensions and
+ * so does this.
+ *
+ * The four values are Apple's: standard definition, 720p, 1080p, and 4K.
+ * Compared on either dimension because an anamorphic or letterboxed 4K scan
+ * is 3840 wide and well short of 2160 tall, and it is still 4K.
+ */
+export function hdVideoFor(file: MediaFile): string | undefined {
+  const video = file.streams.find((stream): stream is Extract<MediaStream, { kind: 'video' }> =>
+    stream.kind === 'video' && !isCoverArt(stream)
+  )
+  if (!video || !video.width || !video.height) return undefined
+  if (video.width >= 3840 || video.height >= 2160) return '3'
+  if (video.width >= 1920 || video.height >= 1080) return '2'
+  if (video.width >= 1280 || video.height >= 720) return '1'
+  return '0'
+}
+
 export type { MetadataEdit, TrackEdit }
 
 /**
@@ -144,10 +168,30 @@ export const EDITABLE_TAGS: readonly EditableTag[] = [
       { value: 'mpaa|PG-13|300|', label: 'PG-13' },
       { value: 'mpaa|R|400|', label: 'R' },
       { value: 'mpaa|NC-17|500|', label: 'NC-17' },
+      // Both of the ways a film says it has no certificate. They are separate
+      // values in Apple's own table, and a database that answers `NR` means
+      // that one rather than `Unrated`.
+      { value: 'mpaa|NR|000|', label: 'NR' },
       { value: 'mpaa|Unrated|600|', label: 'Unrated' }
     ]
   },
+  /*
+   * The credits. All five of these are one atom — `iTunMOVI`, a property list
+   * — and they are written together by `itunes-atoms.ts`, which is also the
+   * only thing that can write them: neither ffmpeg nor mp4tags has a flag for
+   * any of them. They are five boxes here rather than one because a text area
+   * full of XML is not a field anybody can edit.
+   *
+   * The names and the order are Apple's, by way of MP42Foundation, so a file
+   * tagged here reads the same way in Subler and in iTunes as one tagged
+   * there.
+   */
   { key: 'cast', label: 'Cast', hint: 'Comma separated, in billing order' },
+  { key: 'director', label: 'Director', hint: 'Comma separated' },
+  { key: 'producers', label: 'Producers', hint: 'Comma separated' },
+  { key: 'screenwriters', label: 'Screenwriters', hint: 'Comma separated' },
+  { key: 'studio', label: 'Studio', hint: 'Who made it' },
+  { key: 'composer', label: 'Composer', hint: 'Who wrote the music' },
   { key: 'comment', label: 'Comment', hint: 'Anything else worth keeping with the file' }
 ]
 

@@ -103,7 +103,11 @@ describe('which credential was pasted in', () => {
   })
 
   it('builds a details address for a token with no query string at all', () => {
-    expect(detailsUrl(TOKEN, 'movie', 36557)).toBe('https://api.themoviedb.org/3/movie/36557')
+    // The only thing in it is the one parameter that saves two more calls:
+    // credits and certificates come back with the film rather than after it.
+    expect(detailsUrl(TOKEN, 'movie', 36557)).toBe(
+      'https://api.themoviedb.org/3/movie/36557?append_to_response=credits%2Crelease_dates'
+    )
   })
 })
 
@@ -155,7 +159,7 @@ describe('reading what comes back', () => {
 })
 
 describe('what a match would write', () => {
-  it('writes the title, the date, the summary and the genres', () => {
+  it('writes the title, the kind, the date, the summary and the genres', () => {
     expect(
       tagsFromMatch({
         id: 1,
@@ -168,21 +172,75 @@ describe('what a match would write', () => {
       })
     ).toEqual({
       title: 'Casino Royale',
+      // `stik`, which decides which of two entirely different screens a
+      // player shows the file on. The lookup has just answered this question;
+      // leaving it out means every file arrives as "Home Video".
+      media_type: '9',
       date: '2006-11-14',
       description: 'Bond earns his licence.',
+      synopsis: 'Bond earns his licence.',
       genre: 'Action, Adventure'
     })
+  })
+
+  it('writes the credits where Apple keeps them, and the director as the artist', () => {
+    const tags = tagsFromMatch({
+      id: 1,
+      kind: 'movie',
+      title: 'Heat',
+      overview: '',
+      cast: ['Al Pacino', 'Robert De Niro'],
+      directors: ['Michael Mann'],
+      producers: ['Art Linson'],
+      screenwriters: ['Michael Mann'],
+      composers: ['Elliot Goldenthal'],
+      studios: ['Warner Bros.', 'Regency'],
+      certification: 'R'
+    })
+    expect(tags).toMatchObject({
+      // Apple's decision, not this app's: a film's Artist is its director.
+      artist: 'Michael Mann',
+      cast: 'Al Pacino, Robert De Niro',
+      director: 'Michael Mann',
+      producers: 'Art Linson',
+      screenwriters: 'Michael Mann',
+      composer: 'Elliot Goldenthal',
+      // One studio, the first: the atom holds a name, not a list.
+      studio: 'Warner Bros.',
+      iTunEXTC: 'mpaa|R|400|'
+    })
+  })
+
+  it('cuts a long summary at a whole word for the short field', () => {
+    const long = `${'word '.repeat(80)}end.`
+    const tags = tagsFromMatch({ id: 1, kind: 'movie', title: 'X', overview: long })
+    expect(tags.synopsis).toBe(long.trim())
+    expect(tags.description.length).toBeLessThanOrEqual(255)
+    expect(tags.description.endsWith('…')).toBe(true)
+    expect(tags.description).not.toContain('wor…')
   })
 
   it('falls back to the year when that is all there is', () => {
     expect(tagsFromMatch({ id: 1, kind: 'movie', title: 'X', year: '1999', overview: '' })).toEqual({
       title: 'X',
+      media_type: '9',
       date: '1999'
     })
   })
 
   it('leaves out what the database did not say', () => {
-    expect(tagsFromMatch({ id: 1, kind: 'movie', title: 'X', overview: '' })).toEqual({ title: 'X' })
+    expect(tagsFromMatch({ id: 1, kind: 'movie', title: 'X', overview: '' })).toEqual({
+      title: 'X',
+      media_type: '9'
+    })
+  })
+
+  it('says nothing about a certificate it has no code for', () => {
+    // A British 15 is a real certificate and this is not the table that holds
+    // it. Writing an American rating that does not mean the same thing would
+    // be worse than writing none.
+    const tags = tagsFromMatch({ id: 1, kind: 'movie', title: 'X', overview: '', certification: '15' })
+    expect(tags.iTunEXTC).toBeUndefined()
   })
 })
 
@@ -335,7 +393,7 @@ describe('episodeUrl and parseEpisode', () => {
 
   it('asks for one episode by number', () => {
     expect(episodeUrl(key, 1396, 5, 14)).toBe(
-      'https://api.themoviedb.org/3/tv/1396/season/5/episode/14?api_key=abcdef0123456789abcdef0123456789'
+      'https://api.themoviedb.org/3/tv/1396/season/5/episode/14?api_key=abcdef0123456789abcdef0123456789&append_to_response=credits'
     )
   })
 
@@ -344,7 +402,8 @@ describe('episodeUrl and parseEpisode', () => {
     expect(parseEpisode(body)).toEqual({
       title: 'Ozymandias',
       date: '2013-09-15',
-      overview: 'Everything comes apart.'
+      overview: 'Everything comes apart.',
+      credits: {}
     })
   })
 
@@ -370,11 +429,24 @@ describe('episodeTags', () => {
     expect(episodeTags(episode)).toEqual({
       title: 'Ozymandias',
       show: 'Breaking Bad',
+      // Artist, Album Artist and Album are all about the series, which is how
+      // a player groups a season together. Apple's arrangement, by way of
+      // Subler's default map.
+      artist: 'Breaking Bad',
+      album_artist: 'Breaking Bad',
+      album: 'Breaking Bad, Season 5',
+      media_type: '10',
       season_number: '5',
-      episode_id: '14',
+      // The season and the episode run together: S05E14 is `514`. Not the
+      // episode number, which is the field below.
+      episode_id: '514',
       episode_sort: '14',
+      // The same number again, because a player sorting a season sorts on the
+      // track number.
+      track: '14',
       date: '2013-09-15',
       description: 'Everything comes apart.',
+      synopsis: 'Everything comes apart.',
       genre: 'Drama, Crime'
     })
   })
@@ -383,11 +455,25 @@ describe('episodeTags', () => {
     expect(episodeTags({ ...episode, date: undefined, overview: '', genres: undefined })).toEqual({
       title: 'Ozymandias',
       show: 'Breaking Bad',
+      artist: 'Breaking Bad',
+      album_artist: 'Breaking Bad',
+      album: 'Breaking Bad, Season 5',
+      media_type: '10',
       season_number: '5',
-      // Both atoms: `episode_sort` is the number a player reads, `episode_id`
-      // is the free-form ID this app has always also written.
-      episode_id: '14',
-      episode_sort: '14'
+      episode_id: '514',
+      episode_sort: '14',
+      track: '14'
     })
+  })
+
+  it('writes the series’ own summary into the field that is for it', () => {
+    const tags = episodeTags({
+      ...episode,
+      series: { ...episode.series, overview: 'A chemistry teacher.' }
+    })
+    // `sdes` is what the series is; `ldes` is what this episode is. A player
+    // showing the series' summary against every episode has been told nothing.
+    expect(tags.sdes).toBe('A chemistry teacher.')
+    expect(tags.synopsis).toBe('Everything comes apart.')
   })
 })

@@ -20,10 +20,17 @@
  * What this is deliberately *not* is an import. Radarr and Sonarr do their own
  * importing, and this neither competes with that nor replaces it — it reads
  * the queue and nothing else. Every request here is a GET.
+ *
+ * It sits beside the providers rather than inside the watcher because two
+ * different things need it. The watcher asks "is this file finished?"; a
+ * lookup asks "what is this file?" — and the queue is the one place that
+ * knows the second about a download that has not been imported yet, which is
+ * exactly the state every arrival is in when it is first looked at.
  */
 
-import type { HttpReply, HttpRequest, MetadataMatch, ProviderProblem, ServiceCredential } from '../metadata/providers/types.js'
-import { asArray, asNumber, asRecord, asText, baseUrl, isProblem, readJson } from '../metadata/providers/types.js'
+import type { HttpReply, HttpRequest, MetadataMatch, ProviderProblem, ServiceCredential } from './types.js'
+import { asArray, asNumber, asRecord, asText, baseUrl, isProblem, readJson } from './types.js'
+import { matchesByName } from './names.js'
 
 /** The two services that run a download queue. */
 export type DownloadService = 'radarr' | 'sonarr'
@@ -115,7 +122,7 @@ export function queueRequest(
   }
 }
 
-function movieMatch(record: Record<string, unknown>): MetadataMatch | undefined {
+export function movieMatch(record: Record<string, unknown>): MetadataMatch | undefined {
   const movie = asRecord(record.movie)
   const title = movie && asText(movie.title)
   if (!movie || !title) return undefined
@@ -131,6 +138,8 @@ function movieMatch(record: Record<string, unknown>): MetadataMatch | undefined 
     genres: asArray(movie.genres).map(asText).filter((genre): genre is string => Boolean(genre)),
     imdbId: asText(movie.imdbId),
     tmdbId: asNumber(movie.tmdbId),
+    studios: asText(movie.studio) ? [asText(movie.studio)!] : undefined,
+    certification: asText(movie.certification),
     // The queue said what this download is. That is the service speaking about
     // a file it placed, which is the same standing a path match has — and the
     // reason nothing downstream has to guess at a title.
@@ -138,7 +147,7 @@ function movieMatch(record: Record<string, unknown>): MetadataMatch | undefined 
   }
 }
 
-function episodeMatch(record: Record<string, unknown>): MetadataMatch | undefined {
+export function episodeMatch(record: Record<string, unknown>): MetadataMatch | undefined {
   const series = asRecord(record.series)
   const seriesTitle = series && asText(series.title)
   if (!series || !seriesTitle) return undefined
@@ -161,6 +170,10 @@ function episodeMatch(record: Record<string, unknown>): MetadataMatch | undefine
     genres: asArray(series.genres).map(asText).filter((genre): genre is string => Boolean(genre)),
     imdbId: asText(series.imdbId),
     tvdbId: asNumber(series.tvdbId),
+    tmdbId: asNumber(series.tmdbId),
+    network: asText(series.network),
+    certification: asText(series.certification),
+    seriesOverview: asText(series.overview),
     episodeTitle: asText(episode?.title),
     season: season ?? undefined,
     episode: number ?? undefined,
@@ -208,31 +221,27 @@ export function readQueue(reply: HttpReply, service: DownloadService): DownloadC
  * Matching a claim to a file
  * ------------------------------------------------------------------ */
 
-function tidy(path: string): string {
-  return path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-}
-
 /**
  * Whether this queued download is the thing we are looking at.
  *
  * `outputPath` is a path in the download client's world, which is routinely a
  * different one: the client writes `/downloads/Dune.2021/` inside a container
  * and the same folder is `/Volumes/MEDIA/seedbox/Dune.2021/` here. So the
- * whole path is never compared — only the part both ends agree on, which is
- * the last segment the client chose and everything under it.
+ * whole path is never compared — only the name at the end of it, which is the
+ * one thing both ends were told.
+ *
+ * Compared as a name rather than as a string, because the two ends do not
+ * always punctuate it the same way, and matched against the release title as
+ * well as the output path: a client that reports where it put the download
+ * and a client that reports only what it was called are both common, and the
+ * queue carries both fields for that reason.
  *
  * A download may be a single file or a folder of them, and both forms turn up
- * in the same queue, so both are matched: the file itself, or anything beneath
- * a folder of that name.
+ * in the same queue. Both are matched, because the names this file is known
+ * by include its own and those of the folders above it.
  */
-export function covers(outputPath: string, filePath: string): boolean {
-  const name = tidy(outputPath).split('/').pop()
-  if (!name) return false
-  const parts = tidy(filePath).split('/')
-  // The file itself, or a folder anywhere above it. `includes` rather than a
-  // prefix test for the same reason the library providers use it: the roots
-  // differ, the tail does not.
-  return parts.includes(name)
+export function covers(outputPath: string, filePath: string, title?: string): boolean {
+  return matchesByName(filePath, [outputPath, title])
 }
 
 /**
@@ -244,7 +253,7 @@ export function covers(outputPath: string, filePath: string): boolean {
  * is still being written" — only one is safe to be wrong about.
  */
 export function claimFor(claims: readonly DownloadClaim[], filePath: string): DownloadClaim | undefined {
-  const covering = claims.filter((claim) => covers(claim.outputPath, filePath))
+  const covering = claims.filter((claim) => covers(claim.outputPath, filePath, claim.title))
   if (covering.length === 0) return undefined
   return (
     covering.find((claim) => claim.state === 'downloading') ??

@@ -21,19 +21,32 @@
 
 import type { MetadataMatch, MetadataProvider, ServiceCredential } from './types.js'
 import { asArray, asNumber, asRecord, asText, baseUrl, readJson, isProblem } from './types.js'
-import { pathTail, samePath } from './radarr.js'
+import { matchesByName, normalizeName, samePath } from './names.js'
+import { historyRequest, readHistory, readQueueMatches } from './activity.js'
+import { queueRequest } from './queue.js'
 
 export const SONARR_ID = 'sonarr'
 
-/** Whether a file lies anywhere under a series folder. */
+/**
+ * Whether a file lies anywhere under a series folder.
+ *
+ * Matched on the folder's own name rather than the whole path, so a library
+ * mounted somewhere else here than in Sonarr still lines up — and compared as
+ * a name rather than as a string, so `Breaking Bad (2008)` and
+ * `Breaking.Bad.2008` are one series written twice.
+ *
+ * This one looks at every folder in the path rather than the last two, which
+ * is right for a library: a series folder can be several levels above the
+ * episode, with a season folder and sometimes more in between.
+ */
 export function underFolder(folder: string | undefined, file: string | undefined): boolean {
   if (!folder || !file) return false
-  const tidy = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-  const name = tidy(folder).split('/').pop()
-  if (!name) return false
-  // Matched on the folder's own name rather than the whole path, so a library
-  // mounted somewhere else here than in Sonarr still lines up.
-  return tidy(file).split('/').includes(name)
+  const wanted = normalizeName(folder)
+  if (wanted === '') return false
+  return file
+    .replace(/\\/g, '/')
+    .split('/')
+    .some((part) => normalizeName(part) === wanted)
 }
 
 function header(credential: ServiceCredential): Record<string, string> {
@@ -92,6 +105,9 @@ export const sonarr: MetadataProvider = {
         imdbId: asText(series.imdbId),
         tmdbId: asNumber(series.tmdbId),
         tvdbId: asNumber(series.tvdbId),
+        network: asText(series.network),
+        certification: asText(series.certification),
+        seriesOverview: asText(series.overview),
         season: query.season,
         episode: query.episode,
         filePath: query.filePath,
@@ -103,12 +119,26 @@ export const sonarr: MetadataProvider = {
     if (exact.length > 0) return exact
     if (query.filePath) {
       return {
-        problem: 'Sonarr has no series holding that file.',
-        hint: 'It may not have been imported, or it may be under a different mount point here than in Sonarr.'
+        problem: 'Sonarr’s library has no series of that name holding that file.',
+        hint: 'It may not have been imported yet, which is the usual case for something that has only just downloaded.'
       }
     }
     return matches
   },
+
+  /* The queue first, then the history — see the Radarr provider. */
+  also: [
+    {
+      id: 'sonarr-queue',
+      request: (_query, credential) => queueRequest('sonarr', credential),
+      read: (reply, query) => readQueueMatches(reply, 'sonarr', query)
+    },
+    {
+      id: 'sonarr-history',
+      request: (_query, credential) => historyRequest('sonarr', credential),
+      read: (reply, query) => readHistory(reply, 'sonarr', query)
+    }
+  ],
 
   /**
    * The episodes of the matched series, with their files.
@@ -143,7 +173,10 @@ export const sonarr: MetadataProvider = {
     const byPath = episodes.find((episode) => {
       const file = asRecord(episode.episodeFile)
       const path = asText(file?.path)
-      return samePath(path, match.filePath) || pathTail(path) === pathTail(match.filePath)
+      return (
+        samePath(path, match.filePath) ||
+        matchesByName(match.filePath, [path, asText(file?.relativePath)])
+      )
     })
 
     const byNumber =

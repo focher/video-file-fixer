@@ -12,6 +12,7 @@ import { summarizeReason } from '@shared/plex/reason.js'
 import { fileStatus, type FileStatus } from '@shared/plex/facets.js'
 import { describeProgress } from '@shared/stages.js'
 import type { SortKey, SortState } from '@shared/sort.js'
+import SortHeader from './SortHeader.js'
 import { formatAudioCodec, formatBytes, formatVideoCodec, parentDirectory } from '../format.js'
 import { defaultAudioStream, videoStreams } from '@shared/plex/tracks.js'
 import { BoltIcon, CheckIcon, CopyIcon, InfoIcon, RefreshIcon, TagIcon, WrenchIcon } from './icons.js'
@@ -105,41 +106,6 @@ export interface ResultsTableProps {
   /** Which column the table is ordered by. */
   sort: SortState
   onSort: (key: SortKey) => void
-}
-
-/**
- * A column heading that sorts.
- *
- * `aria-sort` goes on the cell rather than the button, which is where a screen
- * reader looks for it; the arrow is the same information for everyone else.
- */
-function SortHeader({
-  label,
-  column,
-  sort,
-  onSort,
-  className
-}: {
-  label: string
-  column: SortKey
-  sort: SortState
-  onSort: (key: SortKey) => void
-  className?: string
-}): React.JSX.Element {
-  const active = sort.key === column
-  return (
-    <span
-      className={`sortable${active ? ' sorted' : ''}${className ? ` ${className}` : ''}`}
-      aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : 'none'}
-    >
-      <button onClick={() => onSort(column)} title={`Sort by ${label.toLowerCase()}`}>
-        {label}
-        <span className="arrow" aria-hidden="true">
-          {active ? (sort.direction === 'asc' ? '▲' : '▼') : '⇅'}
-        </span>
-      </button>
-    </span>
-  )
 }
 
 /**

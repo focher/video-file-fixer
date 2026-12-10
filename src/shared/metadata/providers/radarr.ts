@@ -17,39 +17,23 @@
  * match a path — there is no "which film is this file" endpoint — and it is
  * one request rather than a search per file, so it is the cheaper shape
  * despite the size.
+ *
+ * The library is not the whole of what Radarr knows, though, and for a file
+ * that has just landed it is the wrong half: a download Radarr is still
+ * fetching, or finished fetching ten minutes ago, is not in the library and
+ * will not be for a while. Its queue and its history are, and they are asked
+ * after the library rather than instead of it — see `activity.ts`.
  */
 
 import type { MetadataMatch, MetadataProvider } from './types.js'
 import { asArray, asNumber, asRecord, asText, baseUrl, readJson, isProblem } from './types.js'
+import { matchesByName, samePath } from './names.js'
+import { historyRequest, readHistory, readQueueMatches } from './activity.js'
+import { queueRequest } from './queue.js'
+
+export { samePath }
 
 export const RADARR_ID = 'radarr'
-
-/** Path comparison that survives the ways two systems spell the same file. */
-export function samePath(a: string | undefined, b: string | undefined): boolean {
-  if (!a || !b) return false
-  const tidy = (path: string): string =>
-    path
-      // Radarr on Windows says `C:\Films\x.mkv`; a path from here may use
-      // either separator, and a share may be mounted under a different root.
-      .replace(/\\/g, '/')
-      .replace(/\/+$/, '')
-      .toLowerCase()
-  return tidy(a) === tidy(b)
-}
-
-/**
- * The last two segments of a path, which is what survives a different mount.
- *
- * The same library is `/mnt/media/Films/Dune (2021)/Dune (2021).mkv` to Radarr
- * in a container and `/Volumes/media/Films/Dune (2021)/Dune (2021).mkv` here.
- * The film's own folder and file name are the part both agree on.
- */
-export function pathTail(path: string | undefined): string | undefined {
-  if (!path) return undefined
-  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
-  if (parts.length === 0) return undefined
-  return parts.slice(-2).join('/').toLowerCase()
-}
 
 export const radarr: MetadataProvider = {
   id: RADARR_ID,
@@ -92,7 +76,6 @@ export const radarr: MetadataProvider = {
     const body = readJson(reply, 'Radarr')
     if (isProblem(body)) return body
 
-    const wantedTail = pathTail(query.filePath)
     const matches: MetadataMatch[] = []
 
     for (const entry of asArray(body)) {
@@ -101,13 +84,18 @@ export const radarr: MetadataProvider = {
 
       const file = asRecord(movie.movieFile)
       const filePath = asText(file?.path)
-      // Radarr reports the film's folder and, separately, the file in it.
-      // Either can be what we are holding: a film kept loose in a folder of
-      // its own matches on the folder, and the file matches on the file.
+      /*
+       * Radarr reports the film's folder and, separately, the file in it, and
+       * either can be what we are holding. Matched by name rather than by
+       * path: the same library is `/data/media/Films/...` to Radarr in a
+       * container and `/Volumes/MEDIA/Movies/...` here, and comparing those
+       * compares two different answers to a question nobody asked. An exact
+       * path is still tried first, because where both ends do share a mount
+       * it is the strongest statement there is and it costs one comparison.
+       */
       const pathMatch =
         samePath(filePath, query.filePath) ||
-        pathTail(filePath) === wantedTail ||
-        (wantedTail !== undefined && pathTail(asText(movie.path)) === wantedTail?.split('/')[0])
+        matchesByName(query.filePath, [filePath, asText(file?.relativePath), asText(movie.path), asText(movie.folderName)])
 
       const title = asText(movie.title)
       if (!title) continue
@@ -124,6 +112,12 @@ export const radarr: MetadataProvider = {
         genres: asArray(movie.genres).map(asText).filter((g): g is string => Boolean(g)),
         imdbId: asText(movie.imdbId),
         tmdbId: asNumber(movie.tmdbId),
+        // Radarr records both of these against the film and neither is in
+        // its queue, so they are worth taking where they exist. It knows
+        // nothing about who is in it; that is fetched from the database
+        // under the TMDB id Radarr carries.
+        studios: asText(movie.studio) ? [asText(movie.studio)!] : undefined,
+        certification: asText(movie.certification),
         filePath: query.filePath,
         pathMatch: Boolean(pathMatch)
       })
@@ -142,8 +136,30 @@ export const radarr: MetadataProvider = {
     if (exact.length > 0) return exact
     if (query.tmdbId != null) return matches
     if (query.filePath) {
-      return { problem: 'Radarr has no film at that path.', hint: 'It may not have been imported, or it may be under a different mount point here than in Radarr.' }
+      return {
+        problem: 'Radarr’s library has no film of that name.',
+        hint: 'It may not have been imported yet, which is the usual case for something that has only just downloaded.'
+      }
     }
     return matches
-  }
+  },
+
+  /*
+   * Asked in turn when the library has nothing. The queue first, because a
+   * download in progress is the thing most likely to be sitting in a watch
+   * folder right now, and the history second, because it holds everything
+   * that has finished and left the queue since.
+   */
+  also: [
+    {
+      id: 'radarr-queue',
+      request: (_query, credential) => queueRequest('radarr', credential),
+      read: (reply, query) => readQueueMatches(reply, 'radarr', query)
+    },
+    {
+      id: 'radarr-history',
+      request: (_query, credential) => historyRequest('radarr', credential),
+      read: (reply, query) => readHistory(reply, 'radarr', query)
+    }
+  ]
 }

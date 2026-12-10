@@ -19,7 +19,7 @@ import {
   tmdb
 } from '@shared/metadata/providers/index.js'
 import { baseUrl } from '@shared/metadata/providers/types.js'
-import { pathTail, samePath } from '@shared/metadata/providers/radarr.js'
+import { samePath } from '@shared/metadata/providers/names.js'
 import { underFolder } from '@shared/metadata/providers/sonarr.js'
 import type { HttpReply, MetadataQuery } from '@shared/metadata/providers/types.js'
 
@@ -162,7 +162,14 @@ describe('radarr', () => {
   })
 
   it('hands back one answer rather than the whole library when it has one', () => {
-    const other = { ...MOVIE, id: 9, title: 'Arrival', tmdbId: 329865, movieFile: { path: '/data/Films/Arrival (2016)/Arrival (2016).mkv' } }
+    const other = {
+      ...MOVIE,
+      id: 9,
+      title: 'Arrival',
+      tmdbId: 329865,
+      path: '/data/Films/Arrival (2016)',
+      movieFile: { path: '/data/Films/Arrival (2016)/Arrival (2016).mkv' }
+    }
     const found = radarr.readSearch(ok([other, MOVIE]), query)
     if (isProblem(found)) throw new Error(found.problem)
     expect(found.map((m) => m.title)).toEqual(['Dune'])
@@ -176,7 +183,7 @@ describe('radarr', () => {
   it('says it does not know the file rather than returning the whole library', () => {
     const found = radarr.readSearch(ok([MOVIE]), { kind: 'movie', filePath: '/data/Films/Heat (1995)/Heat (1995).mkv' })
     expect(isProblem(found)).toBe(true)
-    if (isProblem(found)) expect(found.problem).toContain('no film at that path')
+    if (isProblem(found)) expect(found.problem).toContain('no film of that name')
   })
 
   it('reports a rejected key as something to go and fix', () => {
@@ -208,11 +215,6 @@ describe('path comparison', () => {
   it('is false when either side has nothing', () => {
     expect(samePath(undefined, '/a')).toBe(false)
     expect(samePath('/a', undefined)).toBe(false)
-  })
-
-  it('reduces a path to the folder and file both systems agree on', () => {
-    expect(pathTail('/data/Films/Dune (2021)/Dune (2021).mkv')).toBe('dune (2021)/dune (2021).mkv')
-    expect(pathTail(undefined)).toBeUndefined()
   })
 
   it('finds a file under a series folder wherever that folder is mounted', () => {

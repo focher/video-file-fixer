@@ -28,7 +28,9 @@ import {
 
 export const TMDB_ID = 'tmdb'
 
-function asMatch(match: { id: number; title: string; year?: string; date?: string; overview: string; genres?: string[] }, kind: MetadataQuery['kind']): MetadataMatch {
+import type { TmdbMatch } from '../../tmdb.js'
+
+function asMatch(match: TmdbMatch, kind: MetadataQuery['kind']): MetadataMatch {
   return {
     provider: TMDB_ID,
     id: String(match.id),
@@ -39,6 +41,14 @@ function asMatch(match: { id: number; title: string; year?: string; date?: strin
     overview: match.overview || undefined,
     genres: match.genres,
     tmdbId: match.id,
+    cast: match.cast,
+    directors: match.directors,
+    producers: match.producers,
+    screenwriters: match.screenwriters,
+    composers: match.composers,
+    studios: match.studios,
+    certification: match.certification,
+    network: match.network,
     // Never: TMDB has never seen this machine.
     pathMatch: false
   }
@@ -71,20 +81,18 @@ export const tmdb: MetadataProvider = {
     return parseSearch(reply.text ?? '', query.kind).map((match) => asMatch(match, query.kind))
   },
 
+  /**
+   * The title in full — which, for an episode, means the *series*.
+   *
+   * The series is what knows the genres, the network, the certificate and
+   * what the show is about. The episode is a second call, below: they are two
+   * resources and no amount of asking makes them one.
+   */
   details(match, credential) {
     const key = readCredential(credential.apiKey ?? '')
     if (!key) return { problem: 'No TMDB key.', needsLogin: true }
     const id = Number(match.id)
     if (!Number.isFinite(id)) return { problem: `Not a TMDB id: ${match.id}` }
-
-    // An episode is a third call, not a deeper one: the series details say
-    // nothing about the episode somebody actually has.
-    if (match.kind === 'tv' && match.season != null && match.episode != null) {
-      return {
-        url: episodeUrl(key, id, match.season, match.episode),
-        headers: authHeader(key) ? { Authorization: authHeader(key)! } : undefined
-      }
-    }
     return {
       url: detailsUrl(key, match.kind, id),
       headers: authHeader(key) ? { Authorization: authHeader(key)! } : undefined
@@ -93,17 +101,60 @@ export const tmdb: MetadataProvider = {
 
   readDetails(reply, match) {
     if (reply.status >= 400) return { problem: `TMDB answered ${reply.status}.` }
-    const body = reply.text ?? ''
-
-    if (match.kind === 'tv' && match.season != null && match.episode != null) {
-      const episode = parseEpisode(body)
-      if (!episode) return { problem: 'TMDB sent no episode for that season and number.' }
-      return { ...match, episodeTitle: episode.title, overview: episode.overview || match.overview, date: episode.date ?? match.date }
-    }
-
-    const details = parseDetails(body, match.kind)
+    const details = parseDetails(reply.text ?? '', match.kind)
     if (!details) return { problem: 'TMDB sent nothing readable for that id.' }
-    return { ...asMatch(details, match.kind), season: match.season, episode: match.episode }
+    const filled = asMatch(details, match.kind)
+    if (match.kind !== 'tv') return { ...filled, season: match.season, episode: match.episode }
+
+    /*
+     * For a series, what came back describes the series, and the title and
+     * summary of a series are not the title and summary of an episode. They
+     * are moved aside here so the episode call below can fill its own in —
+     * and so that a lookup which never gets that far says "Severance" as the
+     * series rather than as the name of the file.
+     */
+    return {
+      ...filled,
+      season: match.season,
+      episode: match.episode,
+      episodeTitle: match.episodeTitle,
+      seriesOverview: details.overview || undefined
+    }
+  },
+
+  /** The episode itself: its own name, date, summary and the people in it. */
+  enrich(match, credential) {
+    if (match.kind !== 'tv' || match.season == null || match.episode == null) {
+      return { problem: 'Nothing more to ask TMDB about a film.' }
+    }
+    const key = readCredential(credential.apiKey ?? '')
+    if (!key) return { problem: 'No TMDB key.', needsLogin: true }
+    const id = Number(match.id)
+    if (!Number.isFinite(id)) return { problem: `Not a TMDB id: ${match.id}` }
+    return {
+      url: episodeUrl(key, id, match.season, match.episode),
+      headers: authHeader(key) ? { Authorization: authHeader(key)! } : undefined
+    }
+  },
+
+  readEnrich(reply, match) {
+    if (reply.status >= 400) return { problem: `TMDB answered ${reply.status}.` }
+    const episode = parseEpisode(reply.text ?? '')
+    if (!episode) return { problem: 'TMDB sent no episode for that season and number.' }
+    return {
+      ...match,
+      episodeTitle: episode.title,
+      // The episode's own summary, with the series' kept where it belongs.
+      overview: episode.overview || match.overview,
+      date: episode.date ?? match.date,
+      // The episode's own crew where it has one. A series' director changes
+      // every week and the one that matters is whoever made this episode.
+      cast: episode.credits.cast ?? match.cast,
+      directors: episode.credits.directors ?? match.directors,
+      producers: episode.credits.producers ?? match.producers,
+      screenwriters: episode.credits.screenwriters ?? match.screenwriters,
+      composers: episode.credits.composers ?? match.composers
+    }
   }
 }
 

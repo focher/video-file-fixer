@@ -327,6 +327,28 @@ function arrivals(): IntakeItem[] {
       ]
     },
     {
+      /*
+       * A dismissed row, which is the only way to see the two things the
+       * dismissal filter does: the row itself, greyed, and the "Hide
+       * dismissed" toggle, which is not shown at all when there is nothing
+       * dismissed to hide.
+       */
+      id: 'intake-dismissed',
+      sourcePath: '/downloads/complete/Some.Sample.File/sample.mkv',
+      fileName: 'sample.mkv',
+      watchRoot: '/downloads/complete',
+      seenAt: now - 1000 * 60 * 90,
+      stage: 'held',
+      since: now - 1000 * 60 * 88,
+      dismissedAt: now - 1000 * 60 * 80,
+      note: 'Stopped offering this.',
+      log: [
+        note('Found in /downloads/complete', 1000 * 60 * 90),
+        note('Held: nothing could say what this file is.', 1000 * 60 * 88),
+        note('Stopped offering this. The file was left where it is.', 1000 * 60 * 80)
+      ]
+    },
+    {
       id: 'intake-waiting',
       sourcePath: '/downloads/incomplete/Dune.Part.Two.2024.2160p/dune.part.two.mkv',
       fileName: 'dune.part.two.mkv',
@@ -675,11 +697,12 @@ export function installPreviewBridge(): void {
       list: async (): Promise<IntakeItem[]> => arrivals(),
       poll: async (): Promise<void> => undefined,
       identify: async (): Promise<void> => undefined,
-      askServices: async (): Promise<void> => undefined,
+      lookUp: async (): Promise<void> => undefined,
       process: async (): Promise<void> => undefined,
       release: async (): Promise<void> => undefined,
       retry: async (): Promise<void> => undefined,
       discard: async (): Promise<void> => undefined,
+      restore: async (): Promise<void> => undefined,
       clearSettled: async (): Promise<void> => undefined,
       onUpdate: (listener: (items: IntakeItem[]) => void) => {
         setTimeout(() => listener(arrivals()), 60)

@@ -15,7 +15,7 @@ import {
   queueRequest,
   readQueue,
   type DownloadClaim
-} from '@shared/intake/downloads.js'
+} from '@shared/metadata/providers/queue.js'
 import { isProblem, type HttpReply } from '@shared/metadata/providers/types.js'
 
 const credential = { url: 'http://nas:7878', apiKey: 'secret' }

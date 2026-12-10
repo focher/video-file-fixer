@@ -23,8 +23,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { localHost } from './node-host.js'
 import {
   boxesIn,
-  castFromPlist,
-  castPlist,
+  moviePlist,
+  movieFromPlist,
   encodeTags,
   moovWithTags,
   readFreeformTags,
@@ -95,10 +95,10 @@ async function stillPlays(path: string): Promise<boolean> {
   }
 }
 
-describe('the cast list', () => {
+describe('the people, which Apple keeps in one property list', () => {
   it('goes out and comes back as the same names', () => {
     const names = ['Jane Doe', 'John Roe']
-    expect(castFromPlist(castPlist(names))).toEqual(names)
+    expect(movieFromPlist(moviePlist({ cast: names })).cast).toEqual(names)
   })
 
   it('does not let a name break the document it is written into', () => {
@@ -106,13 +106,40 @@ describe('the cast list', () => {
     // characters XML treats as markup. Unescaped, the plist stops parsing
     // there and the rest of the cast is lost.
     const names = ['Alice & Bob', 'X <Y> Z']
-    const plist = castPlist(names)
+    const plist = moviePlist({ cast: names })
     expect(plist).not.toContain('& B')
-    expect(castFromPlist(plist)).toEqual(names)
+    expect(movieFromPlist(plist).cast).toEqual(names)
   })
 
   it('drops the blanks rather than writing empty people', () => {
-    expect(castFromPlist(castPlist(['Jane', '  ', '']))).toEqual(['Jane'])
+    expect(movieFromPlist(moviePlist({ cast: ['Jane', '  ', ''] })).cast).toEqual(['Jane'])
+  })
+
+  /*
+   * The five fields are one atom, and the way to go wrong here is to write
+   * the cast and lose the directors. Each list has to come back as its own.
+   */
+  it('keeps each kind of credit apart from the others', () => {
+    const people = {
+      cast: ['Al Pacino', 'Robert De Niro'],
+      directors: ['Michael Mann'],
+      producers: ['Art Linson'],
+      screenwriters: ['Michael Mann'],
+      studio: 'Warner Bros.'
+    }
+    expect(movieFromPlist(moviePlist(people))).toEqual(people)
+  })
+
+  it('writes the keys Subler already reads, in its own order', () => {
+    const plist = moviePlist({ cast: ['A'], directors: ['B'], producers: ['C'], screenwriters: ['D'], studio: 'E' })
+    expect(plist.indexOf('<key>cast</key>')).toBeLessThan(plist.indexOf('<key>directors</key>'))
+    expect(plist.indexOf('<key>directors</key>')).toBeLessThan(plist.indexOf('<key>producers</key>'))
+    expect(plist.indexOf('<key>producers</key>')).toBeLessThan(plist.indexOf('<key>screenwriters</key>'))
+    expect(plist.indexOf('<key>screenwriters</key>')).toBeLessThan(plist.indexOf('<key>studio</key>'))
+  })
+
+  it('says nothing about a list that was not given', () => {
+    expect(movieFromPlist(moviePlist({ cast: ['A'] })).directors).toBeUndefined()
   })
 })
 
@@ -138,7 +165,11 @@ describe.skipIf(!hasFfmpeg)('writing into a real file', () => {
     const path = await film()
     const written = await writeFreeformTags(
       path,
-      { seriesDescription: 'A family at Mass.', rating: 'us-tv|TV-MA|600|', cast: ['Jane Doe', 'John Roe'] },
+      {
+        seriesDescription: 'A family at Mass.',
+        rating: 'us-tv|TV-MA|600|',
+        people: { cast: ['Jane Doe', 'John Roe'], directors: ['Ida Lupino'], studio: 'A Studio' }
+      },
       localHost()
     )
     expect(written.changed).toBe(true)
@@ -152,7 +183,9 @@ describe.skipIf(!hasFfmpeg)('writing into a real file', () => {
     const ours = await readFreeformTags(path, localHost())
     expect(ours.seriesDescription).toBe('A family at Mass.')
     expect(ours.rating).toBe('us-tv|TV-MA|600|')
-    expect(ours.cast).toEqual(['Jane Doe', 'John Roe'])
+    expect(ours.people?.cast).toEqual(['Jane Doe', 'John Roe'])
+    expect(ours.people?.directors).toEqual(['Ida Lupino'])
+    expect(ours.people?.studio).toBe('A Studio')
 
     expect(await stillPlays(path)).toBe(true)
   })

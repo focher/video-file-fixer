@@ -327,7 +327,13 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     const source = await arrive(folder, 'ready.2019.m4v', [
       '-movflags', '+faststart',
       '-metadata', 'title=Ready',
-      '-metadata', 'date=2019-06-01'
+      '-metadata', 'date=2019-06-01',
+      // `stik`. A lookup writes it for certain — it has just answered that
+      // question — so a file that is genuinely already right says it too.
+      '-metadata', 'media_type=9',
+      // `hdvd`, read off the film rather than out of a database. This one is
+      // 160x120, so it is standard definition and says so.
+      '-metadata', 'hd_video=0'
     ])
     const before = await stat(source)
 

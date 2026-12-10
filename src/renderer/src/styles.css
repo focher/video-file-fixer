@@ -4265,6 +4265,22 @@ body.resizing-columns * {
   }
 }
 
+/*
+ * A dismissed arrival: still readable, plainly set aside.
+ *
+ * Dimmed rather than struck through or hidden behind a colour that means
+ * something else in this app. The row is still a row — it can be opened, its
+ * log still says what happened — it is just not work any more.
+ */
+.arrivals .row.dismissed {
+  opacity: 0.55;
+}
+
+.arrivals .row.dismissed:hover,
+.arrivals .row.dismissed.open {
+  opacity: 1;
+}
+
 /* When it turned up. Dimmed, because it is reference rather than news. */
 .intake-when {
   font-size: 12px;

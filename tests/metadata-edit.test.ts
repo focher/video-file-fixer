@@ -321,11 +321,16 @@ describe('writing the two episode atoms', () => {
     expect(tagsToWrite(file, { tags: { episode_sort: '8', episode_id: 'BAR-108' } })).toEqual({})
   })
 
-  /* A lookup knows both, so it still fills both. */
-  it('still gets both from a lookup', () => {
+  /*
+   * A lookup fills both, and they are not the same value. `tves` is the
+   * episode number; `tven` is Apple's season-and-episode code, which is what
+   * Subler writes and what the iTunes Store itself puts there — S01E08 is
+   * `108`, not `8`.
+   */
+  it('still gets both from a lookup, as the two different things they are', () => {
     expect(tagsFor({ provider: 'tmdb', id: '1', kind: 'tv', title: 'Barry', episodeTitle: 'Chapter One', season: 1, episode: 8, pathMatch: false })).toMatchObject({
       episode_sort: '8',
-      episode_id: '8'
+      episode_id: '108'
     })
   })
 })

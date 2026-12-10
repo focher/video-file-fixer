@@ -36,8 +36,25 @@ export interface FreeformTags {
   seriesDescription?: string
   /** `----:com.apple.iTunes:iTunEXTC`, e.g. `us-tv|TV-MA|600|`. */
   rating?: string
-  /** `----:com.apple.iTunes:iTunMOVI`, as a plain list of names. */
+  /**
+   * The people, which Apple keeps together in one property list.
+   *
+   * `----:com.apple.iTunes:iTunMOVI` is a single atom holding a dictionary,
+   * and the cast is one key in it. Writing the cast and losing the directors
+   * is a real way to go wrong here, so the whole dictionary is modelled and
+   * written at once rather than a field at a time.
+   */
+  people?: MovieInfo
+}
+
+/** The `iTunMOVI` dictionary, in Apple's own key order. */
+export interface MovieInfo {
   cast?: readonly string[]
+  directors?: readonly string[]
+  codirectors?: readonly string[]
+  producers?: readonly string[]
+  screenwriters?: readonly string[]
+  studio?: string
 }
 
 /** The vendor every freeform atom Apple reads is filed under. */
@@ -180,33 +197,76 @@ function escapeXml(value: string): string {
     .replace(/>/g, '&gt;')
 }
 
-/**
- * The cast as `iTunMOVI` wants it.
- *
- * A dictionary holding one array, where every entry is a dictionary with a
- * single `name`. It is a verbose way to write a list of people and it is the
- * shape iTunes reads, which is the only thing that decides it here.
- */
-export function castPlist(cast: readonly string[]): string {
-  const people = cast
+/** One `<key>name</key>` array, which is how Apple writes a list of people. */
+function peopleArray(key: string, names: readonly string[] | undefined): string {
+  if (!names) return ''
+  const entries = names
     .map((name) => name.trim())
     .filter((name) => name !== '')
     .map((name) => `<dict><key>name</key><string>${escapeXml(name)}</string></dict>`)
-    .join('')
-  return `${PLIST_HEAD}<dict><key>cast</key><array>${people}</array></dict></plist>`
+  if (entries.length === 0) return ''
+  return `<key>${key}</key><array>${entries.join('')}</array>`
 }
 
-/** The names back out of one, for showing what a file already says. */
-export function castFromPlist(plist: string): string[] {
+/**
+ * The people as `iTunMOVI` wants them.
+ *
+ * A dictionary of arrays of dictionaries, each of which holds a single
+ * `name`. It is a verbose way to write down five lists of people and it is
+ * the shape iTunes reads, which is the only thing that decides it here. The
+ * keys and their order are taken from MP42Foundation, which is what Subler
+ * writes with and therefore what every file tagged by Subler already uses.
+ */
+export function moviePlist(people: MovieInfo): string {
+  const studio =
+    people.studio && people.studio.trim() !== ''
+      ? `<key>studio</key><string>${escapeXml(people.studio.trim())}</string>`
+      : ''
+  const body =
+    peopleArray('cast', people.cast) +
+    peopleArray('directors', people.directors) +
+    peopleArray('codirectors', people.codirectors) +
+    peopleArray('producers', people.producers) +
+    peopleArray('screenwriters', people.screenwriters) +
+    studio
+  return `${PLIST_HEAD}<dict>${body}</dict></plist>`
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .trim()
+}
+
+/** One array of people out of the plist, by its key. */
+function peopleFromPlist(plist: string, key: string): string[] | undefined {
+  const array = new RegExp(`<key>${key}</key>\\s*<array>([\\s\\S]*?)</array>`).exec(plist)
+  if (!array) return undefined
   const names: string[] = []
   const pattern = /<key>name<\/key>\s*<string>([\s\S]*?)<\/string>/g
   let match: RegExpExecArray | null
-  while ((match = pattern.exec(plist)) !== null) {
-    names.push(
-      match[1].replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').trim()
-    )
-  }
+  while ((match = pattern.exec(array[1])) !== null) names.push(unescapeXml(match[1]))
   return names
+}
+
+/** The people back out of one, for showing what a file already says. */
+export function movieFromPlist(plist: string): MovieInfo {
+  const found: MovieInfo = {}
+  const cast = peopleFromPlist(plist, 'cast')
+  if (cast) found.cast = cast
+  const directors = peopleFromPlist(plist, 'directors')
+  if (directors) found.directors = directors
+  const codirectors = peopleFromPlist(plist, 'codirectors')
+  if (codirectors) found.codirectors = codirectors
+  const producers = peopleFromPlist(plist, 'producers')
+  if (producers) found.producers = producers
+  const screenwriters = peopleFromPlist(plist, 'screenwriters')
+  if (screenwriters) found.screenwriters = screenwriters
+  const studio = /<key>studio<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(plist)
+  if (studio) found.studio = unescapeXml(studio[1])
+  return found
 }
 
 /* ------------------------------------------------------------------ *
@@ -217,7 +277,7 @@ export function castFromPlist(plist: string): string[] {
 const ATOMS = {
   seriesDescription: { type: 'sdes', freeform: false },
   rating: { type: 'iTunEXTC', freeform: true },
-  cast: { type: 'iTunMOVI', freeform: true }
+  people: { type: 'iTunMOVI', freeform: true }
 } as const
 
 /** The tags, as the ilst they would be written as. */
@@ -231,7 +291,7 @@ export function encodeTags(tags: FreeformTags): { type: string; freeform: boolea
   }
   if (tags.seriesDescription !== undefined) add(ATOMS.seriesDescription, tags.seriesDescription)
   if (tags.rating !== undefined) add(ATOMS.rating, tags.rating)
-  if (tags.cast !== undefined) add(ATOMS.cast, castPlist(tags.cast))
+  if (tags.people !== undefined) add(ATOMS.people, moviePlist(tags.people))
   return out
 }
 
@@ -257,7 +317,7 @@ export function readTagsFromMoov(moov: Uint8Array): FreeformTags {
     if (value === undefined) continue
     if (name === ATOMS.seriesDescription.type) found.seriesDescription = value
     else if (name === ATOMS.rating.type) found.rating = value
-    else if (name === ATOMS.cast.type) found.cast = castFromPlist(value)
+    else if (name === ATOMS.people.type) found.people = movieFromPlist(value)
   }
   return found
 }
@@ -277,7 +337,7 @@ export function moovWithTags(moov: Uint8Array, tags: FreeformTags): Uint8Array |
   const sameAlready =
     (tags.seriesDescription === undefined || tags.seriesDescription === (current.seriesDescription ?? '')) &&
     (tags.rating === undefined || tags.rating === (current.rating ?? '')) &&
-    (tags.cast === undefined || castPlist(tags.cast) === castPlist(current.cast ?? []))
+    (tags.people === undefined || moviePlist(tags.people) === moviePlist(current.people ?? {}))
   if (sameAlready) return undefined
 
   const ours = new Set(wanted.map((entry) => entry.type))
@@ -589,15 +649,36 @@ export async function readFreeformTags(
  *
  * Two of them are Apple's own atom names, because that is what ffprobe calls
  * them when it reports them and a value read under one name and written under
- * another is a value that looks ignored. `cast` is this app's own word: the
- * atom holds a property list, and a text box showing XML is not a field
- * anybody can edit.
+ * another is a value that looks ignored. The rest are this app's own words:
+ * they all live in one property list, and a text box showing XML is not a
+ * field anybody can edit.
  */
 export const SERIES_DESCRIPTION_KEY = 'sdes'
 export const RATING_KEY = 'iTunEXTC'
 export const CAST_KEY = 'cast'
+export const DIRECTOR_KEY = 'director'
+export const PRODUCERS_KEY = 'producers'
+export const SCREENWRITERS_KEY = 'screenwriters'
+export const STUDIO_KEY = 'studio'
 
-export const FREEFORM_TAG_KEYS: readonly string[] = [SERIES_DESCRIPTION_KEY, RATING_KEY, CAST_KEY]
+/**
+ * Five of these are one atom.
+ *
+ * Cast, directors, producers, screenwriters and studio all live in the single
+ * `iTunMOVI` property list, which is why they are written together and why
+ * writing one of them means reading the other four first. They are separate
+ * fields here because a person editing a file wants five boxes, not a box
+ * containing XML.
+ */
+export const FREEFORM_TAG_KEYS: readonly string[] = [
+  SERIES_DESCRIPTION_KEY,
+  RATING_KEY,
+  CAST_KEY,
+  DIRECTOR_KEY,
+  PRODUCERS_KEY,
+  SCREENWRITERS_KEY,
+  STUDIO_KEY
+]
 
 /** Whether this tag is one only this module can write. */
 export function isFreeformTag(key: string): boolean {
@@ -618,17 +699,44 @@ export function splitFreeformTags(tags: Record<string, string>): {
   return { plain, freeform }
 }
 
-/** A flat record as this module's three fields. */
+/** A comma-separated list of people, as the fields hold them. */
+export function peopleFromText(value: string | undefined): string[] | undefined {
+  if (value === undefined) return undefined
+  return value
+    .split(',')
+    .map((name) => name.trim())
+    .filter((name) => name !== '')
+}
+
+/** And back, which is the form every one of these fields is edited in. */
+export function peopleToText(names: readonly string[] | undefined): string {
+  return (names ?? []).join(', ')
+}
+
+/** A flat record as this module's fields. */
 export function tagsFromRecord(record: Record<string, string>): FreeformTags {
   const tags: FreeformTags = {}
   if (record[SERIES_DESCRIPTION_KEY] !== undefined) tags.seriesDescription = record[SERIES_DESCRIPTION_KEY]
   if (record[RATING_KEY] !== undefined) tags.rating = record[RATING_KEY]
-  if (record[CAST_KEY] !== undefined) {
-    tags.cast = record[CAST_KEY]
-      .split(',')
-      .map((name) => name.trim())
-      .filter((name) => name !== '')
+
+  const people: MovieInfo = {}
+  let any = false
+  const put = (key: string, set: (names: string[]) => void): void => {
+    const names = peopleFromText(record[key])
+    if (names === undefined) return
+    any = true
+    set(names)
   }
+  put(CAST_KEY, (names) => (people.cast = names))
+  put(DIRECTOR_KEY, (names) => (people.directors = names))
+  put(PRODUCERS_KEY, (names) => (people.producers = names))
+  put(SCREENWRITERS_KEY, (names) => (people.screenwriters = names))
+  if (record[STUDIO_KEY] !== undefined) {
+    any = true
+    people.studio = record[STUDIO_KEY]
+  }
+  if (any) tags.people = people
+
   return tags
 }
 
@@ -649,7 +757,12 @@ export async function freeformTagsForFile(
   const record: Record<string, string> = {}
   if (found.seriesDescription) record[SERIES_DESCRIPTION_KEY] = found.seriesDescription
   if (found.rating) record[RATING_KEY] = found.rating
-  if (found.cast?.length) record[CAST_KEY] = found.cast.join(', ')
+  const people = found.people
+  if (people?.cast?.length) record[CAST_KEY] = peopleToText(people.cast)
+  if (people?.directors?.length) record[DIRECTOR_KEY] = peopleToText(people.directors)
+  if (people?.producers?.length) record[PRODUCERS_KEY] = peopleToText(people.producers)
+  if (people?.screenwriters?.length) record[SCREENWRITERS_KEY] = peopleToText(people.screenwriters)
+  if (people?.studio) record[STUDIO_KEY] = people.studio
   return record
 }
 

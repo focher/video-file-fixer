@@ -29,6 +29,22 @@ export interface TmdbMatch {
   date?: string
   overview: string
   genres?: string[]
+
+  /*
+   * The rest of what a details call knows, which is most of what makes a
+   * tagged file worth having. Named and shaped the way Subler names and
+   * shapes them, because that is the vocabulary every Apple player reads.
+   */
+  cast?: string[]
+  directors?: string[]
+  producers?: string[]
+  screenwriters?: string[]
+  composers?: string[]
+  studios?: string[]
+  /** As the database writes it — `PG-13`, `TV-MA` — not as a file stores it. */
+  certification?: string
+  /** A series' network, which an episode is tagged with. */
+  network?: string
 }
 
 export type TmdbKind = 'movie' | 'tv'
@@ -91,8 +107,20 @@ export function searchUrl(credential: TmdbCredential, kind: TmdbKind, query: str
   return url(`search/${kind}`, credential, params)
 }
 
+/**
+ * One title in full, with everything a tag needs in the same reply.
+ *
+ * `append_to_response` is the whole reason this is one call rather than
+ * three: credits and certificates are separate resources, and asking for
+ * them separately would be three round trips per file across a bulk lookup.
+ *
+ * A film's certificate lives in `release_dates`, a series' in
+ * `content_ratings`; they are different resources with different names for
+ * the same fact, which is why the kind decides what is asked for.
+ */
 export function detailsUrl(credential: TmdbCredential, kind: TmdbKind, id: number): string {
-  return url(`${kind}/${id}`, credential, {})
+  const append = kind === 'movie' ? 'credits,release_dates' : 'credits,content_ratings,external_ids'
+  return url(`${kind}/${id}`, credential, { append_to_response: append })
 }
 
 function asString(value: unknown): string {
@@ -143,7 +171,92 @@ export function parseSearch(body: string, kind: TmdbKind): TmdbMatch[] {
   return matches
 }
 
-/** One title in full, which is where the genres are. */
+
+/* ------------------------------------------------------------------ *
+ * The credits
+ * ------------------------------------------------------------------ */
+
+function records(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null)
+}
+
+/** The `name` of every entry, in the order the database gave them. */
+function names(value: unknown): string[] {
+  const found: string[] = []
+  for (const entry of records(value)) {
+    const name = asString(entry.name).trim()
+    if (name !== '' && !found.includes(name)) found.push(name)
+  }
+  return found
+}
+
+/**
+ * The people on a crew who did one job, in the order billed.
+ *
+ * Matched on the job where there is one and on the department otherwise,
+ * which is how Subler reads the same list: "Director" is a job, and
+ * "Writing" is a department holding Screenplay, Story, Writer and three more
+ * that all mean the same thing to a tag.
+ */
+function crew(value: unknown, by: { job?: string; department?: string }): string[] {
+  const found: string[] = []
+  for (const entry of records(value)) {
+    if (by.job !== undefined && asString(entry.job) !== by.job) continue
+    if (by.department !== undefined && asString(entry.department) !== by.department) continue
+    const name = asString(entry.name).trim()
+    if (name !== '' && !found.includes(name)) found.push(name)
+  }
+  return found
+}
+
+/** Everything the credits say, as a match carries it. */
+function creditsFrom(value: unknown): Partial<TmdbMatch> {
+  const credits = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
+  if (!credits) return {}
+  // Guest stars after the regulars, which is the order they are billed in and
+  // the order Subler writes them.
+  const cast = [...names(credits.cast), ...names(credits.guest_stars)]
+  return {
+    cast: cast.length > 0 ? cast : undefined,
+    directors: present(crew(credits.crew, { job: 'Director' })),
+    producers: present(crew(credits.crew, { job: 'Producer' })),
+    screenwriters: present(crew(credits.crew, { department: 'Writing' })),
+    composers: present(crew(credits.crew, { job: 'Original Music Composer' }))
+  }
+}
+
+function present(list: string[]): string[] | undefined {
+  return list.length > 0 ? list : undefined
+}
+
+/**
+ * The American certificate, out of whichever resource holds it.
+ *
+ * A film's is in `release_dates`, one entry per country, each holding several
+ * releases — theatrical, digital, physical — of which any may carry the
+ * rating and several may carry an empty string. A series' is in
+ * `content_ratings`, one per country, and is simply the rating.
+ */
+function certificationFrom(entry: Record<string, unknown>, kind: TmdbKind): string | undefined {
+  const holder = kind === 'movie' ? entry.release_dates : entry.content_ratings
+  if (typeof holder !== 'object' || holder === null) return undefined
+  for (const country of records((holder as { results?: unknown }).results)) {
+    if (asString(country.iso_3166_1) !== 'US') continue
+    if (kind === 'tv') {
+      const rating = asString(country.rating).trim()
+      if (rating !== '') return rating
+      continue
+    }
+    for (const release of records(country.release_dates)) {
+      const certification = asString(release.certification).trim()
+      if (certification !== '') return certification
+    }
+  }
+  return undefined
+}
+
+/** One title in full, which is where everything but the episode is. */
 export function parseDetails(body: string, kind: TmdbKind): TmdbMatch | undefined {
   const parsed: unknown = JSON.parse(body)
   if (typeof parsed !== 'object' || parsed === null) return undefined
@@ -151,13 +264,19 @@ export function parseDetails(body: string, kind: TmdbKind): TmdbMatch | undefine
   const match = matchFrom(entry, kind)
   if (!match) return undefined
 
-  const genres = Array.isArray(entry.genres)
-    ? entry.genres
-        .map((genre) => (typeof genre === 'object' && genre !== null ? asString((genre as { name?: unknown }).name) : ''))
-        .filter((name) => name !== '')
-    : []
+  const genres = names(entry.genres)
+  const networks = names(entry.networks)
 
-  return { ...match, genres: genres.length > 0 ? genres : undefined }
+  return {
+    ...match,
+    genres: present(genres),
+    ...creditsFrom(entry.credits),
+    studios: present(names(entry.production_companies)),
+    certification: certificationFrom(entry, kind),
+    // A series that moved networks lists both; the first is where it started,
+    // which is what `tvnn` means.
+    network: networks[0]
+  }
 }
 
 /**
@@ -187,20 +306,29 @@ export function episodeUrl(
   season: number,
   episode: number
 ): string {
-  return url(`tv/${seriesId}/season/${season}/episode/${episode}`, credential, {})
+  return url(`tv/${seriesId}/season/${season}/episode/${episode}`, credential, {
+    append_to_response: 'credits'
+  })
 }
 
-/** The episode's own name, air date and summary. */
+/** The episode's own name, air date, summary and the people in it. */
 export function parseEpisode(
   body: string
-): { title: string; date?: string; overview: string } | undefined {
+): { title: string; date?: string; overview: string; credits: Partial<TmdbMatch> } | undefined {
   const parsed: unknown = JSON.parse(body)
   if (typeof parsed !== 'object' || parsed === null) return undefined
   const entry = parsed as Record<string, unknown>
   const title = asString(entry.name)
   if (title === '') return undefined
   const date = asString(entry.air_date)
-  return { title, date: date === '' ? undefined : date, overview: asString(entry.overview) }
+  return {
+    title,
+    date: date === '' ? undefined : date,
+    overview: asString(entry.overview),
+    // The episode's own crew where it has one — a series' director changes
+    // every week, and the one that matters is the one who made this episode.
+    credits: creditsFrom(entry.credits)
+  }
 }
 
 /**
@@ -212,6 +340,7 @@ export function parseEpisode(
  */
 export function episodeTags(episode: TmdbEpisode): Record<string, string> {
   return tagsFor({
+    ...episode.series,
     provider: 'tmdb',
     id: String(episode.series.id),
     kind: 'tv',
@@ -222,6 +351,7 @@ export function episodeTags(episode: TmdbEpisode): Record<string, string> {
     date: episode.date,
     overview: episode.overview,
     genres: episode.genres,
+    seriesOverview: episode.series.overview || undefined,
     pathMatch: false
   })
 }
@@ -229,14 +359,12 @@ export function episodeTags(episode: TmdbEpisode): Record<string, string> {
 /** What a match would write into the file. */
 export function tagsFromMatch(match: TmdbMatch): Record<string, string> {
   return tagsFor({
+    ...match,
     provider: 'tmdb',
     id: String(match.id),
     kind: match.kind,
     title: match.title,
-    year: match.year,
-    date: match.date,
     overview: match.overview,
-    genres: match.genres,
     pathMatch: false
   })
 }

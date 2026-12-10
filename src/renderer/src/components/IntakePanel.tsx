@@ -10,16 +10,20 @@
  * ended up, because "held" with no reason is indistinguishable from broken.
  *
  * It is built as the library list is built, down to the same grid, the same
- * draggable column edges and the same select-all box, because it is the same
- * kind of thing: a list of files with something to be done to each. Two lists
- * that behave differently for no reason are two lists to learn.
+ * draggable column edges, the same select-all box, the same sortable headings
+ * and the same Bulk menu, because it is the same kind of thing: a list of
+ * files with something to be done to each. Two lists that behave differently
+ * for no reason are two lists to learn.
  */
 
 import React, { useMemo, useState } from 'react'
 import type { IntakeItem } from '@shared/intake/types.js'
-import { describeStage, isIdentified, isSettled } from '@shared/intake/types.js'
+import { describeStage, isDismissed, isIdentified, isSettled } from '@shared/intake/types.js'
+import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
 import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
 import { useColumns } from '../columns.js'
+import MenuButton from './MenuButton.js'
+import SortHeader from './SortHeader.js'
 import {
   CheckIcon,
   FolderIcon,
@@ -67,62 +71,88 @@ export default function IntakePanel({
   enabled,
   watching,
   selected,
-  servicesConfigured,
+  dismissedCount,
+  hideDismissed,
+  sort,
+  canLookUp,
+  lookUpHint,
   identifying,
+  onHideDismissed,
+  onSort,
   onToggleSelect,
   onToggleAll,
+  onClearSelection,
   onPoll,
   onRelease,
   onRetry,
   onDiscard,
+  onRestore,
   onClearSettled,
   onReveal,
   onIdentify,
-  onAskServices,
+  onLookUp,
   onProcess,
   onOpenSettings
 }: {
+  /** The rows to show: already filtered and already in order. */
   items: readonly IntakeItem[]
   /** Whether watch folders are switched on at all. */
   enabled: boolean
   /** The folders being watched, for the line at the top. */
   watching: readonly string[]
-  /** The ids ticked, which the toolbar's buttons act on. */
+  /** The ids ticked, which Bulk acts on. */
   selected: ReadonlySet<string>
-  /** Whether Radarr or Sonarr is set up, so the ask button can say why not. */
-  servicesConfigured: boolean
+  /** How many arrivals have been dismissed, shown on the filter. */
+  dismissedCount: number
+  /** Whether the dismissed ones are being left out. */
+  hideDismissed: boolean
+  /** Which column the list is ordered by. */
+  sort: IntakeSortState
+  /** Whether anything is set up that could identify a file. */
+  canLookUp: boolean
+  /** What to say about the lookup when it cannot be used. */
+  lookUpHint: string
   /** The item whose file is being read before its metadata screen opens. */
   identifying?: string
+  onHideDismissed: (hide: boolean) => void
+  onSort: (key: IntakeSortKey) => void
   onToggleSelect: (id: string) => void
   onToggleAll: () => void
+  onClearSelection: () => void
   onPoll: () => void
   onRelease: (id: string) => void
   onRetry: (id: string) => void
   onDiscard: (id: string) => void
+  /** Take it back out of the dismissed pile. */
+  onRestore: (id: string) => void
   onClearSettled: () => void
   onReveal: (path: string) => void
   /** Open the metadata screen against what arrived, to say what it is. */
   onIdentify: (id: string) => void
-  /** Ask Radarr and Sonarr about this file, now. */
-  onAskServices: (id: string) => void
+  /** Find out what it is, and write the answer onto the row. */
+  onLookUp: (id: string) => void
   /** Convert it into the hold folder, under the name those details give it. */
   onProcess: (id: string) => void
   onOpenSettings: () => void
 }): React.JSX.Element {
   const [open, setOpen] = useState<string>()
   const { style, Grip } = useColumns('videofilefixer.columns.arrivals', 7)
-  const settled = items.filter((item) => isSettled(item.stage)).length
+  const settled = items.filter((item) => isSettled(item.stage) && !isDismissed(item)).length
   const allSelected = items.length > 0 && items.every((item) => selected.has(item.id))
 
   /*
-   * What the toolbar can do to a selection, worked out once.
+   * What Bulk can do to a selection, worked out once.
    *
-   * A button that is there but does nothing to half of what is ticked is
-   * worse than one that says how many it applies to, so each counts its own.
+   * Every item in the menu counts its own, because a menu line that is there
+   * but does nothing to half of what is ticked is worse than one that says
+   * how many it applies to.
    */
   const chosen = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected])
   const convertible = chosen.filter((item) => !WORKING.has(item.stage) && isIdentified(item))
-  const retryable = chosen.filter((item) => isSettled(item.stage))
+  const retryable = chosen.filter((item) => isSettled(item.stage) || isDismissed(item))
+  const askable = chosen.filter((item) => !WORKING.has(item.stage))
+  const dismissable = chosen.filter((item) => !isDismissed(item))
+  const restorable = chosen.filter((item) => isDismissed(item))
 
   if (!enabled) {
     return (
@@ -152,30 +182,84 @@ export default function IntakePanel({
           {selected.size > 0 ? ` · ${selected.size} selected` : ''}
         </span>
         <span className="spacer" />
-        {selected.size > 0 ? (
-          <>
-            <button
-              disabled={convertible.length === 0}
-              onClick={() => convertible.forEach((item) => onProcess(item.id))}
-              title="Convert each to an m4v the rules pass, into the hold folder"
-            >
-              Convert to hold ({convertible.length})
-            </button>
-            <button
-              disabled={retryable.length === 0}
-              onClick={() => retryable.forEach((item) => onRetry(item.id))}
-              title="Take each of them from the top again"
-            >
-              Try again ({retryable.length})
-            </button>
-            <button
-              onClick={() => chosen.forEach((item) => onDiscard(item.id))}
-              title="Forget these. What arrived is left exactly where it is."
-            >
-              Dismiss ({chosen.length})
-            </button>
-          </>
+
+        {/*
+          Kept out of a filter menu, for the reason "Hide passed" is kept out
+          of the library's: the others would answer "show me this kind of
+          problem", while this one is the switch between the list of work and
+          the list of everything, and it is flicked rather than visited.
+        */}
+        {dismissedCount > 0 ? (
+          <label
+            className={`toggle${hideDismissed ? ' on' : ''}`}
+            title="Leave out the arrivals somebody has told the app to stop offering"
+          >
+            <input
+              type="checkbox"
+              checked={hideDismissed}
+              onChange={(event) => onHideDismissed(event.target.checked)}
+            />
+            <span className="switch" aria-hidden="true" />
+            Hide dismissed
+            <span className="count">{dismissedCount}</span>
+          </label>
         ) : null}
+
+        {selected.size > 0 ? (
+          <button onClick={onClearSelection} title="Untick every row">
+            Clear selection
+          </button>
+        ) : null}
+
+        <MenuButton
+          label="Bulk"
+          title="Actions for the ticked arrivals"
+          disabledTitle="Tick some arrivals to act on them"
+          disabled={chosen.length === 0}
+          items={[
+            {
+              key: 'rescan',
+              label: `Rescan (${retryable.length})`,
+              hint: 'Take each of them from the top again',
+              disabled: retryable.length === 0,
+              disabledHint: 'Only an arrival that has finished, or been dismissed, can be taken again',
+              onSelect: () => retryable.forEach((item) => onRetry(item.id))
+            },
+            {
+              key: 'lookup',
+              label: `Look up metadata (${askable.length})`,
+              hint: 'Find the best match in Radarr, Sonarr or themoviedb.org and fill each one in',
+              disabled: askable.length === 0 || !canLookUp,
+              disabledHint: canLookUp ? 'These are already being worked on' : lookUpHint,
+              onSelect: () => askable.forEach((item) => onLookUp(item.id))
+            },
+            {
+              key: 'convert',
+              label: `Convert to hold (${convertible.length})`,
+              hint: 'Convert each to an m4v the rules pass, into the hold folder',
+              disabled: convertible.length === 0,
+              disabledHint: 'Nothing has said what these are yet',
+              onSelect: () => convertible.forEach((item) => onProcess(item.id))
+            },
+            {
+              key: 'dismiss',
+              label: `Dismiss (${dismissable.length})`,
+              hint: 'Stop offering these. What arrived is left exactly where it is.',
+              disabled: dismissable.length === 0,
+              disabledHint: 'These are already dismissed',
+              onSelect: () => dismissable.forEach((item) => onDiscard(item.id))
+            },
+            {
+              key: 'restore',
+              label: `Restore (${restorable.length})`,
+              hint: 'Take these back out of the dismissed pile',
+              disabled: restorable.length === 0,
+              disabledHint: 'None of these is dismissed',
+              onSelect: () => restorable.forEach((item) => onRestore(item.id))
+            }
+          ]}
+        />
+
         <button onClick={onPoll} title="Read the folders and the download queues now">
           Check now
         </button>
@@ -187,11 +271,13 @@ export default function IntakePanel({
 
       {items.length === 0 ? (
         <div className="empty">
-          <h3>Nothing has arrived</h3>
+          <h3>{hideDismissed && dismissedCount > 0 ? 'Nothing but dismissed arrivals' : 'Nothing has arrived'}</h3>
           <p>
-            {watching.length === 0
-              ? 'No folder is being watched yet. Add one under Settings → Watch folders.'
-              : 'The folders are being read on a timer. Anything new will appear here as it arrives.'}
+            {hideDismissed && dismissedCount > 0
+              ? `${dismissedCount} arrival${dismissedCount === 1 ? ' is' : 's are'} dismissed and being left out. Turn off “Hide dismissed” to see them.`
+              : watching.length === 0
+                ? 'No folder is being watched yet. Add one under Settings → Watch folders.'
+                : 'The folders are being read on a timer. Anything new will appear here as it arrives.'}
           </p>
         </div>
       ) : (
@@ -208,23 +294,28 @@ export default function IntakePanel({
               <Grip index={0} label="first" />
             </span>
             <span className="head">
-              <span>Stage</span>
+              <SortHeader label="Stage" column="stage" sort={sort} onSort={onSort} title="Sort by how far each one has got" />
               <Grip index={1} label="Stage" />
             </span>
             <span className="head">
-              <span>File</span>
+              <SortHeader label="File" column="name" sort={sort} onSort={onSort} />
               <Grip index={2} label="File" />
             </span>
             <span className="head">
-              <span>What happened</span>
+              <SortHeader label="What happened" column="note" sort={sort} onSort={onSort} />
               <Grip index={3} label="What happened" />
             </span>
             <span className="head">
-              <span>Date</span>
+              <SortHeader label="Date" column="date" sort={sort} onSort={onSort} title="Sort by when each one turned up" />
               <Grip index={4} label="Date" />
             </span>
             <span className="head">
-              <span>Time</span>
+              {/*
+                Not the same sort as Date. This one orders by the time of day
+                across every day in the list, which is the question a column of
+                clock times is read for: what arrives overnight.
+              */}
+              <SortHeader label="Time" column="time" sort={sort} onSort={onSort} title="Sort by time of day, across every day in the list" />
               <Grip index={5} label="Time" />
             </span>
             <span className="head">Action</span>
@@ -234,10 +325,11 @@ export default function IntakePanel({
             const showing = open === item.id
             const working = WORKING.has(item.stage)
             const known = isIdentified(item)
+            const dismissed = isDismissed(item)
             return (
               <div key={item.id}>
                 <div
-                  className={`row${showing ? ' open' : ''}`}
+                  className={`row${showing ? ' open' : ''}${dismissed ? ' dismissed' : ''}`}
                   aria-current={showing ? 'true' : undefined}
                   onClick={(event) => {
                     // The controls in the row do their own thing, and dragging
@@ -254,7 +346,12 @@ export default function IntakePanel({
                     aria-label={`Select ${item.fileName}`}
                   />
                   <span>
-                    <span className={`badge ${TONE[item.stage]}`}>{describeStage(item)}</span>
+                    <span
+                      className={`badge ${dismissed ? 'wait' : TONE[item.stage]}`}
+                      title={dismissed ? `Dismissed while ${describeStage({ ...item, dismissedAt: undefined }).toLowerCase()}` : undefined}
+                    >
+                      {describeStage(item)}
+                    </span>
                   </span>
                   <span className="intake-name" title={item.sourcePath}>
                     {item.fileName}
@@ -275,7 +372,7 @@ export default function IntakePanel({
 
                   <span className="intake-row-actions">
                     <Slot>
-                      {working ? null : (
+                      {working || dismissed ? null : (
                         <button
                           className="icon-button"
                           onClick={() => onIdentify(item.id)}
@@ -288,20 +385,20 @@ export default function IntakePanel({
                       )}
                     </Slot>
                     <Slot>
-                      {working ? null : (
+                      {working || dismissed ? null : (
                         <button
                           className="icon-button"
-                          onClick={() => onAskServices(item.id)}
-                          disabled={!servicesConfigured}
-                          aria-label={`Ask Radarr and Sonarr about ${item.fileName}`}
-                          data-label={servicesConfigured ? 'Ask Radarr/Sonarr' : 'Neither is set up'}
+                          onClick={() => onLookUp(item.id)}
+                          disabled={!canLookUp}
+                          aria-label={`Look up what ${item.fileName} is`}
+                          data-label={canLookUp ? 'Look up metadata' : lookUpHint}
                         >
                           <SearchIcon />
                         </button>
                       )}
                     </Slot>
                     <Slot>
-                      {working ? null : (
+                      {working || dismissed ? null : (
                         <button
                           className="icon-button"
                           onClick={() => onProcess(item.id)}
@@ -314,7 +411,7 @@ export default function IntakePanel({
                       )}
                     </Slot>
                     <Slot>
-                      {item.stage === 'held' && hasConverted(item) ? (
+                      {item.stage === 'held' && hasConverted(item) && !dismissed ? (
                         <button
                           className="icon-button"
                           onClick={() => onRelease(item.id)}
@@ -326,12 +423,12 @@ export default function IntakePanel({
                       ) : null}
                     </Slot>
                     <Slot>
-                      {isSettled(item.stage) ? (
+                      {isSettled(item.stage) || dismissed ? (
                         <button
                           className="icon-button"
                           onClick={() => onRetry(item.id)}
                           aria-label={`Take ${item.fileName} from the top again`}
-                          data-label="Try again"
+                          data-label="Rescan"
                         >
                           <RefreshIcon />
                         </button>
@@ -345,14 +442,25 @@ export default function IntakePanel({
                     >
                       <FolderIcon />
                     </button>
-                    <button
-                      className="icon-button danger"
-                      onClick={() => onDiscard(item.id)}
-                      aria-label={`Forget ${item.fileName}`}
-                      data-label="Dismiss"
-                    >
-                      <TrashIcon />
-                    </button>
+                    {dismissed ? (
+                      <button
+                        className="icon-button"
+                        onClick={() => onRestore(item.id)}
+                        aria-label={`Offer ${item.fileName} again`}
+                        data-label="Restore"
+                      >
+                        <CheckIcon />
+                      </button>
+                    ) : (
+                      <button
+                        className="icon-button danger"
+                        onClick={() => onDiscard(item.id)}
+                        aria-label={`Stop offering ${item.fileName}`}
+                        data-label="Dismiss"
+                      >
+                        <TrashIcon />
+                      </button>
+                    )}
                   </span>
                 </div>
 
@@ -375,8 +483,17 @@ export default function IntakePanel({
                       <dt>First seen</dt>
                       <dd>
                         {formatDay(item.seenAt)} at {formatTimeOfDay(item.seenAt)}
-                        <span className="muted"> · {describeStage(item).toLowerCase()} for {formatAge(item.since)}</span>
+                        <span className="muted"> · {describeStage({ ...item, dismissedAt: undefined }).toLowerCase()} for {formatAge(item.since)}</span>
                       </dd>
+                      {item.dismissedAt ? (
+                        <>
+                          <dt>Dismissed</dt>
+                          <dd>
+                            {formatDay(item.dismissedAt)} at {formatTimeOfDay(item.dismissedAt)}
+                            <span className="muted"> · forgotten once it leaves the watched folders</span>
+                          </dd>
+                        </>
+                      ) : null}
                       {item.match ? (
                         <>
                           <dt>Identified as</dt>

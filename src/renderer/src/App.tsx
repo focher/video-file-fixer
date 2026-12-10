@@ -26,7 +26,9 @@ import MetadataDialog from './components/MetadataDialog.js'
 import BulkTracksDialog from './components/BulkTracksDialog.js'
 import IntakePanel from './components/IntakePanel.js'
 import type { IntakeItem } from '@shared/intake/types.js'
-import { ACTIVE_STAGES } from '@shared/intake/types.js'
+import { ACTIVE_STAGES, isDismissed } from '@shared/intake/types.js'
+import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
+import { DEFAULT_INTAKE_SORT, nextIntakeSort, sortArrivals } from '@shared/intake/sort.js'
 import type { SettingsSectionId } from '@shared/settings-sections.js'
 import RepairDialog from './components/RepairDialog.js'
 import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
@@ -119,6 +121,17 @@ function readSort(): SortState {
   }
 }
 
+function readArrivalSort(): IntakeSortState {
+  try {
+    const raw = localStorage.getItem('videofilefixer.sort.arrivals')
+    if (!raw) return DEFAULT_INTAKE_SORT
+    const parsed = JSON.parse(raw) as IntakeSortState
+    return parsed.key && parsed.direction ? parsed : DEFAULT_INTAKE_SORT
+  } catch {
+    return DEFAULT_INTAKE_SORT
+  }
+}
+
 /** The folders to re-scan for "Refresh all": every scan root, minus any inside another. */
 function refreshRoots(entries: Iterable<LibraryEntry>): string[] {
   const roots = new Set<string>()
@@ -187,8 +200,18 @@ export default function App(): React.JSX.Element {
   const [removingDuplicates, setRemovingDuplicates] = useState(false)
   /** The arrival whose file is being read, before its metadata screen opens. */
   const [identifyingArrival, setIdentifyingArrival] = useState<string>()
-  /** Which arrivals are ticked, for the toolbar's buttons to act on. */
+  /** Which arrivals are ticked, for Bulk to act on. */
   const [selectedArrivals, setSelectedArrivals] = useState<Set<string>>(new Set())
+  /** Which column the arrivals list is ordered by. */
+  const [arrivalSort, setArrivalSort] = useState<IntakeSortState>(readArrivalSort)
+  /*
+   * Whether the dismissed arrivals are shown.
+   *
+   * Stored the way round that makes the default right: a preference that is
+   * missing reads as false, and what should happen when nobody has said is
+   * that a dismissed arrival stays out of the way.
+   */
+  const [showDismissed, setShowDismissed] = useState(() => readPref('showDismissed'))
   /** The arrival being identified, and the reading the screen is built from. */
   const [arrivalEdit, setArrivalEdit] = useState<{ id: string; result: AnalysisResult }>()
   // Leftover repair temporaries the last scan removed, for a line of feedback.
@@ -1037,9 +1060,36 @@ export default function App(): React.JSX.Element {
 
   /** Arrivals still moving, which is what the tab badge counts. */
   const intakeBusy = useMemo(
-    () => intake.filter((item) => (ACTIVE_STAGES as readonly string[]).includes(item.stage)).length,
+    () =>
+      intake.filter(
+        (item) => !isDismissed(item) && (ACTIVE_STAGES as readonly string[]).includes(item.stage)
+      ).length,
     [intake]
   )
+
+  const dismissedArrivals = useMemo(() => intake.filter(isDismissed).length, [intake])
+
+  /** The arrivals list as it is shown: filtered, then in whatever order. */
+  const visibleArrivals = useMemo(
+    () => sortArrivals(showDismissed ? intake : intake.filter((item) => !isDismissed(item)), arrivalSort),
+    [intake, showDismissed, arrivalSort]
+  )
+
+  /**
+   * Whether anything at all is set up that could say what an arrival is.
+   *
+   * Either library manager knows the files it fetched, and themoviedb.org
+   * knows everything else; with none of the three there is nothing to ask,
+   * and the button says so rather than failing once per file.
+   */
+  const canLookUpArrivals = useMemo(() => {
+    if (!settings) return false
+    return (
+      settings.tmdbCredential.trim() !== '' ||
+      (settings.radarrUrl.trim() !== '' && settings.radarrApiKey.trim() !== '') ||
+      (settings.sonarrUrl.trim() !== '' && settings.sonarrApiKey.trim() !== '')
+    )
+  }, [settings])
 
   // The folders the library was built from, for the folder-level suggestion.
   const libraryRoots = useMemo(() => refreshRoots(library.values()), [library])
@@ -1666,20 +1716,42 @@ export default function App(): React.JSX.Element {
 
         {tab === 'intake' && settings ? (
           <IntakePanel
-            items={intake}
+            items={visibleArrivals}
             enabled={settings.intakeEnabled}
             watching={settings.intakeWatchFolders}
+            dismissedCount={dismissedArrivals}
+            hideDismissed={!showDismissed}
+            sort={arrivalSort}
+            onHideDismissed={(hide) => {
+              setShowDismissed(!hide)
+              writePref('showDismissed', !hide)
+            }}
+            onSort={(key: IntakeSortKey) =>
+              setArrivalSort((current) => {
+                const next = nextIntakeSort(current, key)
+                try {
+                  localStorage.setItem('videofilefixer.sort.arrivals', JSON.stringify(next))
+                } catch {
+                  /* the order is still applied; it just will not be remembered */
+                }
+                return next
+              })
+            }
             onPoll={() => void window.videofilefixer.intake.poll()}
             onRelease={(id) => void window.videofilefixer.intake.release(id)}
             onRetry={(id) => void window.videofilefixer.intake.retry(id)}
             onDiscard={(id) => void window.videofilefixer.intake.discard(id)}
+            onRestore={(id) => void window.videofilefixer.intake.restore(id)}
             onClearSettled={() => void window.videofilefixer.intake.clearSettled()}
             onReveal={(path) => void window.videofilefixer.shell.reveal(path)}
             identifying={identifyingArrival}
             selected={selectedArrivals}
-            servicesConfigured={
-              (settings.radarrUrl.trim() !== '' && settings.radarrApiKey.trim() !== '') ||
-              (settings.sonarrUrl.trim() !== '' && settings.sonarrApiKey.trim() !== '')
+            onClearSelection={() => setSelectedArrivals(new Set())}
+            canLookUp={canLookUpArrivals}
+            lookUpHint={
+              canLookUpArrivals
+                ? 'Look up metadata'
+                : 'Add a themoviedb.org key under Settings → Metadata, or set up Radarr or Sonarr under Services'
             }
             onToggleSelect={(id) =>
               setSelectedArrivals((previous) => {
@@ -1691,15 +1763,18 @@ export default function App(): React.JSX.Element {
             }
             onToggleAll={() =>
               setSelectedArrivals((previous) =>
-                // Every row ticked means the box is a clear-all; anything else
-                // means select the lot, which is what a half-ticked box is for.
-                intake.length > 0 && intake.every((item) => previous.has(item.id))
+                // Every visible row ticked means the box is a clear-all;
+                // anything else means select the lot, which is what a
+                // half-ticked box is for. Rows a filter is hiding are not
+                // touched either way — an arrival nobody can see is not an
+                // arrival anybody meant to act on.
+                visibleArrivals.length > 0 && visibleArrivals.every((item) => previous.has(item.id))
                   ? new Set()
-                  : new Set(intake.map((item) => item.id))
+                  : new Set(visibleArrivals.map((item) => item.id))
               )
             }
             onIdentify={(id) => void identifyArrival(id)}
-            onAskServices={(id) => void window.videofilefixer.intake.askServices(id)}
+            onLookUp={(id) => void window.videofilefixer.intake.lookUp(id)}
             onProcess={(id) => void window.videofilefixer.intake.process(id)}
             onOpenSettings={() => {
               setSettingsSection('watch')

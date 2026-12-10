@@ -1,16 +1,17 @@
 /**
- * Asking Radarr and Sonarr again, because somebody asked.
+ * Looking one arrival up, because somebody asked.
  *
- * The automatic pass asks once, at the moment the file settles. A download
- * usually lands before the service that fetched it has finished importing, so
- * the answer a minute later is often different from the answer at the time —
- * and asking again is both the cheapest thing to try and the one thing nobody
- * could do from the list.
+ * The automatic pass asks once, at the moment the file settles, and holds
+ * anything it cannot be certain of: at four in the morning a guess acted on
+ * is a wrong film filed under the right name. A person pressing a button is
+ * a different situation. They can see the answer and correct it, and what
+ * they want is the best answer there is rather than three to choose between.
  *
- * What these hold to is the line between knowing and guessing. A queue saying
- * "I downloaded that file to that path" is knowledge. A search matching a
- * release string by name is a guess, however good it looks, and acting on one
- * is how a library ends up with the wrong film under the right name.
+ * So the line between knowing and guessing is kept here in the *saying*, not
+ * in the doing. A queue that says "I downloaded that file to that path" is
+ * reported as fact. A database that matched a release string by name is
+ * reported as a name match, with the reason it might be wrong, and these
+ * check that the two never read the same.
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -139,11 +140,11 @@ describe('asking the services about one arrival', () => {
     expect(item.match, 'the first round should have found nothing').toBeUndefined()
 
     imported = true
-    await run.askServices(item.id)
+    await run.lookUp(item.id)
 
     const after = run.items()[0]!
     expect(after.match?.title).toBe('Heat')
-    expect(after.log.at(-1)?.text).toContain('Radarr says this is Heat')
+    expect(after.log.at(-1)?.text).toContain('Radarr fetched this: Heat (1995)')
     expect(isIdentified(after)).toBe(true)
   })
 
@@ -152,11 +153,11 @@ describe('asking the services about one arrival', () => {
       settings({ radarrUrl: '', radarrApiKey: '', sonarrUrl: '', sonarrApiKey: '' }),
       nothingAnswers
     )
-    await run.askServices(item.id)
+    await run.lookUp(item.id)
 
     const after = run.items()[0]!
     expect(after.match).toBeUndefined()
-    expect(after.log.at(-1)?.text).toContain('Neither Radarr nor Sonarr is set up')
+    expect(after.log.at(-1)?.text).toContain('Nothing is set up to look this up.')
   })
 
   /*
@@ -166,12 +167,12 @@ describe('asking the services about one arrival', () => {
    */
   it('says what went wrong when the service could not be searched', async () => {
     const { run, item } = await waiting(settings(), nothingAnswers)
-    await run.askServices(item.id)
+    await run.lookUp(item.id)
 
     const after = run.items()[0]!
     expect(after.match).toBeUndefined()
     const said = after.log.at(-1)!.text
-    expect(said).toContain('Nothing claims this file')
+    expect(said).toContain('Nothing could say what this file is')
     expect(said).toContain('Radarr')
     expect(said).toContain('Identify')
   })
@@ -187,25 +188,37 @@ describe('asking the services about one arrival', () => {
       return { status: 200, text: '{"results":[]}' }
     }
     const { run, item } = await waiting(lookedUpByName(), empty)
-    await run.askServices(item.id)
+    await run.lookUp(item.id)
 
     const after = run.items()[0]!
     expect(after.match).toBeUndefined()
+    expect(after.note).toContain('no search found it')
     const said = after.log.at(-1)!.text
-    expect(said).toContain('no search found it')
     expect(said).toContain('found nothing')
     expect(said).toContain('Identify')
   })
 
   /*
-   * The line this whole thing turns on. A provider that returns a film for a
-   * search term has matched a string, not a file — and a name close enough to
-   * search by is not a name close enough to rename by. The closest few are
-   * worth saying, because somebody can recognise one; none of them is taken.
+   * The line this whole thing turns on, and where a button differs from the
+   * automatic pass. A provider that returns a film for a search term has
+   * matched a string, not a file. The answer is taken — somebody asked for
+   * the best one — but the note has to say it was the name that matched and
+   * what makes it doubtful, because that is the whole of what the person
+   * looking at the row has to go on.
    */
-  it('does not take a name-only match as an answer', async () => {
+  it('takes the best name match, and says it is only the name that matched', async () => {
     const searched = async (request: HttpRequest): Promise<HttpReply> => {
       if (request.url.includes('/api/v3/queue')) return { status: 200, text: '{"records":[]}' }
+      if (request.url.includes('/movie/11'))
+        return {
+          status: 200,
+          text: JSON.stringify({
+            id: 11,
+            title: 'Some Unclaimed Release',
+            release_date: '2011-04-01',
+            overview: 'A film nobody downloaded.'
+          })
+        }
       return {
         status: 200,
         text: JSON.stringify({
@@ -217,21 +230,49 @@ describe('asking the services about one arrival', () => {
       }
     }
     const { run, item } = await waiting(lookedUpByName(), searched)
-    await run.askServices(item.id)
+    await run.lookUp(item.id)
 
     const after = run.items()[0]!
-    expect(after.match, 'a name match must not be taken as the answer').toBeUndefined()
-    expect(isIdentified(after)).toBe(false)
-    const said = after.log.at(-1)!.text
-    expect(said).toContain('Nothing claims this file')
-    expect(said).toContain('Some Unclaimed Release')
-    expect(said).toContain('Identify')
+    expect(after.match?.title, 'the best match should be applied').toBe('Some Unclaimed Release')
+    expect(isIdentified(after)).toBe(true)
+    const last = after.log.at(-1)!
+    expect(last.level, 'a name match without a year is worth checking').toBe('warn')
+    expect(last.text).toContain('matched the name')
+    expect(last.text).toContain('worth checking')
+    expect(last.text).toContain('no year to confirm')
+    expect(last.text).toContain('Some Unclaimed Release (2011)')
+  })
+
+  /*
+   * The same machinery with the doubt taken out of it: a year in the file
+   * name that the one result agrees with. Still a name match, and said as
+   * one, but there is nothing here to warn about.
+   */
+  it('does not warn when the name match has a year to confirm it', async () => {
+    const searched = async (request: HttpRequest): Promise<HttpReply> => {
+      if (request.url.includes('/api/v3/queue')) return { status: 200, text: '{"records":[]}' }
+      if (request.url.includes('/movie/949'))
+        return { status: 200, text: JSON.stringify({ id: 949, title: 'Heat', release_date: '1995-12-15' }) }
+      return {
+        status: 200,
+        text: JSON.stringify({ results: [{ id: 949, title: 'Heat', release_date: '1995-12-15', overview: '' }] })
+      }
+    }
+    const { run, item } = await waiting(lookedUpByName(), searched, 'Heat.1995.1080p.mkv')
+    await run.lookUp(item.id)
+
+    const after = run.items()[0]!
+    expect(after.match?.title).toBe('Heat')
+    const last = after.log.at(-1)!
+    expect(last.level).toBe('info')
+    expect(last.text).toContain('matched the name: Heat (1995)')
+    expect(last.text, 'nothing here is doubtful').not.toContain('worth checking')
   })
 
   it('does nothing at all for an id that is not in the list', async () => {
     const { run } = await waiting(settings(), nothingAnswers)
     const before = run.items()[0]!.log.length
-    await run.askServices('not-an-id')
+    await run.lookUp('not-an-id')
     expect(run.items()[0]!.log).toHaveLength(before)
   })
 })

@@ -107,11 +107,30 @@ export interface IntakeItem {
   findings?: Finding[]
   /** The converted file as it was read back, for the detail pane. */
   converted?: MediaFile
+  /**
+   * When somebody said to stop offering this file, if they have.
+   *
+   * Dismissal is not a stage. It can be done to a file at any point in its
+   * passage and it does not replace where that passage had got to — the row
+   * keeps its stage, its log and its reasons, and is simply out of the way.
+   * It is also the one decision here that outlives the window, because a
+   * dismissal that is forgotten on restart is not a dismissal: the file is
+   * still sitting in the watch folder and would be taken again.
+   */
+  dismissedAt?: number
   log: IntakeNote[]
+}
+
+/** Whether somebody has said to stop offering this file. */
+export function isDismissed(item: IntakeItem): boolean {
+  return item.dismissedAt !== undefined
 }
 
 /** A short, sortable line for the list. */
 export function describeStage(item: IntakeItem): string {
+  // Said in front of the stage rather than instead of it: a dismissed file
+  // still has somewhere it got to, and the detail pane still shows it.
+  if (isDismissed(item)) return 'Dismissed'
   switch (item.stage) {
     case 'waiting':
       return 'Waiting'

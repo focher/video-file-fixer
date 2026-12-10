@@ -197,7 +197,9 @@ describe('episodeProposal', () => {
       title: 'Ozymandias',
       show: 'Breaking Bad',
       season_number: '5',
-      episode_id: '14'
+      episode_sort: '14',
+      // Apple's season-and-episode code, which is what `tven` holds.
+      episode_id: '514'
     })
     // The numbers the file will be named with, not a padded form of them.
     expect(row.found?.label).toContain('S5E14')
@@ -252,7 +254,8 @@ describe('episodeProposal', () => {
     )
     expect(row.confidence.level).toBe('certain')
     expect(row.take).toBe(true)
-    expect(row.found?.tags.episode_id).toBe('15')
+    expect(row.found?.tags.episode_sort).toBe('15')
+    expect(row.found?.tags.episode_id).toBe('515')
   })
 })
 

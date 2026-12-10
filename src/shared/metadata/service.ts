@@ -166,15 +166,59 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     }
   }
 
-  async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | ProviderProblem> {
-    const credential = credentialFor(provider, settings)
-    const request = provider.search(query, credential)
+  /** One request and the reading of it, as a refusal or a list. */
+  async function step(
+    provider: MetadataProvider,
+    build: () => HttpRequest | ProviderProblem,
+    read: (reply: HttpReply) => MetadataMatch[] | ProviderProblem
+  ): Promise<MetadataMatch[] | ProviderProblem> {
+    const request = build()
     if (isProblem(request)) return request
     const reply = await perform(request, provider.name)
     if (isProblem(reply)) return reply
-    const matches = provider.readSearch(reply, query)
-    if (isProblem(matches)) return matches
-    return { provider, matches }
+    return read(reply)
+  }
+
+  /**
+   * Everything one service can be asked, in order, until one of them answers.
+   *
+   * The library first, because for a file that has been imported it is both
+   * the cheapest answer and the most certain one — and because in that case
+   * nothing after it is asked at all. Then whatever else the service keeps
+   * about its own activity: a queue that is fetching this release right now,
+   * a history that fetched it ten minutes ago. That is the whole reason this
+   * is a list. A file in a watch folder has never been imported, so the
+   * library's honest answer is "no", and for as long as "no" ended the
+   * conversation there was nothing to identify an arrival with.
+   */
+  async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | ProviderProblem> {
+    const credential = credentialFor(provider, settings)
+    const refusals: string[] = []
+
+    const found = await step(
+      provider,
+      () => provider.search(query, credential),
+      (reply) => provider.readSearch(reply, query)
+    )
+    if (!isProblem(found) && found.length > 0) return { provider, matches: found }
+    if (isProblem(found)) refusals.push(found.problem)
+
+    for (const extra of provider.also ?? []) {
+      const more = await step(
+        provider,
+        () => extra.request(query, credential),
+        (reply) => extra.read(reply, query)
+      )
+      if (!isProblem(more) && more.length > 0) return { provider, matches: more }
+      // A refusal from one of these is worth keeping but not worth repeating:
+      // "No Radarr address" three times over says nothing three times.
+      if (isProblem(more) && !refusals.includes(more.problem)) refusals.push(more.problem)
+    }
+
+    // Nothing anywhere, and nothing refused: the service simply has not heard
+    // of this, which is an ordinary answer and the caller's to report.
+    if (refusals.length === 0) return { provider, matches: [] }
+    return { problem: refusals.join(' ') }
   }
 
   async function lookUp(query: MetadataQuery): Promise<Answer | ProviderProblem> {
@@ -223,13 +267,82 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
   async function fillIn(match: MetadataMatch): Promise<MetadataMatch | ProviderProblem> {
     const provider = METADATA_PROVIDERS.find((candidate) => candidate.id === match.provider)
     if (!provider) return { problem: `${match.provider} is not a service this version knows about.` }
-    if (!provider.details || !provider.readDetails) return match
 
-    const request = provider.details(match, credentialFor(provider, settings))
-    if (isProblem(request)) return request
-    const reply = await perform(request, provider.name)
-    if (isProblem(reply)) return reply
-    return provider.readDetails(reply, match)
+    let filled = match
+    if (provider.details && provider.readDetails) {
+      const request = provider.details(filled, credentialFor(provider, settings))
+      if (isProblem(request)) return request
+      const reply = await perform(request, provider.name)
+      if (isProblem(reply)) return reply
+      const read = provider.readDetails(reply, filled)
+      if (isProblem(read)) return read
+      filled = read
+    }
+
+    /*
+     * The second call, where there is one. A refusal here is not a failure of
+     * the lookup: it is a provider saying there is nothing more to ask, which
+     * is the ordinary answer for a film.
+     */
+    if (provider.enrich && provider.readEnrich) {
+      const request = provider.enrich(filled, credentialFor(provider, settings))
+      if (!isProblem(request)) {
+        const reply = await perform(request, provider.name)
+        if (!isProblem(reply)) {
+          const read = provider.readEnrich(reply, filled)
+          if (!isProblem(read)) filled = read
+        }
+      }
+    }
+
+    return (await withCredits(filled)) ?? filled
+  }
+
+  /**
+   * The credits, from the database, for a match a library manager made.
+   *
+   * Radarr and Sonarr are the right answer to *which* film this is — they put
+   * the file there — and they are not asked who is in it, because they do not
+   * know. Nobody wants a file identified with certainty and tagged with half
+   * of what Subler would have written, so where the library manager carried a
+   * TMDB id through, the rest is fetched from TMDB under that id.
+   *
+   * Under the id, which matters: this is not a second guess at what the file
+   * is. The film has already been decided by the service that downloaded it,
+   * and this only asks the database to describe the film it was told about.
+   */
+  async function withCredits(match: MetadataMatch): Promise<MetadataMatch | undefined> {
+    if (match.provider === 'tmdb' || match.tmdbId == null) return undefined
+    if (match.cast !== undefined) return undefined
+    const tmdb = METADATA_PROVIDERS.find((candidate) => candidate.id === 'tmdb')
+    if (!tmdb || !askable(settings).includes('tmdb')) return undefined
+
+    const asTmdb: MetadataMatch = { ...match, provider: 'tmdb', id: String(match.tmdbId) }
+    const filled = await fillIn(asTmdb)
+    if (isProblem(filled)) return undefined
+
+    /*
+     * The library manager's answer stays the answer. Only the fields it had
+     * nothing to say about are taken, so a title Radarr has corrected is not
+     * quietly replaced by the database's, and the match still says who made
+     * it and carries that service's own id.
+     */
+    return {
+      ...filled,
+      provider: match.provider,
+      id: match.id,
+      title: match.title,
+      pathMatch: match.pathMatch,
+      filePath: match.filePath,
+      note: match.note,
+      year: match.year ?? filled.year,
+      date: match.date ?? filled.date,
+      genres: match.genres?.length ? match.genres : filled.genres,
+      network: match.network ?? filled.network,
+      certification: match.certification ?? filled.certification,
+      studios: match.studios?.length ? match.studios : filled.studios,
+      episodeTitle: match.episodeTitle ?? filled.episodeTitle
+    }
   }
 
   /**

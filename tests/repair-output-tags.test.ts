@@ -69,7 +69,10 @@ describe.skipIf(!hasFfmpeg)('a repaired file, end to end', () => {
 
       await writeHeader(
         out,
-        { tags: { rating: 'mpaa|R|400|', cast: ['Al Pacino', 'Robert De Niro'] }, chapterName: HANDLER_NAMES.chapter },
+        {
+          tags: { rating: 'mpaa|R|400|', people: { cast: ['Al Pacino', 'Robert De Niro'] } },
+          chapterName: HANDLER_NAMES.chapter
+        },
         localHost()
       )
 

@@ -69,6 +69,36 @@ export interface MetadataMatch {
   episodeTitle?: string
   season?: number
   episode?: number
+  /** The series' own summary, which is not this episode's. */
+  seriesOverview?: string
+  /** Who an episode first went out on. */
+  network?: string
+
+  /*
+   * The credits.
+   *
+   * Everything from here down is what Subler fetches and writes, and it is
+   * here for the same reason: a tagged file that says who is in it, who
+   * directed it and what it is rated is the difference between a library and
+   * a folder of files. Each is a list because every one of them routinely is,
+   * and because joining them into a string is the caller's decision rather
+   * than the service's.
+   */
+  cast?: string[]
+  directors?: string[]
+  producers?: string[]
+  screenwriters?: string[]
+  composers?: string[]
+  /** Who made it. More than one is common; the first is the one that is used. */
+  studios?: string[]
+  /**
+   * The certificate as the database writes it — `PG-13`, `TV-MA`.
+   *
+   * Not the string Apple stores, which carries the issuing body and a sort
+   * order with it. The translation is `metadata/ratings.ts`, so that every
+   * service can report what it actually has.
+   */
+  certification?: string
   /**
    * The service matched this against the file itself, not against a name.
    *
@@ -78,6 +108,15 @@ export interface MetadataMatch {
    */
   pathMatch: boolean
   /**
+   * What the service said about this file, beyond what it is.
+   *
+   * A library has nothing to add: the file is the film, and that is the whole
+   * of it. An activity lookup does — "still downloading", "finished, not yet
+   * imported" — and that is different news from the title, important enough
+   * to carry rather than drop. Nothing is ever decided from it; it is said.
+   */
+  note?: string
+  /**
    * The file this match was made against, carried forward from the query.
    *
    * A details call for a series needs it: the episodes come back with their
@@ -85,6 +124,26 @@ export interface MetadataMatch {
    * the season and episode numbers in its name.
    */
   filePath?: string
+}
+
+/**
+ * One thing a service can be asked, beyond its library.
+ *
+ * A library manager is not one endpoint, it is several, and they know
+ * different things about a file at different moments in its life. The library
+ * knows about files it has imported; the queue knows about the download
+ * happening right now; the history knows about the one that finished ten
+ * minutes ago and is sitting in a watch folder waiting to be dealt with.
+ *
+ * `search` stays the one that matters most, and these are asked in order
+ * after it when it has nothing — so a lookup costs one call in the ordinary
+ * case and gets the right answer in the case that used to have none.
+ */
+export interface ProviderLookup {
+  /** Which part of the service this asks; shown in a refusal. */
+  readonly id: string
+  request(query: MetadataQuery, credential: ServiceCredential): HttpRequest | ProviderProblem
+  read(reply: HttpReply, query: MetadataQuery): MetadataMatch[] | ProviderProblem
 }
 
 /**
@@ -119,8 +178,23 @@ export interface MetadataProvider {
   search(query: MetadataQuery, credential: ServiceCredential): HttpRequest | ProviderProblem
   readSearch(reply: HttpReply, query: MetadataQuery): MetadataMatch[] | ProviderProblem
 
+  /** Asked in turn when the library has nothing; see `ProviderLookup`. */
+  readonly also?: readonly ProviderLookup[]
+
   details?(match: MetadataMatch, credential: ServiceCredential): HttpRequest | ProviderProblem
   readDetails?(reply: HttpReply, match: MetadataMatch): MetadataMatch | ProviderProblem
+
+  /**
+   * A second details call, where one cannot say everything.
+   *
+   * An episode is the case that needs it: the series call knows the genres,
+   * the network, the certificate and what the series is about, and the
+   * episode call knows the episode's own name, date, summary and guest cast.
+   * They are two different resources and no amount of asking nicely makes
+   * them one, so they are two steps.
+   */
+  enrich?(match: MetadataMatch, credential: ServiceCredential): HttpRequest | ProviderProblem
+  readEnrich?(reply: HttpReply, match: MetadataMatch): MetadataMatch | ProviderProblem
 }
 
 /**

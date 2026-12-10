@@ -23,7 +23,7 @@
 import type { RepairHost } from '../host.js'
 import type { AnalysisResult, AppSettings, Job, MetadataEdit, RepairMode } from '../types.js'
 import { explainProblem, nameFor } from '../plex/naming.js'
-import type { HttpReply, HttpRequest, MetadataMatch } from '../metadata/providers/types.js'
+import type { HttpReply, HttpRequest, MetadataMatch, MetadataQuery } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
 import { newId } from '../ids.js'
 import { analyzeFile } from '../plex/analyze.js'
@@ -32,12 +32,38 @@ import { resolveOutput } from '../plex/output.js'
 import { tagsFor, isEpisodeMatch } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
 import { guessEpisode, guessTitle } from '../tmdb.js'
-import { bareNumber } from '../plex/metadata.js'
-import { claimFor, queueRequest, readQueue, type DownloadClaim, type DownloadService } from './downloads.js'
+import { bareNumber, hdVideoFor } from '../plex/metadata.js'
+import {
+  SERVICE_NAME,
+  claimFor,
+  queueRequest,
+  readQueue,
+  type DownloadClaim,
+  type DownloadService
+} from '../metadata/providers/queue.js'
+import { judge } from '../plex/bulk-metadata.js'
 import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, readiness, sight, type Sighting } from './watch.js'
 import { placementFor, type Placement } from './place.js'
 import { complianceOf } from './compliance.js'
-import { isSettled, moveTo, noted, type IntakeItem } from './types.js'
+import { isDismissed, isSettled, moveTo, noted, type IntakeItem, type IntakeNote } from './types.js'
+
+/**
+ * A file somebody has told this app to stop offering, and when.
+ *
+ * Remembered outside the window, because the file is still sitting in the
+ * watch folder: a dismissal the app forgets on restart is not a dismissal at
+ * all, it is a thirty-second reprieve. Remembered by path and nothing else,
+ * and let go of the moment the file stops being in a watched folder — at that
+ * point there is nothing left to decline, and keeping the record would only
+ * mean that a file restored to the same path years later arrived pre-refused.
+ */
+export interface Dismissal {
+  path: string
+  fileName: string
+  /** The folder it was found under, so a folder no longer watched can be let go. */
+  watchRoot: string
+  at: number
+}
 
 export interface IntakeDeps {
   settings: AppSettings
@@ -57,6 +83,13 @@ export interface IntakeDeps {
   onItems: (items: readonly IntakeItem[]) => void
   /** A source file that has been dealt with and must not be taken again. */
   onHandled: (path: string, sizeBytes: number) => void
+  /**
+   * Write down every dismissal there now is.
+   *
+   * The whole list rather than one change, because the list is a handful of
+   * entries and because a round can both add one and let several go.
+   */
+  onDismissals?: (entries: readonly Dismissal[]) => void
   now?: () => number
 }
 
@@ -86,6 +119,8 @@ export class IntakeRun {
   private readonly sightings = new Map<string, Sighting>()
   /** Source files already dealt with: path to the size it had. */
   private readonly handled = new Map<string, number>()
+  /** Source files somebody has dismissed, by path. */
+  private readonly dismissed = new Map<string, Dismissal>()
   private readonly jobs = new Map<string, Job>()
   /** One round, or one job's follow-up, at a time. */
   private working = false
@@ -100,6 +135,15 @@ export class IntakeRun {
   /** Seed what a previous session dealt with, so nothing is redone. */
   remember(entries: readonly { path: string; sizeBytes: number }[]): void {
     for (const entry of entries) this.handled.set(entry.path, entry.sizeBytes)
+  }
+
+  /** Seed what a previous session was told to stop offering. */
+  rememberDismissed(entries: readonly Dismissal[]): void {
+    for (const entry of entries) this.dismissed.set(entry.path, entry)
+  }
+
+  private saveDismissals(): void {
+    this.deps.onDismissals?.([...this.dismissed.values()])
   }
 
   items(): IntakeItem[] {
@@ -189,6 +233,19 @@ export class IntakeRun {
     const roots = settings.intakeWatchFolders.map((root) => root.trim()).filter((root) => root !== '')
     if (roots.length === 0) return
 
+    /*
+     * What is still there, for letting dismissals go afterwards.
+     *
+     * Kept per root rather than as one set, because a root that is not there
+     * says nothing about the files under it. This is the whole difficulty:
+     * walking a disconnected share does not fail, it comes back empty, which
+     * is byte for byte what a folder somebody emptied looks like. Without the
+     * check below, unplugging a drive would forget every dismissal on it and
+     * offer the lot again the moment it came back.
+     */
+    const listed = new Set<string>()
+    const stillThere = new Set<string>()
+
     for (const root of roots) {
       let found: string[] = []
       try {
@@ -198,11 +255,40 @@ export class IntakeRun {
         // again rather than this one reporting a folder-wide failure.
         continue
       }
+      // The folder itself, not what the walk found in it: an empty answer is
+      // only evidence about the files when there is a folder to be empty.
+      if (await host.exists(root).catch(() => false)) listed.add(root)
+      for (const path of found) stillThere.add(path)
 
       for (const path of found) {
         if (this.byPath.has(path)) continue
-        const known = this.handled.get(path)
         const name = host.paths.basename(path)
+
+        /*
+         * Dismissed, and still on disk. The row is put back rather than the
+         * file being taken again: somebody said to stop offering this, and a
+         * restart is not them changing their mind. It is a row so that the
+         * list can show it when the filter is turned off — a dismissal that
+         * leaves no trace is indistinguishable from a file nothing noticed.
+         */
+        const refused = this.dismissed.get(path)
+        if (refused) {
+          this.put({
+            id: newId(),
+            sourcePath: path,
+            fileName: name,
+            watchRoot: root,
+            seenAt: refused.at,
+            stage: 'waiting',
+            since: refused.at,
+            note: 'Dismissed. It is left exactly where it is.',
+            dismissedAt: refused.at,
+            log: [{ at: refused.at, level: 'info', text: `Dismissed, and still in ${root}` }]
+          })
+          continue
+        }
+
+        const known = this.handled.get(path)
         if (known !== undefined) {
           // Dealt with before. A file replaced at the same path — a proper
           // upgrade over a scene release — has a different size, and is taken.
@@ -222,11 +308,47 @@ export class IntakeRun {
         })
       }
     }
+
+    this.forgetGoneDismissals(roots, listed, stillThere)
+  }
+
+  /**
+   * Let go of a dismissal whose file is no longer in a watched folder.
+   *
+   * A dismissal is a standing instruction about one file. Once that file is
+   * gone — deleted, moved on by the download client, or in a folder nobody
+   * watches any more — there is nothing left for the instruction to apply to,
+   * and holding it would mean that a file arriving at the same path next year
+   * was refused by a decision nobody remembers making.
+   *
+   * Only folders that were listed this round are judged. A share that did not
+   * answer is not a share that is empty.
+   */
+  private forgetGoneDismissals(
+    roots: readonly string[],
+    listed: ReadonlySet<string>,
+    stillThere: ReadonlySet<string>
+  ): void {
+    if (listed.size === 0) return
+    let changed = false
+    for (const [path, entry] of this.dismissed) {
+      const watched = roots.includes(entry.watchRoot)
+      // Still under a folder that is watched but could not be read: leave it
+      // alone and ask again next round.
+      if (watched && !listed.has(entry.watchRoot)) continue
+      if (watched && stillThere.has(path)) continue
+      this.dismissed.delete(path)
+      this.byPath.delete(path)
+      changed = true
+    }
+    if (changed) this.saveDismissals()
   }
 
   private async advance(claims: readonly DownloadClaim[]): Promise<void> {
     for (const item of this.items()) {
-      if (isSettled(item.stage)) continue
+      // A dismissal is an instruction to leave the file alone, which includes
+      // leaving it alone at whatever stage it had reached.
+      if (isDismissed(item) || isSettled(item.stage)) continue
       try {
         await this.step(item, claims)
       } catch (error) {
@@ -305,7 +427,7 @@ export class IntakeRun {
     // authority of the thing that fetched it. Nothing is asked twice.
     let match = item.match
     if (!match) {
-      const found = await this.lookUp(item)
+      const found = await this.strictMatch(item)
       if (!found) {
         this.put(
           this.hold(item, [
@@ -334,20 +456,24 @@ export class IntakeRun {
     await this.convert(next, { tags }, isEpisodeMatch(match), placement, settings)
   }
 
-  private async lookUp(item: IntakeItem): Promise<MetadataMatch | undefined> {
-    const net: MetadataNet = { fetch: (request) => this.deps.fetch(request) }
-    const session = metadataSession(net, this.deps.settings)
-
+  /** What to ask the databases, read out of the name the file arrived under. */
+  private queryFor(item: IntakeItem): MetadataQuery {
     const episode = guessEpisode(item.fileName)
     const guessed = guessTitle(item.fileName)
-    const answer = await session.lookUp({
+    return {
       kind: episode ? 'tv' : 'movie',
       filePath: item.sourcePath,
       title: episode ? episode.show : guessed.title,
       year: (episode?.year ?? guessed.year) || undefined,
       season: episode?.season,
       episode: episode?.episode
-    })
+    }
+  }
+
+  private async strictMatch(item: IntakeItem): Promise<MetadataMatch | undefined> {
+    const net: MetadataNet = { fetch: (request) => this.deps.fetch(request) }
+    const session = metadataSession(net, this.deps.settings)
+    const answer = await session.lookUp(this.queryFor(item))
     if (isProblem(answer) || answer.matches.length === 0) return undefined
 
     /*
@@ -405,10 +531,25 @@ export class IntakeRun {
     const staging = into ?? host.paths.join(root, INTAKE_WORKING_FOLDER)
     await host.mkdirp(staging)
 
-    const tags = edits.tags ?? {}
     const probed = await probeFile(item.sourcePath, { ffprobePath: this.deps.ffprobePath, host })
+
+    /*
+     * `hdvd`, which is the one tag no lookup can answer.
+     *
+     * A database describes the film; it has never seen the copy on this disk
+     * and cannot say whether it is 4K or a DVD rip. The film itself can, and
+     * now is the moment it is in hand — so it is read off the video track
+     * here, and only where nobody has already said otherwise.
+     */
+    const hd = hdVideoFor(probed)
+    const withHd: MetadataEdit =
+      hd !== undefined && (edits.tags?.hd_video ?? '') === ''
+        ? { ...edits, tags: { ...(edits.tags ?? {}), hd_video: hd } }
+        : edits
+
+    const tags = withHd.tags ?? {}
     const convertWith = conversionSettings(settings, staging)
-    const result = analyzeFile(probed, convertWith, edits)
+    const result = analyzeFile(probed, convertWith, withHd)
 
     /*
      * A file that arrives already right needs no conversion, only a name and a
@@ -687,39 +828,35 @@ export class IntakeRun {
   }
 
   /**
-   * Ask Radarr and Sonarr about this file, now, because somebody asked.
+   * Find out what this file is, now, and write the answer onto the row.
    *
-   * The automatic pass asks once and moves on. A file usually arrives before
-   * the service that fetched it has finished importing, so the answer a
-   * minute later is often different from the answer at the time — and asking
-   * again is both the cheapest thing to try and the one nobody could do.
+   * The automatic pass asks once, at the moment the file settles, and holds
+   * anything it cannot be certain about. That is the right rule for something
+   * running at four in the morning and the wrong one for somebody sitting in
+   * front of the list: they can see the answer, they can correct it, and what
+   * they want from a button marked "Look up metadata" is the best answer
+   * there is rather than a list of three to go and choose between.
    *
-   * What a queue says about a path is taken as fact: the service fetched that
-   * file and knows what it asked for. A search that only matches on the name
-   * is not, however good it looks — that is a database's guess at a release
-   * string, and acting on it is how a library ends up with the wrong film
-   * under the right name. Those are reported for somebody to confirm.
+   * So this applies the best match it can find, and says how it was found.
+   * The distinction is kept in the saying, not in the doing: a service that
+   * fetched this exact release is reported as fact, a name that matched a
+   * database is reported as a name that matched, and anything doubtful is
+   * logged as a warning with the reason. Nothing is converted or written by
+   * this — it fills in the row, and the row is still somebody's to act on.
    */
-  async askServices(id: string): Promise<void> {
+  async lookUp(id: string): Promise<void> {
     const item = this.items().find((one) => one.id === id)
     if (!item) return
     const { settings } = this.deps
-    const radarr = settingsHave(settings, 'radarr')
-    const sonarr = settingsHave(settings, 'sonarr')
-    if (!radarr && !sonarr) {
-      this.put(
-        noted(
-          item,
-          'warn',
-          'Neither Radarr nor Sonarr is set up. Add one under Settings → Watch folders, and they will be asked first from then on.'
-        )
-      )
-      this.publish()
-      return
-    }
 
-    // The queue first. A service that downloaded this file to this path is
-    // not guessing, and nothing a search says can outrank it.
+    /*
+     * The download queues first, and directly.
+     *
+     * The providers ask these too, but only when the service is switched on
+     * under Metadata. Radarr set up to watch a folder and not to look things
+     * up is an ordinary arrangement, and in it the queue is still the thing
+     * that fetched this file and still knows what it is.
+     */
     let claims: DownloadClaim[] = []
     try {
       claims = await this.readQueues()
@@ -728,66 +865,82 @@ export class IntakeRun {
     }
     const claim = claimFor(claims, item.sourcePath)
     if (claim?.match) {
-      const who = claim.service === 'sonarr' ? 'Sonarr' : 'Radarr'
-      this.put(
-        noted({ ...item, match: claim.match }, 'info', `${who} says this is ${describeMatch(claim.match)}.`)
-      )
-      this.publish()
+      const who = SERVICE_NAME[claim.service]
+      await this.applyMatch(item, claim.match, 'info', `${who} fetched this: ${describeMatch(claim.match)}.`)
       return
     }
 
+    const anyService = settingsHave(settings, 'radarr') || settingsHave(settings, 'sonarr')
     const net: MetadataNet = { fetch: (request) => this.deps.fetch(request) }
     const session = metadataSession(net, settings)
-    const episode = guessEpisode(item.fileName)
-    const guessed = guessTitle(item.fileName)
-    const answer = await session.lookUp({
-      kind: episode ? 'tv' : 'movie',
-      filePath: item.sourcePath,
-      title: episode ? episode.show : guessed.title,
-      year: (episode?.year ?? guessed.year) || undefined,
-      season: episode?.season,
-      episode: episode?.episode
-    })
+    const query = this.queryFor(item)
+    const answer = await session.lookUp(query)
 
     /*
      * A lookup comes back short in three ways that read the same from here:
      * nothing is switched on to look things up, a service refused, or every
      * service searched and had never heard of it. The session's own words say
-     * which — "Radarr has no film at that path. themoviedb.org found nothing"
-     * — and that is worth repeating rather than flattening, because the first
-     * is a setting under Metadata and the last is a file nobody can name.
+     * which — "Radarr's library has no film of that name. themoviedb.org
+     * found nothing" — and that is worth repeating rather than flattening,
+     * because the first is a setting under Metadata and the last is a file
+     * nobody can name.
      */
-    if (isProblem(answer)) {
+    if (isProblem(answer) || answer.matches.length === 0) {
+      const why = isProblem(answer) ? ` ${answer.problem}` : ''
       this.put(
         noted(
-          item,
+          {
+            ...item,
+            note: anyService ? 'Nothing claims this file, and no search found it.' : 'No search found it.'
+          },
           'warn',
-          `Nothing claims this file, and no search found it: ${answer.problem} ` +
-            'Open Identify to say what it is.'
+          `Nothing could say what this file is.${why} Open Identify to say what it is.`
         )
       )
       this.publish()
       return
     }
 
+    /*
+     * A service that fetched this exact release is not guessing, and nothing
+     * a search says can outrank it. Everything else is judged the same way
+     * the bulk screen judges it, so one idea of "is this a good match" covers
+     * the whole app rather than two that can disagree.
+     */
     const exact = answer.matches.find((one) => one.pathMatch)
-    if (exact) {
-      const full = await session.fillIn({ ...exact, filePath: item.sourcePath })
-      const match = isProblem(full) ? exact : full
-      this.put(noted({ ...item, match }, 'info', `${exact.provider} says this is ${describeMatch(match)}.`))
-      this.publish()
-      return
-    }
+    const best = exact ?? answer.matches[0]!
+    const confidence = exact
+      ? ({ level: 'certain', why: 'matched by where the file is, not by its name' } as const)
+      : judge(query.year ?? '', query.title ?? item.fileName, answer.matches)
 
-    const names = answer.matches.slice(0, 3).map(describeMatch).join(', ')
-    this.put(
-      noted(
-        item,
-        'warn',
-        `Nothing claims this file. The closest by name ${answer.matches.length === 1 ? 'is' : 'are'} ${names} — ` +
-          'open Identify to confirm which, if any, it is.'
-      )
+    const who = answer.provider.name
+    const how = exact
+      ? `${who} fetched this`
+      : confidence.level === 'check'
+        ? `${who} matched the name — worth checking (${confidence.why ?? 'no reason given'})`
+        : `${who} matched the name`
+
+    await this.applyMatch(
+      item,
+      best,
+      confidence.level === 'check' ? 'warn' : 'info',
+      `${how}: ${describeMatch(best)}.`
     )
+  }
+
+  /** Fill a match in as far as the service will go, and put it on the row. */
+  private async applyMatch(
+    item: IntakeItem,
+    match: MetadataMatch,
+    level: IntakeNote['level'],
+    said: string
+  ): Promise<void> {
+    const session = metadataSession({ fetch: (request) => this.deps.fetch(request) }, this.deps.settings)
+    const full = await session.fillIn({ ...match, filePath: item.sourcePath })
+    const filled = isProblem(full) ? match : full
+    const current = this.byPath.get(item.sourcePath) ?? item
+    const note = filled.note ? `${said} ${filled.note}` : said
+    this.put(noted({ ...current, match: filled, note }, level, note))
     this.publish()
   }
 
@@ -873,9 +1026,20 @@ export class IntakeRun {
     this.handled.delete(item.sourcePath)
     this.sightings.delete(item.sourcePath)
     this.pendingCopies.delete(item.sourcePath)
+    // Asking for it to be done again is asking for it to be done, so a
+    // dismissal is lifted rather than quietly outranking the request.
+    if (this.dismissed.delete(item.sourcePath)) this.saveDismissals()
     this.put(
       moveTo(
-        { ...item, heldFor: undefined, jobId: undefined, writtenTo: undefined, converted: undefined, findings: undefined },
+        {
+          ...item,
+          dismissedAt: undefined,
+          heldFor: undefined,
+          jobId: undefined,
+          writtenTo: undefined,
+          converted: undefined,
+          findings: undefined
+        },
         'waiting',
         'Starting again.'
       )
@@ -896,16 +1060,59 @@ export class IntakeRun {
     if (written && written !== item.sourcePath && item.stage !== 'done') {
       await this.deps.host.remove(written).catch(() => undefined)
     }
-    const stat = await this.deps.host.stat(item.sourcePath).catch(() => undefined)
-    this.deps.onHandled(item.sourcePath, stat?.sizeBytes ?? 0)
-    this.handled.set(item.sourcePath, stat?.sizeBytes ?? 0)
-    this.byPath.delete(item.sourcePath)
+
+    /*
+     * Written down rather than merely dropped from the list.
+     *
+     * This used to be recorded the same way a finished file is — by path and
+     * the size it had — which meant that a file dismissed while it was still
+     * downloading came straight back as soon as it grew. A dismissal is not a
+     * statement about a file's size; it is a statement about the file.
+     */
+    const at = this.now()
+    this.dismissed.set(item.sourcePath, {
+      path: item.sourcePath,
+      fileName: item.fileName,
+      watchRoot: item.watchRoot,
+      at
+    })
+    this.saveDismissals()
+    this.put(
+      noted(
+        { ...item, dismissedAt: at, note: 'Dismissed. It is left exactly where it is.' },
+        'info',
+        'Dismissed. Nothing will be done with it, and what arrived is left exactly where it is.'
+      )
+    )
     this.publish()
   }
 
-  /** Drop the finished rows from the list, leaving what is still moving. */
+  /**
+   * Take it back out of the dismissed pile.
+   *
+   * The row resumes from wherever it had got to, which is why the stage was
+   * never overwritten: a file dismissed while it was being identified goes
+   * back to being identified, not back to the start.
+   */
+  async restore(id: string): Promise<void> {
+    const item = this.items().find((one) => one.id === id)
+    if (!item || !isDismissed(item)) return
+    this.dismissed.delete(item.sourcePath)
+    this.saveDismissals()
+    this.put(noted({ ...item, dismissedAt: undefined }, 'info', 'Taken back out of the dismissed pile.'))
+    await this.round()
+  }
+
+  /**
+   * Drop the finished rows from the list, leaving what is still moving.
+   *
+   * Dismissed rows are not finished rows: they are remembered on purpose, and
+   * clearing one here would only put it back on the next round.
+   */
   clearSettled(): void {
-    for (const item of this.items()) if (isSettled(item.stage)) this.byPath.delete(item.sourcePath)
+    for (const item of this.items()) {
+      if (isSettled(item.stage) && !isDismissed(item)) this.byPath.delete(item.sourcePath)
+    }
     this.publish()
   }
 }
