@@ -91,6 +91,29 @@ describe('clearQueued', () => {
     expect(updates.some((job) => job.id === waiting.id && job.state === 'running')).toBe(false)
   })
 
+  /*
+   * The queue is not the only thing following these jobs. Arrivals queues a
+   * conversion and then watches that job to know when the file is ready —
+   * and a job dropped from the list in silence is one it waits on for good.
+   * The row sat on "Converting", which is a working stage, so it could not be
+   * sent to the queue a second time either: one unsent message, and the file
+   * was stuck until the app was restarted.
+   */
+  it('says how a dropped repair ended, so whatever queued it is not left waiting', async () => {
+    const { instance, updates } = await runner()
+    instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'safe-remux' })
+    const waiting = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'safe-remux' })
+    await settle(150)
+
+    instance.clearQueued()
+
+    const last = updates.filter((job) => job.id === waiting.id).at(-1)
+    expect(last?.state).toBe('cancelled')
+    expect(last?.finishedAt).toBeGreaterThan(0)
+    // And it is still gone from the list, which is the thing Clear queue is for.
+    expect(instance.list().map((job) => job.id)).not.toContain(waiting.id)
+  })
+
   it('keeps finished jobs, which are the record of what happened', async () => {
     const { instance } = await runner()
     // Report-only jobs finish immediately without touching ffmpeg.
@@ -116,6 +139,17 @@ describe('cancelAll', () => {
     expect(ids).not.toContain(waiting.id)
     // The one that got part-way keeps its row: it is a record of work done.
     expect(ids).toContain(running.id)
+  })
+
+  it('also says how the repairs it dropped ended', async () => {
+    const { instance, updates } = await runner()
+    instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'safe-remux' })
+    const waiting = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'safe-remux' })
+    await settle(150)
+
+    instance.cancelAll()
+
+    expect(updates.filter((job) => job.id === waiting.id).at(-1)?.state).toBe('cancelled')
   })
 
   it('does not let a dropped job reappear when its abort lands', async () => {

@@ -375,6 +375,10 @@ export class RepairRunner {
    * reached for when a batch was a mistake, and a hundred rows saying so is
    * not a record of anything. Returns the ids that went, so the window can
    * drop exactly those and not a job that began in the meantime.
+   *
+   * Each one is reported as cancelled on its way out, for the same reason
+   * `clearQueued` does it: the row is gone from the queue, but whatever
+   * queued the repair is still waiting to hear how it ended.
    */
   cancelAll(): string[] {
     this.stopBatches()
@@ -382,6 +386,7 @@ export class RepairRunner {
     const removed: string[] = []
     for (const [id, job] of this.jobs) {
       if (job.state !== 'queued') continue
+      this.update({ ...job, state: 'cancelled', message: 'Cancelled before starting', finishedAt: Date.now() })
       this.jobs.delete(id)
       removed.push(id)
     }
@@ -404,6 +409,14 @@ export class RepairRunner {
    *
    * A batch still being added is stopped as well. Without that, clearing a
    * queue that is still filling just makes room for the rest of it.
+   *
+   * Every repair dropped is reported as cancelled before it goes. Removing it
+   * from the list is only half the story: the queue is not the only thing
+   * following these jobs, and a watcher that never hears how one ended waits
+   * for it for good. An arrival whose conversion was cleared from under it sat
+   * on "Converting" permanently, and because that is a working stage it could
+   * not be offered to the queue again either — one unsent message, and the
+   * file was stuck until the app was restarted.
    */
   clearQueued(): number {
     this.stopBatches()
@@ -411,6 +424,10 @@ export class RepairRunner {
     for (const [id, job] of this.jobs) {
       if (job.state !== 'queued') continue
       this.queue.cancel(id)
+      // Before the delete, not after: `update` refuses to speak for a job
+      // that is no longer in the list, which is what keeps a late abort from
+      // putting a cleared row back.
+      this.update({ ...job, state: 'cancelled', message: 'Cancelled before starting', finishedAt: Date.now() })
       this.jobs.delete(id)
       removed++
     }

@@ -644,6 +644,26 @@ export class IntakeRun {
       )
       return
     }
+    /*
+     * Cancelled is not failed.
+     *
+     * Stopping a repair, or clearing the queue before it started, is
+     * somebody saying "not that one, not now" — about the queue, not about
+     * the file. Calling it a failure puts a red row against an arrival that
+     * nothing is wrong with, and leaves them reading the note for a fault
+     * that was never there. Held says what is true: nothing was converted,
+     * nothing was written, and it is waiting for them.
+     */
+    if (job.state === 'cancelled') {
+      this.put(
+        this.hold(item, [
+          'The conversion was cancelled before it finished.',
+          'Nothing was converted and nothing was written; the file is as it arrived. ' +
+            'Convert to hold, or Rescan, to send it to the queue again.'
+        ])
+      )
+      return
+    }
     this.put(moveTo(item, 'failed', job.message ?? 'The conversion failed.'))
   }
 

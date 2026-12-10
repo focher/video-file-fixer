@@ -194,3 +194,39 @@ export function settledCount(jobs: readonly Job[]): number {
     0
   )
 }
+
+/** One waiting row, as the list has it on screen. */
+export interface WaitingRow {
+  /** Its place in the queue: 0 is next out. */
+  place: number
+  top: number
+  bottom: number
+}
+
+/**
+ * Which place in the queue a reordering gesture is pointing at.
+ *
+ * Separated from the drawing so the decisions in it can be checked. There are
+ * only two, and both are about the gesture being imprecise:
+ *
+ * - **Between two rows.** The gap a border or a margin leaves belongs to the
+ *   row above it. Returning nothing there would make the handle go dead for a
+ *   pixel or two in every row, which reads as the drag having broken.
+ * - **Past either end.** The answer is the nearest end. Carrying a row up past
+ *   the top of the list is somebody saying "first", unmistakably, and a
+ *   gesture that overshoots by ten pixels should not be a gesture that did
+ *   nothing.
+ *
+ * `undefined` only when there is nothing waiting to point at.
+ */
+export function placeUnder(rows: readonly WaitingRow[], y: number): number | undefined {
+  if (rows.length === 0) return undefined
+  const ordered = [...rows].sort((a, b) => a.top - b.top)
+  const over = ordered.find((row) => y >= row.top && y <= row.bottom)
+  if (over) return over.place
+  // Between two rows: the one above, found by taking the last row that
+  // starts at or before the pointer.
+  const above = ordered.filter((row) => row.top <= y).at(-1)
+  if (above) return above.place
+  return ordered[0].place
+}

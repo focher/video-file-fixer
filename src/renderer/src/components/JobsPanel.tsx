@@ -5,7 +5,7 @@ import { useColumns } from '../columns.js'
 import type { CopyBackReport } from '@shared/plex/runner.js'
 import { PHASE_LABEL, diagnoseMetrics, formatMs, phase, rankedPhases, summarizeMetrics } from '@shared/metrics.js'
 import { STAGE_DETAIL, describeProgress, stalledSeconds, stepsFor } from '@shared/stages.js'
-import { countCompleted, settledCount, summarizeOutcomes, visibleJobs } from '@shared/jobs.js'
+import { countCompleted, placeUnder, settledCount, summarizeOutcomes, visibleJobs } from '@shared/jobs.js'
 import { CopyIcon, FolderIcon, GripIcon, StopIcon } from './icons.js'
 import { mediaTitle } from '@shared/plex/title.js'
 import { readPref, writePref } from '../prefs.js'
@@ -293,19 +293,43 @@ export default function JobsPanel({
     return () => clearInterval(timer)
   }, [running])
   /*
-    A drag starts from the handle, not from anywhere on the row.
+    Reordering is done with pointer events rather than HTML5 drag and drop.
 
-    A ref rather than state, and checked when the drag starts rather than
-    deciding `draggable` from it: the browser reads `draggable` as the gesture
-    begins, and a React state change made on pointer-down is not guaranteed to
-    have been rendered by then — the drag would simply not start, on the first
-    attempt and on a fast machine only. So a waiting row is always draggable
-    and the drag is refused unless the pointer went down on the handle.
+    Not a preference. Tauri replaces WebView2's drag-drop handler so that
+    files dragged in from Explorer arrive as paths, and the documented cost of
+    that is the whole of HTML5 drag and drop inside the page on Windows: the
+    gesture starts, no drop target is ever accepted, and the cursor sits on
+    the no-entry symbol until you let go. Turning the handler off would fix
+    this and break dragging files into the app, which is the worse trade.
+
+    Pointer events are not intercepted by any of that, so this works the same
+    on all three platforms, and on a touchscreen as well.
   */
-  const grabbedHandle = useRef(false)
+  const listRef = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState<string>()
   /** The place in the queue the dragged repair would land in, while over it. */
   const [dropAt, setDropAt] = useState<number>()
+
+  /**
+   * Which waiting place the pointer is over.
+   *
+   * Measured from the rows themselves at the moment it is asked, rather than
+   * from geometry captured when the drag began: a repair can finish while one
+   * is in progress, and every row below it moves up when it does.
+   *
+   * Past either end of the waiting rows the answer is the nearest end, so a
+   * gesture that overshoots still does the obvious thing instead of nothing.
+   */
+  const placeAt = useCallback((y: number): number | undefined => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>('.job[data-place]') ?? [])]
+    return placeUnder(
+      rows.map((row) => {
+        const box = row.getBoundingClientRect()
+        return { place: Number(row.dataset.place), top: box.top, bottom: box.bottom }
+      }),
+      y
+    )
+  }, [])
   const [copied, setCopied] = useState<string>()
   const [saved, setSaved] = useState<string>()
   /** Why a save did not happen, when it did not. */
@@ -581,7 +605,7 @@ export default function JobsPanel({
         <div className="empty">Nothing here matches that any more.</div>
       ) : null}
 
-      <div className="results" style={columns.style}>
+      <div className="results" style={columns.style} ref={listRef}>
         {/*
           The queue had no header at all: four columns that nobody could name,
           and nothing to take hold of to resize one. The labels are what the
@@ -613,41 +637,12 @@ export default function JobsPanel({
                 className={`job${dragging === job.id ? ' dragging' : ''}${
                   waiting && dragging && dragging !== job.id && dropAt === place ? ' drop-target' : ''
                 }`}
-                draggable={waiting}
-                onPointerDown={(event) => {
-                  grabbedHandle.current = Boolean((event.target as HTMLElement).closest?.('.grip'))
-                }}
-                onDragStart={(event) => {
-                  if (!waiting || !grabbedHandle.current) {
-                    event.preventDefault()
-                    return
-                  }
-                  setDragging(job.id)
-                  event.dataTransfer.effectAllowed = 'move'
-                  // Firefox starts no drag at all without something set here.
-                  event.dataTransfer.setData('text/plain', job.id)
-                }}
-                onDragOver={(event) => {
-                  // Only the waiting part of the list has an order to change,
-                  // so a running or finished row is not somewhere to drop.
-                  if (!waiting || !dragging || dragging === job.id) return
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = 'move'
-                  setDropAt(place)
-                }}
-                onDrop={(event) => {
-                  if (!waiting || !dragging || dragging === job.id) return
-                  event.preventDefault()
-                  onMove(dragging, place)
-                  setDragging(undefined)
-                  setDropAt(undefined)
-                  grabbedHandle.current = false
-                }}
-                onDragEnd={() => {
-                  setDragging(undefined)
-                  setDropAt(undefined)
-                  grabbedHandle.current = false
-                }}
+                /*
+                  Only the waiting part of the list has an order to change, so
+                  only those rows are measured as somewhere to land. This is
+                  what `placeUnder` reads.
+                */
+                data-place={waiting ? place : undefined}
               >
                 {/*
                   "queued" on every waiting row says nothing about which of
@@ -710,6 +705,56 @@ export default function JobsPanel({
                   {waiting ? (
                     <button
                       className="icon-button grip"
+                      /*
+                        The gesture lives on the handle, not on the row: it is
+                        the one control that says "take hold of this", and a
+                        row that dragged from anywhere would fight with
+                        selecting the text on it.
+
+                        The pointer is captured, so every move and the release
+                        come back here however far the cursor strays from the
+                        button — including outside the window, where a drag
+                        that was tracked by the rows underneath it would
+                        simply stop hearing anything.
+                      */
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return
+                        // Stops the text selection a press-and-drag would
+                        // otherwise start across the rows it travels over.
+                        event.preventDefault()
+                        event.currentTarget.setPointerCapture(event.pointerId)
+                        setDragging(job.id)
+                        setDropAt(place)
+                      }}
+                      onPointerMove={(event) => {
+                        if (dragging !== job.id) return
+                        setDropAt(placeAt(event.clientY) ?? place)
+                      }}
+                      onPointerUp={(event) => {
+                        if (dragging !== job.id) return
+                        event.currentTarget.releasePointerCapture(event.pointerId)
+                        const to = placeAt(event.clientY) ?? place
+                        setDragging(undefined)
+                        setDropAt(undefined)
+                        // A press that went nowhere is not a reorder, and
+                        // asking for one would churn the queue on every
+                        // stray click of the handle.
+                        if (to !== place) onMove(job.id, to)
+                      }}
+                      /*
+                        Escape, a lost pointer, or the window going away. The
+                        queue is left as it was: a gesture that did not end
+                        has not said where it meant to go.
+                      */
+                      onPointerCancel={() => {
+                        setDragging(undefined)
+                        setDropAt(undefined)
+                      }}
+                      /*
+                        A touch drag would otherwise scroll the list instead
+                        of moving the row.
+                      */
+                      style={{ touchAction: 'none' }}
                       /*
                         A drag is a mouse, and the queue should not need one.
                         The handle is a button, so it takes focus, and the
