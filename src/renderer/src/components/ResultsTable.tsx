@@ -22,6 +22,7 @@ import { buildFileReport } from '@shared/report.js'
 import { blockingFindings } from '@shared/plex/blocked.js'
 import { useState } from 'react'
 import { thisPlatform } from '../platform.js'
+import { shiftHeld } from '../shift.js'
 
 /** How an overridden mode shows in the row. */
 const MODE_TONE: Record<RepairMode, string> = {
@@ -59,7 +60,8 @@ export interface ResultsTableProps {
   results: AnalysisResult[]
   jobs: Map<string, Job>
   selected: Set<string>
-  onToggleSelect: (path: string) => void
+  /** `extend` is shift held: take every row between the last one clicked and this. */
+  onToggleSelect: (path: string, extend: boolean) => void
   onToggleAll: () => void
   /** Leave `mode` out to repair in the file's own mode. */
   onRepair: (paths: string[], mode?: RepairMode) => void
@@ -311,8 +313,9 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
               <input
                 type="checkbox"
                 checked={props.selected.has(path)}
-                onChange={() => props.onToggleSelect(path)}
+                onChange={(event) => props.onToggleSelect(path, shiftHeld(event))}
                 aria-label={`Select ${result.file.fileName}`}
+                title="Shift-click to select every row between this one and the last one you clicked"
               />
               <span>
                 <span className={`badge ${status.tone}`} title={status.hint}>

@@ -719,7 +719,7 @@ export function installPreviewBridge(): void {
       },
       cancel: async (): Promise<void> => undefined,
       cancelAll: async (): Promise<string[]> => [],
-      clearFinished: async (): Promise<void> => undefined,
+      clearFinished: async (_ids?: readonly string[]): Promise<void> => undefined,
       clearQueued: async (): Promise<void> => undefined,
       /**
        * The same answer the real queue gives: the new order of what is

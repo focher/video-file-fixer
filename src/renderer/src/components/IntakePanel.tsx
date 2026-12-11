@@ -24,6 +24,7 @@ import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
 import { useColumns } from '../columns.js'
 import MenuButton from './MenuButton.js'
 import SortHeader from './SortHeader.js'
+import { shiftHeld } from '../shift.js'
 import {
   CheckIcon,
   FolderIcon,
@@ -116,7 +117,8 @@ export default function IntakePanel({
   identifying?: string
   onHideDismissed: (hide: boolean) => void
   onSort: (key: IntakeSortKey) => void
-  onToggleSelect: (id: string) => void
+  /** `extend` is shift held: take every row between the last one clicked and this. */
+  onToggleSelect: (id: string, extend: boolean) => void
   onToggleAll: () => void
   onClearSelection: () => void
   onPoll: () => void
@@ -342,8 +344,9 @@ export default function IntakePanel({
                   <input
                     type="checkbox"
                     checked={selected.has(item.id)}
-                    onChange={() => onToggleSelect(item.id)}
+                    onChange={(event) => onToggleSelect(item.id, shiftHeld(event))}
                     aria-label={`Select ${item.fileName}`}
+                    title="Shift-click to select every row between this one and the last one you clicked"
                   />
                   <span>
                     <span

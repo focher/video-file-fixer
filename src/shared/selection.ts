@@ -58,3 +58,67 @@ export function actionableSelection(
   }
   return { paths: onScreen, hidden }
 }
+
+/**
+ * Where the next shift-click measures from, and what it produced.
+ *
+ * `anchor` is deliberately not always the row just clicked — see
+ * `selectThrough`.
+ */
+export interface SelectionChange<T> {
+  /** The new selection, as a fresh set. The one passed in is not touched. */
+  selected: Set<T>
+  anchor: T
+}
+
+/**
+ * One click on a row's tick box, with or without shift held.
+ *
+ * A list of four hundred files where every row is ticked one at a time is a
+ * list nobody uses the ticks on. Holding shift takes everything between the
+ * last row clicked and this one, the way a file manager has since before any
+ * of this.
+ *
+ * Three decisions worth saying out loud.
+ *
+ * **The run takes the state the clicked row is moving to.** Shift-clicking an
+ * unticked row ticks the whole run; shift-clicking a ticked one unticks it.
+ * Always ticking would leave no way to undo a run of three hundred except by
+ * hand.
+ *
+ * **The anchor stays put while the run is extended.** Shift-click further
+ * down, then further down again, and the run grows from where it began rather
+ * than from wherever the last shift-click landed. Only a plain click moves the
+ * anchor.
+ *
+ * **`order` is the order on screen**, filters and sorting included: "the ones
+ * in between" means in between as the person sees them, not in some underlying
+ * order they have no view of. An anchor a filter has since hidden is no longer
+ * somewhere to measure from, so the shift is ignored rather than guessed at.
+ */
+export function selectThrough<T>(
+  order: readonly T[],
+  selected: ReadonlySet<T>,
+  anchor: T | undefined,
+  clicked: T,
+  extend: boolean
+): SelectionChange<T> {
+  const next = new Set(selected)
+
+  if (extend && anchor !== undefined) {
+    const from = order.indexOf(anchor)
+    const to = order.indexOf(clicked)
+    if (from !== -1 && to !== -1) {
+      const ticking = !selected.has(clicked)
+      for (let index = Math.min(from, to); index <= Math.max(from, to); index++) {
+        if (ticking) next.add(order[index])
+        else next.delete(order[index])
+      }
+      return { selected: next, anchor }
+    }
+  }
+
+  if (next.has(clicked)) next.delete(clicked)
+  else next.add(clicked)
+  return { selected: next, anchor: clicked }
+}

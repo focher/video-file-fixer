@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { actionableSelection, pruneSelection } from '@shared/selection.js'
+import { actionableSelection, pruneSelection, selectThrough } from '@shared/selection.js'
 
 const a1 = { v: 'a1' }
 const a2 = { v: 'a2' }
@@ -65,5 +65,80 @@ describe('actionableSelection', () => {
 
   it('is empty for an empty selection', () => {
     expect(actionableSelection(new Set(), ['a', 'b'], inLibrary)).toEqual({ paths: [], hidden: 0 })
+  })
+})
+
+describe('selectThrough', () => {
+  const rows = ['a', 'b', 'c', 'd', 'e']
+
+  /** One click, written the way the panel writes it: state in, state out. */
+  function click(
+    selected: readonly string[],
+    anchor: string | undefined,
+    on: string,
+    shift = false,
+    order: readonly string[] = rows
+  ): { selected: string[]; anchor: string } {
+    const change = selectThrough(order, new Set(selected), anchor, on, shift)
+    return { selected: [...change.selected], anchor: change.anchor }
+  }
+
+  it('ticks one row, and sets it as where a run would start', () => {
+    expect(click([], undefined, 'b')).toEqual({ selected: ['b'], anchor: 'b' })
+  })
+
+  it('unticks a row that was already ticked', () => {
+    expect(click(['a', 'b'], 'a', 'b')).toEqual({ selected: ['a'], anchor: 'b' })
+  })
+
+  it('takes everything between the anchor and the row shift-clicked', () => {
+    expect(click(['b'], 'b', 'd', true).selected).toEqual(['b', 'c', 'd'])
+  })
+
+  it('takes the run upwards too', () => {
+    expect(click(['d'], 'd', 'b', true).selected.sort()).toEqual(['b', 'c', 'd'])
+  })
+
+  it('keeps the anchor where it was, so the next shift-click grows the same run', () => {
+    const first = click([], undefined, 'b')
+    const second = click(first.selected, first.anchor, 'c', true)
+    expect(second).toEqual({ selected: ['b', 'c'], anchor: 'b' })
+    const third = click(second.selected, second.anchor, 'e', true)
+    expect(third.selected).toEqual(['b', 'c', 'd', 'e'])
+    expect(third.anchor).toBe('b')
+  })
+
+  it('unticks the whole run when the row shift-clicked was ticked', () => {
+    // Otherwise a run of three hundred could only be undone by hand.
+    const all = click(['a', 'b', 'c', 'd', 'e'], 'a', 'd', true)
+    expect(all.selected).toEqual(['e'])
+  })
+
+  it('leaves rows outside the run alone', () => {
+    expect(click(['a', 'e'], 'b', 'c', true).selected.sort()).toEqual(['a', 'b', 'c', 'e'])
+  })
+
+  it('is an ordinary tick when shift is held with nothing to measure from', () => {
+    expect(click(['a'], undefined, 'c', true)).toEqual({ selected: ['a', 'c'], anchor: 'c' })
+  })
+
+  it('is an ordinary tick when a filter has hidden the anchor', () => {
+    // The anchor is not on screen, so there is no run anybody can see.
+    expect(click([], 'b', 'd', true, ['a', 'c', 'd'])).toEqual({ selected: ['d'], anchor: 'd' })
+  })
+
+  it('reads the run in the order on screen, not the order underneath', () => {
+    const upside = ['e', 'd', 'c', 'b', 'a']
+    expect(click(['e'], 'e', 'c', true, upside).selected).toEqual(['e', 'd', 'c'])
+  })
+
+  it('handles the anchor and the row being the same', () => {
+    expect(click(['b'], 'b', 'b', true)).toEqual({ selected: [], anchor: 'b' })
+  })
+
+  it('never touches the set it was given', () => {
+    const before = new Set(['a'])
+    selectThrough(rows, before, 'a', 'c', true)
+    expect([...before]).toEqual(['a'])
   })
 })

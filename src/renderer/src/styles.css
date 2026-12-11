@@ -270,15 +270,15 @@ code {
 }
 
 /*
- * The library scrolls its list and nothing else.
+ * A list tab scrolls its list and nothing else.
  *
- * The tiles, the search box and the filter chips are how the list is steered,
- * and scrolling them off the top to reach the four hundredth row means
- * scrolling back up to change anything. On that tab `.content` stops scrolling
- * and hands the job to `.results`, which also gives the table's column header
- * a scroll box to stick to. The queue does the same, so its counts and buttons
- * stay in view over a long list. Every other tab is a page, and still scrolls
- * as one.
+ * The buttons above a list are how the list is worked — Clear selection,
+ * Bulk, Check now, Clear finished, and in the library the tiles, the search
+ * box and the filter chips. Scrolling them off the top to reach the four
+ * hundredth row means scrolling back up again to press any of them. So on the
+ * library, the queue and the arrivals `.content` stops scrolling and hands the
+ * job to `.results`, which also gives the table's column header a scroll box
+ * to stick to. Settings is a page, and still scrolls as one.
  */
 .content.split {
   overflow: hidden;
@@ -2489,11 +2489,13 @@ button.expander:hover:not(:disabled) {
 
 .job {
   display: grid;
-  /* The third column carries "621ms · 1024 MB/s · 356x realtime", which is
-     wider than a bare duration ever was. The last holds up to two 28px icons:
-     a waiting repair can be dragged elsewhere, or stopped. */
+  /* A tick box, then the state. The fourth column carries "621ms · 1024 MB/s
+     · 356x realtime", which is wider than a bare duration ever was. The last
+     holds up to two 28px icons: a waiting repair can be dragged elsewhere, or
+     stopped. */
   grid-template-columns:
-    var(--col-0, 84px) var(--col-1, minmax(0, 1fr)) var(--col-2, 225px) var(--col-3, 62px);
+    var(--col-0, 24px) var(--col-1, 84px) var(--col-2, minmax(0, 1fr)) var(--col-3, 225px)
+    var(--col-4, 62px);
   gap: 12px;
   align-items: center;
   padding: 6px 12px;
@@ -3400,13 +3402,15 @@ button.expander:hover:not(:disabled) {
 }
 
 /* Scrolls under the toolbar, but a short queue keeps its own height rather
-   than stretching an empty box to the bottom of the window. */
-.queue-toolbar ~ .results {
+   than stretching an empty box to the bottom of the window. The arrivals list
+   sits under a toolbar of its own and reads the same way. */
+.queue-toolbar ~ .results,
+.results.arrivals {
   flex-grow: 0;
 }
 
 /* The repair's cost, beside its row: never wider than its column. */
-.job > span:nth-child(3) {
+.job > span:nth-child(4) {
   justify-self: end;
   text-align: right;
   overflow: hidden;
@@ -3415,7 +3419,7 @@ button.expander:hover:not(:disabled) {
 
 @media (max-width: 1120px) {
   .job {
-    grid-template-columns: 84px 1fr 170px 62px;
+    grid-template-columns: 22px 84px 1fr 170px 62px;
   }
 }
 

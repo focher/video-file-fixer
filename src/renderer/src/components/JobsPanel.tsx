@@ -6,6 +6,8 @@ import type { CopyBackReport } from '@shared/plex/runner.js'
 import { PHASE_LABEL, diagnoseMetrics, formatMs, phase, rankedPhases, summarizeMetrics } from '@shared/metrics.js'
 import { STAGE_DETAIL, describeProgress, stalledSeconds, stepsFor } from '@shared/stages.js'
 import { countCompleted, placeUnder, settledCount, summarizeOutcomes, visibleJobs } from '@shared/jobs.js'
+import { actionableSelection, selectThrough } from '@shared/selection.js'
+import { shiftHeld } from '../shift.js'
 import { CopyIcon, FolderIcon, GripIcon, StopIcon } from './icons.js'
 import { mediaTitle } from '@shared/plex/title.js'
 import { readPref, writePref } from '../prefs.js'
@@ -262,7 +264,8 @@ export default function JobsPanel({
   libraryCounts?: { total: number; passed: number; fixable: number; reencode: number; blocked: number }
   onCancel: (id: string) => void
   onCancelAll: () => void
-  onClear: () => void
+  /** Forget finished repairs: the ones named, or every one of them. */
+  onClear: (ids?: readonly string[]) => void
   /** Drop the repairs that have not started yet. */
   onClearQueue: () => void
   /**
@@ -281,7 +284,12 @@ export default function JobsPanel({
    */
   onSettings?: (patch: Partial<AppSettings>) => void
 }): React.JSX.Element {
-  const columns = useColumns('videofilefixer.columns.queue', 4)
+  /*
+    Five columns since the tick box was added, under a key of its own: the
+    widths are stored by position, so a layout saved when the first column was
+    "State" would otherwise come back as the width of the tick box.
+  */
+  const columns = useColumns('videofilefixer.columns.queue.2', 5)
   const active = jobs.filter((job) => job.state === 'queued' || job.state === 'running')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   // Ticks only while something is running, so an idle queue costs nothing.
@@ -330,6 +338,16 @@ export default function JobsPanel({
       y
     )
   }, [])
+  /*
+   * Which repairs are ticked, and where a shift-click measures from.
+   *
+   * Kept here rather than lifted: the queue is the only thing that acts on
+   * them, and every action they feed is already a prop. The library and the
+   * arrivals list keep theirs in App for the same reason in reverse — the
+   * toolbar that acts on those lives up there.
+   */
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [anchor, setAnchor] = useState<string>()
   const [copied, setCopied] = useState<string>()
   const [saved, setSaved] = useState<string>()
   /** Why a save did not happen, when it did not. */
@@ -338,6 +356,22 @@ export default function JobsPanel({
   // Which outcome group the list is narrowed to, if any. Not a preference:
   // it describes this run, and a run is over by the next time the app opens.
   const [focus, setFocus] = useState<string | undefined>(undefined)
+
+  /*
+   * A repair cleared off the list takes its tick with it.
+   *
+   * Otherwise “3 selected” outlives the three rows, and Bulk reports a
+   * count over nothing. `actionableSelection` would stop it acting on them;
+   * this stops it counting them.
+   */
+  useEffect(() => {
+    setSelected((previous) => {
+      if (previous.size === 0) return previous
+      const present = new Set(jobs.map((job) => job.id))
+      const next = new Set([...previous].filter((id) => present.has(id)))
+      return next.size === previous.size ? previous : next
+    })
+  }, [jobs])
 
   const toggle = (id: string): void =>
     setExpanded((previous) => {
@@ -438,6 +472,86 @@ export default function JobsPanel({
   const settled = settledCount(jobs)
   const focused = outcomes.find((group) => group.key === focus)
   const visible = visibleJobs(jobs, hideCompleted).filter((job) => !focused || focused.matches(job))
+
+  /*
+   * What Bulk acts on: the ticks that are on screen, in the order they are on
+   * screen, exactly as the library decides it. A tick on a row that "Hide
+   * completed" or an outcome filter is covering is still a tick — widen the
+   * list and it is there — but it is not something to act on while nobody
+   * can see it, so it is counted separately instead.
+   */
+  const byId = new Map(jobs.map((job) => [job.id, job]))
+  const { paths: chosenIds, hidden: hiddenTicks } = actionableSelection(
+    selected,
+    visible.map((job) => job.id),
+    (id) => byId.has(id)
+  )
+  const chosen = chosenIds.map((id) => byId.get(id)!)
+  const stoppable = chosen.filter((job) => job.state === 'queued' || job.state === 'running')
+  const clearable = chosen.filter((job) => job.state !== 'queued' && job.state !== 'running')
+  const allSelected = visible.length > 0 && visible.every((job) => selected.has(job.id))
+
+  const clearSelection = (): void => {
+    setSelected(new Set())
+    setAnchor(undefined)
+  }
+
+  /** The buttons that act on what is ticked, which only appear when something is. */
+  const selectionControls =
+    chosen.length === 0 && hiddenTicks === 0 ? null : (
+      <>
+        <span
+          className="muted nowrap selection-count"
+          title={
+            hiddenTicks > 0
+              ? `${chosen.length} ticked in the list below, which is what Bulk acts on. ` +
+                `${hiddenTicks} more ${hiddenTicks === 1 ? 'is' : 'are'} still ticked but covered by ` +
+                '\u201CHide completed\u201D or by the outcome you are looking at.'
+              : 'What Bulk acts on'
+          }
+        >
+          {chosen.length} selected
+          {hiddenTicks > 0 ? <span className="muted"> · {hiddenTicks} hidden</span> : null}
+        </span>
+        <button onClick={clearSelection} title="Untick every row, including any the filters are covering">
+          Clear selection
+        </button>
+        <MenuButton
+          label="Bulk"
+          title="Actions for the ticked repairs"
+          disabledTitle="Tick some repairs to act on them"
+          disabled={chosen.length === 0}
+          items={[
+            {
+              key: 'stop',
+              label: `Stop (${stoppable.length})`,
+              hint: 'Stop these repairs. One already running is left as a repair that was interrupted; one that never started simply goes.',
+              disabled: stoppable.length === 0,
+              disabledHint: 'None of these is waiting or running',
+              onSelect: () => stoppable.forEach((job) => onCancel(job.id))
+            },
+            {
+              key: 'forget',
+              label: `Clear from the list (${clearable.length})`,
+              hint: 'Take these finished repairs off the list. Nothing is undone; only the record goes.',
+              disabled: clearable.length === 0,
+              disabledHint: 'A repair still waiting or running cannot be cleared \u2014 stop it first',
+              onSelect: () => {
+                onClear(clearable.map((job) => job.id))
+                clearSelection()
+              }
+            },
+            {
+              key: 'reports',
+              label: `Copy reports (${chosen.length})`,
+              hint: 'A full report for each of these, on the clipboard',
+              onSelect: () =>
+                void copy('selection', chosen.map(reportFor).join('\n\n' + '='.repeat(72) + '\n\n'))
+            }
+          ]}
+        />
+      </>
+    )
 
   /**
    * The same switch the library has over "Hide passed", and there for the same
@@ -550,6 +664,7 @@ export default function JobsPanel({
             {note.text}
           </span>
         ) : null}
+        {selectionControls}
         {diagnosticsMenu}
         <button
           className="caution"
@@ -559,7 +674,7 @@ export default function JobsPanel({
         >
           Cancel all
         </button>
-        <button onClick={onClear} disabled={finished.length === 0}>
+        <button onClick={() => onClear()} disabled={finished.length === 0}>
           Clear finished
         </button>
         <button
@@ -613,16 +728,38 @@ export default function JobsPanel({
         */}
         <div className="job header">
           <span className="head">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={() => {
+                // Select-all is not a row anybody clicked, so it leaves
+                // nothing for a shift-click to measure from.
+                setAnchor(undefined)
+                setSelected((previous) => {
+                  // The rows on screen, as in the other two lists: ticking
+                  // repairs a filter is covering is not what this box means.
+                  const next = new Set(previous)
+                  if (allSelected) for (const job of visible) next.delete(job.id)
+                  else for (const job of visible) next.add(job.id)
+                  return next
+                })
+              }}
+              aria-label={allSelected ? 'Unselect all repairs' : 'Select all repairs'}
+              title={allSelected ? 'Unselect all' : 'Select all'}
+            />
+            <columns.Grip index={0} label="first" />
+          </span>
+          <span className="head">
             State
-            <columns.Grip index={0} label="State" />
+            <columns.Grip index={1} label="State" />
           </span>
           <span className="head">
             Repair
-            <columns.Grip index={1} label="Repair" />
+            <columns.Grip index={2} label="Repair" />
           </span>
           <span className="head">
             Progress
-            <columns.Grip index={2} label="Progress" />
+            <columns.Grip index={3} label="Progress" />
           </span>
           <span className="head" />
         </div>
@@ -644,6 +781,23 @@ export default function JobsPanel({
                 */
                 data-place={waiting ? place : undefined}
               >
+                <input
+                  type="checkbox"
+                  checked={selected.has(job.id)}
+                  onChange={(event) => {
+                    const change = selectThrough(
+                      visible.map((row) => row.id),
+                      selected,
+                      anchor,
+                      job.id,
+                      shiftHeld(event)
+                    )
+                    setSelected(change.selected)
+                    setAnchor(change.anchor)
+                  }}
+                  aria-label={`Select ${jobTitle(job, resultsByPath.get(job.sourcePath))}`}
+                  title="Shift-click to select every row between this one and the last one you clicked"
+                />
                 {/*
                   "queued" on every waiting row says nothing about which of
                   them is about to start, which is the only thing the order is

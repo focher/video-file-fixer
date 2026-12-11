@@ -1364,7 +1364,7 @@ function buildApi() {
       cancel: async (id: string): Promise<boolean> => runner?.cancel(id) ?? false,
       /** Resolves to the ids dropped before starting, for the window to remove. */
       cancelAll: async (): Promise<string[]> => runner?.cancelAll() ?? [],
-      clearFinished: async (): Promise<void> => runner?.clearFinished(),
+      clearFinished: async (ids?: readonly string[]): Promise<void> => runner?.clearFinished(ids),
       clearQueued: async (): Promise<number> => runner?.clearQueued() ?? 0,
       /**
        * Move a waiting repair to a place in the queue, counting from the front

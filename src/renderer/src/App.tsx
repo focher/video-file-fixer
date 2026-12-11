@@ -46,7 +46,7 @@ import RemoteBrowser from './components/RemoteBrowser.js'
 import JobsPanel from './components/JobsPanel.js'
 import SettingsPanel from './components/SettingsPanel.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
-import { actionableSelection, pruneSelection } from '@shared/selection.js'
+import { actionableSelection, pruneSelection, selectThrough } from '@shared/selection.js'
 import { latestNotes, notesSince, type ReleaseNote } from '@shared/release-notes.js'
 import { formatBytes } from './format.js'
 import { readPref, readText, writePref, writeText } from './prefs.js'
@@ -166,6 +166,15 @@ export default function App(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [scanErrors, setScanErrors] = useState<ScanError[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  /*
+   * The last row ticked by hand, which is what a shift-click measures from.
+   *
+   * Kept beside the selection rather than inside it: it is not part of what is
+   * ticked, it is where the next run would start. Nothing clears it when the
+   * row leaves the list — `selectThrough` finds no anchor on screen and
+   * falls back to an ordinary toggle, which is the right answer anyway.
+   */
+  const [selectAnchor, setSelectAnchor] = useState<string>()
   /** The row whose details are open in the panel beside the list. */
   const [openPath, setOpenPath] = useState<string>()
   /**
@@ -203,6 +212,8 @@ export default function App(): React.JSX.Element {
   const [identifyingArrival, setIdentifyingArrival] = useState<string>()
   /** Which arrivals are ticked, for Bulk to act on. */
   const [selectedArrivals, setSelectedArrivals] = useState<Set<string>>(new Set())
+  /** The arrivals list's own anchor, for the same reason as the library's. */
+  const [arrivalAnchor, setArrivalAnchor] = useState<string>()
   /** Which column the arrivals list is ordered by. */
   const [arrivalSort, setArrivalSort] = useState<IntakeSortState>(readArrivalSort)
   /*
@@ -1273,7 +1284,10 @@ export default function App(): React.JSX.Element {
                   {hiddenSelected > 0 ? <span className="muted"> · {hiddenSelected} hidden</span> : null}
                 </span>
                 <button
-                  onClick={() => setSelected(new Set())}
+                  onClick={() => {
+                    setSelected(new Set())
+                    setSelectAnchor(undefined)
+                  }}
                   disabled={selected.size === 0}
                   title="Unselect every file, including any a filter is hiding"
                 >
@@ -1379,11 +1393,15 @@ export default function App(): React.JSX.Element {
       </div>
 
       {/*
-        The library keeps a header of its own: the tiles, the search box and the
-        filter chips stay put while only the file list scrolls. The queue does
-        the same with its toolbar. Every other tab scrolls as one page.
+        Every tab that is a list scrolls its list and nothing else, so the
+        buttons that act on the list — Clear selection, Bulk, Check now,
+        Clear finished — are always where they were. The library keeps its
+        tiles, search box and filter chips up there too. Settings is a page and
+        still scrolls as one.
       */}
-      <div className={`content${tab === 'library' || tab === 'jobs' ? ' split' : ''}`}>
+      <div
+        className={`content${tab === 'library' || tab === 'jobs' || tab === 'intake' ? ' split' : ''}`}
+      >
         {environment && !environment.ready ? (
           <div className="banner error">
             <strong>FFmpeg not available.</strong> {environment.problem}
@@ -1566,15 +1584,24 @@ export default function App(): React.JSX.Element {
                     results={visibleResults}
                     jobs={jobsByPath}
                     selected={selected}
-                    onToggleSelect={(path) =>
-                      setSelected((previous) => {
-                        const next = new Set(previous)
-                        if (next.has(path)) next.delete(path)
-                        else next.add(path)
-                        return next
-                      })
-                    }
-                    onToggleAll={() =>
+                    onToggleSelect={(path, extend) => {
+                      // Against the rows on screen, in the order they are on
+                      // screen: "the ones in between" has to mean in between
+                      // as the list is drawn, filters and sort included.
+                      const change = selectThrough(
+                        visibleResults.map((entry) => entry.file.path),
+                        selected,
+                        selectAnchor,
+                        path,
+                        extend
+                      )
+                      setSelected(change.selected)
+                      setSelectAnchor(change.anchor)
+                    }}
+                    onToggleAll={() => {
+                      // Select-all is not a row anybody clicked, so it leaves
+                      // nothing for a shift-click to measure from.
+                      setSelectAnchor(undefined)
                       setSelected((previous) => {
                         // Acts on the rows actually on screen: selecting files a
                         // filter is hiding is not what the header checkbox means.
@@ -1584,7 +1611,7 @@ export default function App(): React.JSX.Element {
                         else for (const path of visible) next.add(path)
                         return next
                       })
-                    }
+                    }}
                     overrides={overrides}
                     defaultMode={settings.defaultMode}
                     settings={settings}
@@ -1686,10 +1713,19 @@ export default function App(): React.JSX.Element {
                 setJobs((previous) => previous.filter((job) => !dropped.has(job.id)))
               })()
             }}
-            onClear={() => {
-              void window.videofilefixer.jobs.clearFinished()
+            onClear={(ids) => {
+              void window.videofilefixer.jobs.clearFinished(ids)
+              // Mirrored here rather than re-fetched, as with the queue:
+              // removing a job sends no update event. The same rule the runner
+              // applies — only the finished ones named actually go.
+              const named = ids ? new Set(ids) : undefined
               setJobs((previous) =>
-                previous.filter((job) => job.state === 'queued' || job.state === 'running')
+                previous.filter(
+                  (job) =>
+                    job.state === 'queued' ||
+                    job.state === 'running' ||
+                    (named !== undefined && !named.has(job.id))
+                )
               )
             }}
             onClearQueue={() => {
@@ -1747,22 +1783,29 @@ export default function App(): React.JSX.Element {
             onReveal={(path) => void window.videofilefixer.shell.reveal(path)}
             identifying={identifyingArrival}
             selected={selectedArrivals}
-            onClearSelection={() => setSelectedArrivals(new Set())}
+            onClearSelection={() => {
+              setSelectedArrivals(new Set())
+              setArrivalAnchor(undefined)
+            }}
             canLookUp={canLookUpArrivals}
             lookUpHint={
               canLookUpArrivals
                 ? 'Look up metadata'
                 : 'Add a themoviedb.org key under Settings → Metadata, or set up Radarr or Sonarr under Services'
             }
-            onToggleSelect={(id) =>
-              setSelectedArrivals((previous) => {
-                const next = new Set(previous)
-                if (next.has(id)) next.delete(id)
-                else next.add(id)
-                return next
-              })
-            }
-            onToggleAll={() =>
+            onToggleSelect={(id, extend) => {
+              const change = selectThrough(
+                visibleArrivals.map((item) => item.id),
+                selectedArrivals,
+                arrivalAnchor,
+                id,
+                extend
+              )
+              setSelectedArrivals(change.selected)
+              setArrivalAnchor(change.anchor)
+            }}
+            onToggleAll={() => {
+              setArrivalAnchor(undefined)
               setSelectedArrivals((previous) =>
                 // Every visible row ticked means the box is a clear-all;
                 // anything else means select the lot, which is what a
@@ -1773,7 +1816,7 @@ export default function App(): React.JSX.Element {
                   ? new Set()
                   : new Set(visibleArrivals.map((item) => item.id))
               )
-            }
+            }}
             onIdentify={(id) => void identifyArrival(id)}
             onLookUp={(id) => void window.videofilefixer.intake.lookUp(id)}
             onProcess={(id) => void window.videofilefixer.intake.process(id)}

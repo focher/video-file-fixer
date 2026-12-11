@@ -393,8 +393,19 @@ export class RepairRunner {
     return removed
   }
 
-  clearFinished(): void {
+  /**
+   * Forget finished repairs.
+   *
+   * With `ids`, only those, and only the finished among them: a repair still
+   * waiting or running is the one thing in this list that is not a record of
+   * something that already happened, and dropping it silently would leave
+   * whatever queued it waiting for a message that never comes. Stopping it is
+   * what `cancel` is for, and that says so properly.
+   */
+  clearFinished(ids?: readonly string[]): void {
+    const only = ids === undefined ? undefined : new Set(ids)
     for (const [id, job] of this.jobs) {
+      if (only && !only.has(id)) continue
       if (isFinished(job.state)) this.jobs.delete(id)
     }
   }

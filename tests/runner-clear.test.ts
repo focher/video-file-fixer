@@ -239,4 +239,30 @@ describe('clearFinished', () => {
 
     instance.cancelAll()
   })
+
+  it('forgets only the finished ones it was handed', async () => {
+    // What Bulk does with a few rows ticked: the rest of the record stays.
+    const { instance } = await runner()
+    const first = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'report' })
+    const second = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'report' })
+    const third = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'report' })
+    await settle(150)
+
+    instance.clearFinished([first.id, third.id])
+    expect(instance.list().map((job) => job.id)).toEqual([second.id])
+
+    instance.cancelAll()
+  })
+
+  it('will not quietly drop a repair that has not finished', async () => {
+    // Removing one without saying how it ended is what left an arrival stuck
+    // on \u201CConverting\u201D for good. Stopping it is what says so.
+    const { instance } = await runner()
+    const waiting = instance.enqueue({ result, settings: DEFAULT_SETTINGS, mode: 'safe-remux' })
+
+    instance.clearFinished([waiting.id])
+    expect(instance.list().map((job) => job.id)).toContain(waiting.id)
+
+    instance.cancelAll()
+  })
 })
