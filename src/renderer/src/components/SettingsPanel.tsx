@@ -1858,24 +1858,11 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
         </div>
       </Field>
 
-      <Field label="Film names">
-        <input
-          type="text"
-          value={settings.intakeMovieTemplate}
-          onChange={(event) => set({ intakeMovieTemplate: event.target.value })}
-        />
-      </Field>
-
-      <Field
-        label="Episode names"
-        hint="The same fields the Output patterns use. A file whose pattern cannot be filled in is held rather than filed under a name nobody can read."
-      >
-        <input
-          type="text"
-          value={settings.intakeEpisodeTemplate}
-          onChange={(event) => set({ intakeEpisodeTemplate: event.target.value })}
-        />
-      </Field>
+      <p className="section-hint">
+        Arrivals are named by the patterns under <strong>Output</strong>, the same ones a repair uses — so a
+        file is called the same thing however it reached the library. A file whose pattern cannot be filled in
+        is held rather than filed under a name nobody can read.
+      </p>
 
       <Field
         label="Conversion"

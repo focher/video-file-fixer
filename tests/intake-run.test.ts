@@ -91,6 +91,11 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     intakeMoviesRoot: movies,
     intakeSeriesRoot: series,
     intakeQuietSeconds: 0,
+    // Plex's own spelling, named here rather than taken from the defaults:
+    // these tests are about where a file lands, not about which pattern
+    // ships, and the two should not be able to break each other.
+    movieTemplate: '{title} ({year})',
+    episodeTemplate: '{show} - S{season}E{episode} - {title}',
     intakeTakeUnclaimed: true,
     radarrUrl: 'http://radarr.test',
     radarrApiKey: 'key',
@@ -191,6 +196,26 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     // Nothing is left behind in the staging folder.
     const leftovers = await readdir(join(movies, '.videofilefixer-intake')).catch(() => [])
     expect(leftovers).toEqual([])
+  }, 180_000)
+
+  /*
+   * There were two sets of naming patterns until 0.7.6 — one under Output for
+   * repairs, one under Watch folders for arrivals — so the same film could be
+   * called two different things depending on which door it came in through.
+   * There is one now, and this is the test that says which.
+   */
+  it('names an arrival with the Output pattern, not one of its own', async () => {
+    const folder = join(watch, 'Dune.2021.1080p.BluRay.x264-GROUP')
+    await arrive(folder, 'dune.2021.mkv')
+
+    const kit = harness(
+      settings({ movieTemplate: '{title} [{year}]' }),
+      radarrSaysReady(folder, { id: 7, title: 'Dune', year: 2021, tmdbId: 438631, releaseDate: '2021-09-15' })
+    )
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(movies, 'Dune [2021]', 'Dune [2021].m4v'))
   }, 180_000)
 
   it('files an episode under its series and season', async () => {

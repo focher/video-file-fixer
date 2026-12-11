@@ -22,7 +22,7 @@
 
 import type { RepairHost } from '../host.js'
 import type { AnalysisResult, AppSettings, Job, MetadataEdit, RepairMode } from '../types.js'
-import { explainProblem, nameFor } from '../plex/naming.js'
+import { adviseProblem, explainProblem, nameFor } from '../plex/naming.js'
 import type { HttpReply, HttpRequest, MetadataMatch, MetadataQuery } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
 import { newId } from '../ids.js'
@@ -93,8 +93,16 @@ export interface IntakeDeps {
   now?: () => number
 }
 
-/** What the conversion is told to produce, whatever the library settings say. */
-function conversionSettings(settings: AppSettings, into: string): AppSettings {
+/**
+ * What the conversion is told to produce, whatever the library settings say.
+ *
+ * `template` is the one pattern that names this file, settled by the caller
+ * from what the file turned out to be. Both template fields are set to it on
+ * purpose: `resolveOutput` picks between them by reading the name the
+ * download arrived under, and that is a second opinion this far down the
+ * line — the match already said whether this is a film or an episode.
+ */
+function conversionSettings(settings: AppSettings, into: string, template: string): AppSettings {
   return {
     ...settings,
     // Into the staging folder, flat: `scanRoot` is left unset on purpose, so
@@ -108,9 +116,8 @@ function conversionSettings(settings: AppSettings, into: string): AppSettings {
     remuxMkvToMp4: true,
     // The source is left exactly where it is, so there is nothing to back up.
     keepBackups: false,
-    // Named by the intake's own patterns, which ship filled in.
-    movieTemplate: settings.intakeMovieTemplate,
-    episodeTemplate: settings.intakeEpisodeTemplate
+    movieTemplate: template,
+    episodeTemplate: template
   }
 }
 
@@ -496,7 +503,7 @@ export class IntakeRun {
       tags,
       sourceStem: host.paths.basename(item.fileName, host.paths.extname(item.fileName)),
       roots: { movies: settings.intakeMoviesRoot, series: settings.intakeSeriesRoot },
-      templates: { movie: settings.intakeMovieTemplate, episode: settings.intakeEpisodeTemplate },
+      templates: { movie: settings.movieTemplate, episode: settings.episodeTemplate },
       isEpisode: isEpisodeMatch(match),
       seriesYear: match.year,
       join: host.paths.join,
@@ -548,7 +555,16 @@ export class IntakeRun {
         : edits
 
     const tags = withHd.tags ?? {}
-    const convertWith = conversionSettings(settings, staging)
+
+    /*
+     * Which of the two patterns names this file was settled before anything
+     * was written — by the placement for an automatic arrival, by `process`
+     * for one somebody asked for — and it is handed down rather than worked
+     * out again here. Both callers refuse a file whose pattern will not fill
+     * in, so by this point there is a name.
+     */
+    const template = isEpisode ? settings.episodeTemplate : settings.movieTemplate
+    const convertWith = conversionSettings(settings, staging, template)
     const result = analyzeFile(probed, convertWith, withHd)
 
     /*
@@ -989,16 +1005,12 @@ export class IntakeRun {
     }
 
     const isEpisode = looksLikeEpisodeTags(tags)
-    const template = isEpisode ? settings.intakeEpisodeTemplate : settings.intakeMovieTemplate
+    const template = isEpisode ? settings.episodeTemplate : settings.movieTemplate
     const sourceStem = host.paths.basename(item.fileName, host.paths.extname(item.fileName))
     const named = nameFor(template, tags, sourceStem)
     if (named.problem) {
       this.put(
-        noted(
-          item,
-          'warn',
-          `It cannot be named yet: ${explainProblem(named.problem)} Open Identify and fill in what is missing.`
-        )
+        noted(item, 'warn', `It cannot be named yet: ${explainProblem(named.problem)} ${adviseProblem(named.problem)}`)
       )
       this.publish()
       return

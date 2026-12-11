@@ -661,6 +661,14 @@ export interface AppSettings {
    * the two alone, which is the only answer that never renames anything.
    */
   mp4Extension: 'keep' | 'mp4' | 'm4v'
+  /**
+   * The naming patterns, used by every repair and by the intake alike.
+   *
+   * There was a second pair for arrivals until 0.7.6, which meant a file
+   * could be named one way coming out of a watch folder and another way when
+   * the same rule was run against it in the library. One pattern is one
+   * answer: what the Output section says is what every file is called.
+   */
   movieTemplate: string
   episodeTemplate: string
 
@@ -930,17 +938,6 @@ export interface AppSettings {
    * GPU time per file at three in the morning.
    */
   intakeMode: RepairMode
-  /**
-   * How placed files are named.
-   *
-   * Separate from the repair templates, which default to empty — "do not
-   * rename anything" is the right default for a library somebody already
-   * organised, and the wrong one for a file arriving as
-   * `the.movie.2019.1080p.x264-GROUP`. Naming is half of what an intake is
-   * for, so these ship filled in.
-   */
-  intakeMovieTemplate: string
-  intakeEpisodeTemplate: string
 }
 
 /**

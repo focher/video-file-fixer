@@ -235,6 +235,21 @@ export function nameFor(
 }
 
 /** The problem in the user's words, for Settings and for a job's log. */
+/**
+ * What to do about a naming problem, which is not always the same thing.
+ *
+ * Two different complaints wear the same shape. A pattern that is missing,
+ * that has no fields in it, or that names a field which does not exist is a
+ * question about the settings, and no amount of looking the film up will
+ * answer it. A field with nothing behind it is a question about this one
+ * file, which is exactly what Identify is for.
+ */
+export function adviseProblem(problem: NamingProblem): string {
+  return problem.kind === 'empty'
+    ? 'Open Identify and fill in what is missing.'
+    : 'Set a naming pattern under Settings \u2192 Output \u2014 it names arrivals as well as repairs.'
+}
+
 export function explainProblem(problem: NamingProblem): string {
   switch (problem.kind) {
     case 'no-template':

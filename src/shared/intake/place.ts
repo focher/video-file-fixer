@@ -22,7 +22,7 @@
  */
 
 import { nameFor, sanitizeFilename, type NamingProblem } from '../plex/naming.js'
-import { explainProblem } from '../plex/naming.js'
+import { adviseProblem, explainProblem } from '../plex/naming.js'
 import { bareNumber } from '../plex/metadata.js'
 
 /** The two folders everything is placed under. */
@@ -90,7 +90,8 @@ function refuse(problem: NamingProblem, sourceStem: string): Placement {
     kind: 'problem',
     why:
       `${explainProblem(problem)} ` +
-      `Nothing is placed under a name that could not be worked out, so “${sourceStem}” is being held instead.`
+      `Nothing is placed under a name that could not be worked out, so “${sourceStem}” is being held instead. ` +
+      adviseProblem(problem)
   }
 }
 

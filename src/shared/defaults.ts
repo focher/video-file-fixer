@@ -178,11 +178,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   intakePollSeconds: 30,
   intakeQuietSeconds: 60,
   intakeTakeUnclaimed: true,
-  intakeMode: 'safe-remux',
-  // The two patterns Plex asks for, which is what an arrival needs and what
-  // the repair templates deliberately do not default to.
-  intakeMovieTemplate: '{title} ({year})',
-  intakeEpisodeTemplate: '{show} - S{season}E{episode} - {title}'
+  intakeMode: 'safe-remux'
 }
 
 /** Merge persisted settings over the defaults, dropping unknown keys. */
@@ -212,6 +208,27 @@ export function withDefaults(partial: Partial<AppSettings> | undefined | null): 
   const beforeTheSplit = (partial as { filenameTemplate?: unknown }).filenameTemplate
   if (typeof beforeTheSplit === 'string' && beforeTheSplit !== '' && merged.movieTemplate === '') {
     merged.movieTemplate = beforeTheSplit
+  }
+
+  /*
+   * Up to 0.7.5 arrivals were named by a second pair of patterns, set under
+   * Watch folders. They are gone: one pattern names every file, wherever it
+   * reached the library from.
+   *
+   * A pattern somebody typed into those boxes is carried over rather than
+   * dropped — but only onto an Output pattern that was never saved, which is
+   * the test for "they left this at whatever shipped". An Output pattern they
+   * set themselves outranks it, and so does one they deliberately cleared,
+   * because an empty pattern is the real answer "leave names alone" and not
+   * an absence.
+   */
+  const intakeMovie = (partial as { intakeMovieTemplate?: unknown }).intakeMovieTemplate
+  if (typeof intakeMovie === 'string' && intakeMovie !== '' && partial.movieTemplate === undefined) {
+    merged.movieTemplate = intakeMovie
+  }
+  const intakeEpisode = (partial as { intakeEpisodeTemplate?: unknown }).intakeEpisodeTemplate
+  if (typeof intakeEpisode === 'string' && intakeEpisode !== '' && partial.episodeTemplate === undefined) {
+    merged.episodeTemplate = intakeEpisode
   }
 
   return merged

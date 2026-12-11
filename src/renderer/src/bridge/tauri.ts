@@ -353,8 +353,10 @@ function signatureOf(settings: AppSettings): string {
     settings.intakeQuietSeconds,
     settings.intakeTakeUnclaimed,
     settings.intakeMode,
-    settings.intakeMovieTemplate,
-    settings.intakeEpisodeTemplate,
+    // Arrivals are named by the Output patterns, so a change to one of those
+    // changes what the next round writes.
+    settings.movieTemplate,
+    settings.episodeTemplate,
     settings.radarrUrl,
     settings.radarrApiKey,
     settings.sonarrUrl,

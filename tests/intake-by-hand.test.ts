@@ -135,6 +135,11 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     intakeSeriesRoot: series,
     intakeHoldFolder: hold,
     intakeQuietSeconds: 0,
+    // Plex's own spelling, named here rather than taken from the defaults:
+    // these tests are about where a file lands, not about which pattern
+    // ships, and the two should not be able to break each other.
+    movieTemplate: '{title} ({year})',
+    episodeTemplate: '{show} - S{season}E{episode} - {title}',
     intakeTakeUnclaimed: true,
     ...patch
   }
