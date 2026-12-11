@@ -167,14 +167,38 @@ describe('a file that only needs a new name', () => {
     expect(job.state).toBe('skipped')
   })
 
-  it('is skipped when the output goes somewhere else, because that asks for a second file', async () => {
-    for (const placement of ['sibling', 'output-dir'] as const) {
-      const result = await ready(`${placement}.The.Thing.1982.mp4`, { title: 'The Thing', date: '1982-06-25' })
-      const job = await run(result, inPlace({ outputPlacement: placement, outputDirectory: dir }))
+  /*
+   * This used to be skipped, on the grounds that writing beside the original
+   * or into an output folder is a request for a *second* file and a rename
+   * does not produce one. True as far as it goes, and it meant a naming
+   * pattern did nothing at all for anybody who writes repairs anywhere but
+   * over the original.
+   *
+   * There is no second file either way. `outputPlacement` says where
+   * repaired bytes go; a rename writes none, so the file is renamed where it
+   * already lies, in its own folder, under its own pattern.
+   */
+  it('renames where the file lies, wherever repaired files are written', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'videofilefixer-out-'))
+    try {
+      // A title each, so the second rename is not answering the first one's
+      // name and quietly being numbered apart from it.
+      for (const [placement, title, year] of [
+        ['sibling', 'The Thing', '1982-06-25'],
+        ['output-dir', 'The Fog', '1980-02-01']
+      ] as const) {
+        const result = await ready(`${placement}.raw.mp4`, { title, date: year })
+        const before = await stat(result.file.path)
+        const job = await run(result, inPlace({ outputPlacement: placement, outputDirectory: elsewhere }))
 
-      expect(job.state).toBe('skipped')
-      // And the file is where it was.
-      expect((await stat(result.file.path)).isFile()).toBe(true)
+        expect(job.state, placement).toBe('done')
+        // Beside where it was, not in the output folder, and not suffixed.
+        expect(job.outputPath, placement).toBe(join(dir, `${title} (${year.slice(0, 4)}).mp4`))
+        expect((await stat(job.outputPath)).ino, placement).toBe(before.ino)
+        expect(existsSync(result.file.path), placement).toBe(false)
+      }
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true })
     }
   })
 

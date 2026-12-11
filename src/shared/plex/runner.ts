@@ -631,14 +631,28 @@ export class RepairRunner {
     // then sees the title a lookup set in this very job, not the one it is
     // replacing.
     const tags = { ...tagsOf(result.file), ...(result.plan.metadataTags ?? {}) }
+    /*
+     * A rename is not a repair output.
+     *
+     * `outputPlacement` says where repaired *bytes* go — beside the original,
+     * or in a folder of their own, so the file you had is left as it was. A
+     * file whose only fault is its name has no bytes to write and makes no
+     * second file, so there is nothing for the setting to place. Resolving it
+     * the usual way would aim the rename into the output folder, which would
+     * turn renaming a file into moving a film across a disk.
+     */
+    /** Nothing about the file itself needs doing, so a new name is all a job could be. */
+    const nameOnly = result.plan.strategy === 'none'
     const { path: outputPath, problem: namingProblem } = resolveOutput(
       result.file.path,
       result.plan.targetContainer,
-      settings,
+      nameOnly ? { ...settings, outputPlacement: 'in-place' } : settings,
       this.host,
       scanRoot,
       tags
     )
+    /** The whole job is a new name: nothing is read, copied or rewritten. */
+    const renameOnly = nameOnly && outputPath !== result.file.path
 
     const base: Job = {
       id,
@@ -659,10 +673,7 @@ export class RepairRunner {
         {
           at: Date.now(),
           level: 'info',
-          text:
-            result.plan.strategy === 'none' && onlyTheName(settings, result.file.path, outputPath)
-              ? 'Queued a rename'
-              : `Queued ${describeStrategy(result.plan.strategy)}`,
+          text: renameOnly ? 'Queued a rename' : `Queued ${describeStrategy(result.plan.strategy)}`,
           detail:
             `source     ${result.file.path}\n` +
             `target     ${outputPath}\n` +
@@ -742,7 +753,7 @@ export class RepairRunner {
       // once a naming pattern is set. That is a rename and nothing else — no
       // byte of it changes — so it is worth doing and must not cost what a
       // repair costs.
-      if (!onlyTheName(settings, result.file.path, outputPath)) {
+      if (!renameOnly) {
         const nothing = nothingToDo(result)
         const job: Job = {
           ...base,
@@ -2734,17 +2745,6 @@ function delay(ms: number): Promise<void> {
 }
 
 const BACKUP_LABEL = '.videofilefixer-backups'
-
-/**
- * Whether the only thing a job would change is the file's name.
- *
- * Only ever true for in-place output. Writing beside the original, or into an
- * output folder, is a request for a *second* file — the original stays where
- * it is — and a rename does not produce one.
- */
-function onlyTheName(settings: AppSettings, sourcePath: string, outputPath: string): boolean {
-  return settings.outputPlacement === 'in-place' && outputPath !== sourcePath
-}
 
 /**
  * Why a file with no plan is being put down untouched.

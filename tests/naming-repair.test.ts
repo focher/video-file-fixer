@@ -116,15 +116,34 @@ describe('when it stays quiet', () => {
   })
 
   /*
-   * Writing beside the original, or into another folder, leaves the original
-   * named as it is by design. Offering a rename there would mean copying the
-   * whole film to get it.
+   * It used to say nothing unless repairs replaced their originals, on the
+   * grounds that writing beside the original leaves the original's name
+   * alone and the only way to get the name would be to copy the whole film.
+   *
+   * That was wrong, and wrong in the quietest way: the rename asks for no
+   * strategy, so a file whose name is the only thing wrong is renamed where
+   * it lies and no second file is ever written. Anybody whose repairs go
+   * beside the original or into a folder of their own had the pattern set,
+   * the rule switched on, every file passing, and not one file renamed.
    */
-  it('says nothing when repairs are not replacing their originals', () => {
-    for (const placement of ['sibling', 'output-dir'] as const) {
+  it('speaks wherever repaired files are written, because a rename writes nothing', () => {
+    for (const placement of ['in-place', 'sibling', 'output-dir'] as const) {
       const result = analyzeFile(clean('barry.s01e08.m4v'), settings({ outputPlacement: placement }))
-      expect(result.plan.rename, placement).toBeUndefined()
+      expect(result.plan.rename, placement).toEqual({
+        from: 'barry.s01e08.m4v',
+        to: 'Barry - S1E8 - Know Your Truth.m4v'
+      })
     }
+  })
+
+  /* The suffix exists so a second file does not overwrite the first. A
+     rename makes no second file, so it has no business in the new name. */
+  it('does not put the sibling suffix in the name', () => {
+    const result = analyzeFile(
+      clean('barry.s01e08.m4v'),
+      settings({ outputPlacement: 'sibling', outputSuffix: ' - fixed' })
+    )
+    expect(result.plan.rename?.to).toBe('Barry - S1E8 - Know Your Truth.m4v')
   })
 
   it('can be switched off like any other rule', () => {

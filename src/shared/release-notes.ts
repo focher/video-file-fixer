@@ -47,6 +47,17 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           + 'Output. Anything you had typed into the Watch folders boxes has been carried over to it.'
       },
       {
+        title: 'The naming rule applies wherever repaired files are written',
+        body:
+          'It only ever spoke when repairs were set to replace their originals. Everywhere else \u2014 beside the '
+          + 'original, or in an output folder of its own \u2014 the rule stood down, every file passed, and not '
+          + 'one was renamed, however carefully the pattern was set. The reasoning was that renaming a file '
+          + 'written somewhere else would mean copying the whole film to get the name. It would not: a '
+          + 'rename writes no bytes and makes no second file, so the file is renamed where it already lies, '
+          + 'in its own folder, under its own pattern. Expect a batch of files to turn up as needing a '
+          + 'rename on the next scan \u2014 they always did.'
+      },
+      {
         title: 'A held file says what to do about its name',
         body:
           'Nothing is ever filed under a name that could not be worked out \u2014 that part has not changed. '

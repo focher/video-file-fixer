@@ -16,12 +16,23 @@
  *   - The pattern has to be fillable from what the file says. A file that has
  *     nothing for {title} keeps its name — see `nameFor` — so there is nothing
  *     to report and nothing to offer.
- *   - Repaired files have to be replacing their originals. Writing beside the
- *     original or into another folder leaves the original's name alone by
- *     design; the *new* file gets the pattern's name. Reporting the source as
- *     wrongly named there would be offering a repair that does not rename it,
- *     and the only way to get the name would be a full copy of the film to a
- *     second file, which is not what anybody meant by "rename".
+ *
+ * It used to want a third thing: that repaired files replace their originals.
+ * The reasoning was that writing beside the original, or into a folder of its
+ * own, leaves the original's name alone by design, and that reporting the
+ * source as misnamed would be offering a repair that does not rename it — the
+ * only way to get the name being a full copy of the film to a second file.
+ *
+ * The flaw in that is `rename-to-pattern`, which asks for no strategy. A file
+ * whose name is the only thing wrong is renamed *where it lies*; there is no
+ * second file for `outputPlacement` to have an opinion about, because nothing
+ * is written at all. So the rule stood down for everybody whose repairs go
+ * beside the original or into an output folder: the pattern was set, the
+ * check was switched on, every file passed, and no file was ever renamed.
+ * Where the setting does still matter is a file being rewritten anyway — that
+ * one's repaired copy carries the pattern's name wherever it is written, and
+ * the source keeps its own, which is the same thing that happens to every
+ * other finding when the original is left alone.
  *
  * The extension counts as part of the name. Writing an MP4 as `.m4v` is the
  * same rename by the same rules, and the runner performs it in the same step.
@@ -43,17 +54,15 @@ export const namingMismatch: CheckModule = {
   howItWorks:
     'The pattern under Settings → Output is filled in from what the file says about itself — its title, its ' +
     'series, its season and episode — and the result is compared with the name the file has. It is raised ' +
-    'only when there is a pattern to compare against, when every field in it has something behind it, and ' +
-    'when repaired files are set to replace their originals, which is the one arrangement where a repair ' +
-    'renames the file you already have rather than writing a second one.',
+    'when there is a pattern to compare against and every field in it has something behind it. Where ' +
+    'repaired files are written does not come into it: a rename copies nothing and makes no second file, ' +
+    'so it happens where the file already is.',
   ifDisabled:
     'Files keep whatever names they have, and are reported as having nothing to do. A repair run for some ' +
     'other reason still renames them.',
   raises: ['naming-mismatch'],
 
   run({ file, settings, state }) {
-    if (settings.outputPlacement !== 'in-place') return {}
-
     const tags = tagsOf(file)
     const template = templateFor(
       { movie: settings.movieTemplate, episode: settings.episodeTemplate },
