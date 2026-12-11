@@ -16,6 +16,7 @@ mod host;
 mod locate;
 mod menu;
 mod models;
+mod natural;
 mod net;
 mod process;
 mod settings;

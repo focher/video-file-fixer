@@ -1,5 +1,10 @@
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { compareNames } from '@shared/natural-order.js'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
 
 const sorted = (names: string[]): string[] => [...names].sort(compareNames)
 
@@ -76,5 +81,26 @@ describe('compareNames', () => {
     // A release group's name can be a long run of digits; the collator reads
     // the whole run rather than parsing it into a number.
     expect(compareNames('x9999999999999999991.mkv', 'x9999999999999999992.mkv')).toBeLessThan(0)
+  })
+})
+
+/*
+ * The scanner sorts too, in Rust, and what it reports as it works is the
+ * order a scan reads out. Sorting there bytewise meant the progress ran in a
+ * different order from the list it produced. The Rust side has its own tests;
+ * this is the one that runs in CI, which does not build the app to test it.
+ */
+describe('the scanner, which sorts the same names in Rust', () => {
+  it('orders what it found the way the window will', async () => {
+    const source = await readFile(join(root, 'src-tauri/src/host.rs'), 'utf8')
+    expect(source).toContain('paths.sort_by(|a, b| natural::compare(a, b));')
+    expect(source).not.toContain('paths.sort();')
+  })
+
+  it('still leaves the duplicates next to each other for `dedup`', async () => {
+    const source = await readFile(join(root, 'src-tauri/src/natural.rs'), 'utf8')
+    // Two names that are not the same name must never compare equal, or
+    // `dedup` would be choosing which spelling of a path to keep.
+    expect(source).toContain('.then_with(|| a.cmp(b))')
   })
 })

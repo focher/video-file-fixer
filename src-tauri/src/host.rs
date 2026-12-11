@@ -23,6 +23,7 @@ use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use crate::locate::{locate, locate_dovi_tool, locate_mp4tags, locate_qt_faststart};
+use crate::natural;
 use crate::settings::Store;
 
 /// Directories that never hold library media and cost time to walk.
@@ -514,7 +515,11 @@ pub async fn find_media(
         .into_iter()
         .map(|path| path.to_string_lossy().into_owned())
         .collect();
-    paths.sort();
+    // The same order the window's list uses, so the names a scan reads out as
+    // it works are in the order they end up in. `dedup` still works: two names
+    // compare equal only when they are the same name, so duplicates are still
+    // neighbours.
+    paths.sort_by(|a, b| natural::compare(a, b));
     paths.dedup();
     Ok(paths)
 }
@@ -753,7 +758,7 @@ mod tests {
         let alien: Vec<_> = found.iter().filter(|p| p.contains("Alien")).collect();
         assert_eq!(alien.len(), 1, "a file under two roots is still one file");
         let mut sorted = found.clone();
-        sorted.sort();
+        sorted.sort_by(|a, b| natural::compare(a, b));
         assert_eq!(found, sorted, "results come back sorted");
     }
 }

@@ -2131,11 +2131,76 @@ button.expander:hover:not(:disabled) {
   gap: 7px;
 }
 
+/*
+  The handle. A button, so it takes focus and the arrow keys reach it, but it
+  should read as a grip rather than as another control on a row that already
+  has three. `touch-action` is what stops a touch drag scrolling the panel
+  instead of carrying the condition.
+*/
 .block-grip {
   color: var(--text-faint);
   cursor: grab;
   font-size: 13px;
   line-height: 1;
+  background: none;
+  border: 0;
+  /* Enough room for the focus ring to read as a handle rather than a dot. */
+  padding: 2px 3px;
+  border-radius: 4px;
+  touch-action: none;
+}
+
+.block-grip:active {
+  cursor: grabbing;
+}
+
+/* The condition being carried: faded, so the line showing where it would land
+   is the thing you read. */
+.block-when.lifted {
+  opacity: 0.4;
+}
+
+/*
+  Where a carried block would be inserted. A line in the gap rather than a
+  highlight on a block, because a condition goes *between* two others — a
+  filled block would promise it was taking that one's place.
+*/
+.block-gap {
+  height: 2px;
+  margin: 4px 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/*
+  What is in hand, under the cursor.
+
+  Pointer events draw nothing by themselves — there is no drag image and no
+  drop cursor — and a drag with nothing in hand reads as a drag that is not
+  happening. Offset down and right so it does not sit under the pointer it is
+  following, and transparent to the pointer so it never becomes its own drop
+  target.
+*/
+.block-ghost {
+  position: fixed;
+  z-index: 60;
+  transform: translate(12px, 10px);
+  pointer-events: none;
+  background: var(--bg-raised);
+  border: 1px solid var(--accent-line);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--text);
+  box-shadow: 0 5px 16px rgb(0 0 0 / 0.3);
+}
+
+/* While something is in hand, a press that travels must not also drag a
+   selection across everything it passes over. */
+.blocks.carrying,
+.blocks.carrying * {
+  user-select: none;
 }
 
 .block-subject {
