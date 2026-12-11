@@ -34,6 +34,41 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.4',
+    headline:
+      'Shift-click ticks a whole run of rows, the queue has tick boxes of its own, and the buttons '
+      + 'above a list stay on screen however far down it you are.',
+    changes: [
+      {
+        title: 'Shift-click selects everything in between',
+        body:
+          'Tick one row, hold shift, tick another, and every row between the two goes with them \u2014 '
+          + 'in the library, in Arrivals and in the queue. Shift-clicking a row that is already ticked '
+          + 'unticks the run instead, so a selection of three hundred can be undone as quickly as it was '
+          + 'made, and a further shift-click grows the same run from where it started rather than from '
+          + 'wherever the last one landed. The run is read in the order on screen, filters and sorting '
+          + 'included: what is in between is what looks like it is in between.'
+      },
+      {
+        title: 'The queue has tick boxes',
+        body:
+          'It had none \u2014 every repair had to be stopped one at a time, and the only way to tidy the '
+          + 'list was to clear every finished repair at once. Rows now tick like the other two lists, with '
+          + 'a Bulk menu over them: Stop, Clear from the list, and Copy reports. Clearing only takes '
+          + 'repairs that have finished; one still waiting or running has to be stopped, which tells '
+          + 'whatever queued it how it ended instead of dropping it silently.'
+      },
+      {
+        title: 'The buttons above a list stay put',
+        body:
+          'On Arrivals, Check now, Clear finished, Bulk and the rest scrolled away with the list, so '
+          + 'pressing any of them after reading down the page meant scrolling back up first. The list '
+          + 'scrolls inside itself now, with its buttons and its column headings fixed above it \u2014 '
+          + 'which is what the library and the queue already did.'
+      }
+    ]
+  },
+  {
     version: '0.7.3',
     headline: 'Sorting by name counts, so episode 10 comes after episode 9 rather than after episode 1.',
     changes: [
