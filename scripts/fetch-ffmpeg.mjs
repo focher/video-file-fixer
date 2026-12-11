@@ -43,7 +43,7 @@
  */
 
 import { createWriteStream } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { createGunzip } from 'node:zlib'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -52,6 +52,7 @@ import { pipeline } from 'node:stream/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { assertChecksum, hashingTap } from './lib/checksum.mjs'
+import { unzipInto } from './lib/unzip.mjs'
 import { licenseOf } from './lib/ffmpeg-license.mjs'
 import { ensureQtFaststart } from './lib/qt-faststart.mjs'
 import { ensureMp4Tags } from './lib/mp4tags.mjs'
@@ -184,19 +185,48 @@ async function download(url, destination, { gzip = false, sha256 } = {}) {
   process.stdout.write(`  checksum matches ${sha256.slice(0, 12)}…\n`)
 }
 
+/**
+ * Unpack an archive, without needing a particular tool to be installed.
+ *
+ * Zips are read by Node (`lib/unzip.mjs`). They used to be handed to `tar`,
+ * which reads a zip only when it is bsdtar, falling back to `unzip` — and on
+ * 2026-12-11 the Windows runner had neither: Git Bash puts GNU tar first, and
+ * `unzip` is not in that image. The build failed on `spawn unzip ENOENT` with
+ * nothing wrong in the repository, which is the kind of failure a pinned,
+ * checksummed archive is supposed to make impossible.
+ *
+ * The external tools are still tried if the reader refuses — a zip64
+ * archive, say — and every reason is reported, because "extraction failed"
+ * with one tool's error in it is what made this take a build to diagnose.
+ *
+ * tar.xz and tar.zst still go to `tar`: both need a decompressor Node does
+ * not have, and both are only fetched on platforms that ship bsdtar.
+ */
 async function extract(archivePath, format, intoDir) {
-  if (format === 'zip') {
-    // bsdtar reads zips and ships with macOS and Windows 10+; unzip covers the
-    // Linux case where tar is GNU tar.
+  if (format !== 'zip') {
+    await execFileAsync('tar', ['-xf', archivePath, '-C', intoDir])
+    return
+  }
+
+  const reasons = []
+  try {
+    await unzipInto(await readFile(archivePath), intoDir)
+    return
+  } catch (error) {
+    reasons.push(`reading it here: ${error.message}`)
+  }
+  for (const [tool, args] of [
+    ['tar', ['-xf', archivePath, '-C', intoDir]],
+    ['unzip', ['-q', '-o', archivePath, '-d', intoDir]]
+  ]) {
     try {
-      await execFileAsync('tar', ['-xf', archivePath, '-C', intoDir])
+      await execFileAsync(tool, args)
       return
-    } catch {
-      await execFileAsync('unzip', ['-q', '-o', archivePath, '-d', intoDir])
-      return
+    } catch (error) {
+      reasons.push(`${tool}: ${error.message}`)
     }
   }
-  await execFileAsync('tar', ['-xf', archivePath, '-C', intoDir])
+  throw new Error(`could not unpack ${basename(archivePath)}\n  ${reasons.join('\n  ')}`)
 }
 
 /** Find the wanted executables anywhere inside an extracted tree. */
