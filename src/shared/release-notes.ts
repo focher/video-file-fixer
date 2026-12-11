@@ -34,6 +34,28 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.6',
+    headline: 'One naming pattern names every file, however it reached the library.',
+    changes: [
+      {
+        title: 'Arrivals are named by your Output pattern',
+        body:
+          'There were two sets of naming patterns. The one under Output named what a repair wrote; Watch '
+          + 'folders had its own pair, and those named arrivals \u2014 so the same film could be called two '
+          + 'different things depending on which door it came in through, and the naming rule you had '
+          + 'switched on was describing a pattern the intake never read. There is one pair now, under '
+          + 'Output. Anything you had typed into the Watch folders boxes has been carried over to it.'
+      },
+      {
+        title: 'A held file says what to do about its name',
+        body:
+          'Nothing is ever filed under a name that could not be worked out \u2014 that part has not changed. '
+          + 'What it says now is where to go: a field with nothing behind it sends you to Identify, and a '
+          + 'pattern that is missing or will not fill in sends you to Output.'
+      }
+    ]
+  },
+  {
     version: '0.7.5',
     headline:
       'Dragging blocks around in the rule editor works on Windows, and a scan reads out its files '

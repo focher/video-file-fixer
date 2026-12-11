@@ -1,6 +1,6 @@
 [package]
 name = "video-file-fixer"
-version = "0.7.5"
+version = "0.7.6"
 description = "Analyze and fix MKV/M4V media files for reliable Plex direct play"
 authors = ["Timothy Weaver"]
 edition = "2021"
