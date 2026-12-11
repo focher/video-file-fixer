@@ -34,6 +34,31 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.5',
+    headline:
+      'Dragging blocks around in the rule editor works on Windows, and a scan reads out its files '
+      + 'in the same order the list puts them in.',
+    changes: [
+      {
+        title: 'The rule editor can be built by dragging again',
+        body:
+          'On Windows the gesture started and nothing would ever take the block \u2014 the same fault the '
+          + 'queue had before 0.7.2, and the same cause: the app keeps the handler that turns files '
+          + 'dragged in from Explorer into paths, and that handler takes the page\u2019s own dragging '
+          + 'with it. Built from pointer events now, so it behaves the same on every platform, and '
+          + 'what you are carrying is drawn under the cursor with a line showing where it would land. '
+          + 'The handle is a button too: arrow keys move a condition without a mouse at all.'
+      },
+      {
+        title: 'A scan reads out its files in order',
+        body:
+          'The list in the window has sorted episode 10 after episode 9 since 0.7.3, but the scanner '
+          + 'behind it was still ordering by bytes \u2014 so a long scan counted through the files in one '
+          + 'order and then showed them in another. Both read the numbers now.'
+      }
+    ]
+  },
+  {
     version: '0.7.4',
     headline:
       'Shift-click ticks a whole run of rows, the queue has tick boxes of its own, and the buttons '
