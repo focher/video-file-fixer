@@ -34,6 +34,33 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.7',
+    headline: 'A repair finds out what the file is, and does not leave work for a second pass.',
+    changes: [
+      {
+        title: 'A repair looks the file up itself',
+        body:
+          'A naming pattern is filled in from what the file says about itself, so a file that says nothing '
+          + 'could not be named \u2014 and said nothing about it either, so it sat in Passed. Getting the '
+          + 'rename meant opening Identify, searching, picking, applying, and queueing the file a second '
+          + 'time. Such a file now shows as fixable, and repairing it does the search, writes in what it '
+          + 'finds, and renames it in the one pass. It writes nothing when the answer is in any doubt: the '
+          + 'service matched the file itself, or the year agrees with the name, or there was only one '
+          + 'result \u2014 anything less and the job says what it found and why it stopped, for Identify to '
+          + 'settle. Every job records what it matched and on what grounds.'
+      },
+      {
+        title: 'Writing metadata no longer asks for a second repair',
+        body:
+          'Tags are written where the file lies, which is instant on a forty-gigabyte film. When they '
+          + 'outgrew the padding beside the index, the tool that writes them moved the index to the end of '
+          + 'the file \u2014 so a repair that had just succeeded was reported on the next scan as needing the '
+          + 'index moved back, a full pass over the whole film. The job now checks and puts the index back '
+          + 'itself, in the same run.'
+      }
+    ]
+  },
+  {
     version: '0.7.6',
     headline: 'One naming pattern names every file, however it reached the library.',
     changes: [
