@@ -34,6 +34,48 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.8',
+    headline: 'Subtitles can be written into the film again, and a transcription survives being clicked away from.',
+    changes: [
+      {
+        title: 'Putting a subtitle into the film works',
+        body:
+          'It did not, at all, whatever the subtitle was and wherever it came from: every attempt came back '
+          + '\u201cthe tracks could not be written into it\u201d. The cues are written to a working file beside the '
+          + 'film first, and the call that wrote it could only overwrite a file that already existed \u2014 so it '
+          + 'failed on the very first step, every time. The retiming a repair does to subtitle tracks was '
+          + 'failing the same way, quietly, and is fixed with it. A failure here now also says what actually '
+          + 'went wrong, which is how this went unexplained for so long.'
+      },
+      {
+        title: 'A subtitle can be saved as a file instead',
+        body:
+          'Everything on that screen used to end inside the film, which is still the better answer for a '
+          + 'library \u2014 one file to move, nothing to lose. It is not the only one. \u201cSave as a file\u2026\u201d writes '
+          + 'the subtitle out as an .srt wherever you say, copying no part of the film and making no backup, '
+          + 'and suggests the name Plex looks for.'
+      },
+      {
+        title: 'Clicking away no longer throws the work away',
+        body:
+          'A click beside the subtitle screen closed it. It did not stop what was running, so a transcription '
+          + 'went on to the end \u2014 and the screen that was going to receive the result was gone, so the '
+          + 'result was dropped when it arrived. All of the cost and none of the work. Now the screen steps '
+          + 'aside and keeps going: a line in the corner says what it is doing and how far along, clicking it '
+          + 'brings the screen back exactly as it was, and leaving is a choice between leaving it running and '
+          + 'stopping it. It survives closing the file, opening another and changing tab, all of which used '
+          + 'to kill it.'
+      },
+      {
+        title: 'Whisper says how far through it is',
+        body:
+          'Transcribing is the longest thing this app does to one file, and it ran behind a bar with nothing '
+          + 'in it \u2014 which for forty minutes is indistinguishable from a hang. Whisper is now read while it '
+          + 'works, so the bar moves, and pulling the audio out beforehand reports properly too.'
+      }
+    ]
+  },
+  {
     version: '0.7.7',
     headline: 'A repair finds out what the file is, and does not leave work for a second pass.',
     changes: [

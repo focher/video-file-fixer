@@ -148,6 +148,9 @@ export function tauriHost(platform: string): RepairHost {
       // bytes at a time, so there is nothing here worth a faster encoding.
       Uint8Array.from(await invoke<number[]>('host_read_range', { path, offset, length })),
 
+    writeFile: (path: string, bytes: Uint8Array): Promise<void> =>
+      invoke('host_write_file', { path, bytes: [...bytes] }),
+
     writeRange: (path: string, offset: number, bytes: Uint8Array): Promise<void> =>
       invoke('host_write_range', { path, offset, bytes: [...bytes] }),
 

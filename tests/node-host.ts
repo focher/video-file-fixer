@@ -16,7 +16,7 @@ export type { ExecOptions, HostEntry, HostPaths, HostProcess, HostStat, ProbeHos
  */
 
 import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { copyFile, open, mkdir, readdir, rename, rm, rmdir, stat } from 'node:fs/promises'
+import { copyFile, open, mkdir, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import nodePath from 'node:path'
 import { promisify } from 'node:util'
 import type { AppSettings } from '../src/shared/types.js'
@@ -119,6 +119,10 @@ export function localHost(): Host {
 
     spawnProcess(command, args) {
       return nodeProcess(spawn(command, args, { windowsHide: true }))
+    },
+
+    async writeFile(path, bytes) {
+      await writeFile(path, bytes)
     },
 
     async writeRange(path, offset, bytes) {

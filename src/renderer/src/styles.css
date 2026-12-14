@@ -4024,6 +4024,49 @@ select.bulk-metadata-found {
   width: 160px;
 }
 
+/* The subtitle screen, put aside while it keeps working.
+
+   Fixed to the bottom corner rather than in the layout: it appears and
+   disappears on its own schedule, and a strip that pushed the list down every
+   time a transcription started would move the row somebody was reading. */
+.subtitle-aside {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(460px, calc(100vw - 36px));
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 20px rgb(12 18 28 / 28%);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.subtitle-aside:hover {
+  border-color: var(--accent);
+}
+
+.subtitle-aside-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle-aside progress {
+  width: 110px;
+  flex: none;
+}
+
 /* ---------- starting a repair ---------- */
 
 /* The outcome lines are sentences, not a scanned table, so they read at the

@@ -536,6 +536,36 @@ const ENVIRONMENT: EnvironmentInfo = {
 /** Nothing listens, so every subscription hands back a no-op. */
 const never = (): (() => void) => () => undefined
 
+/** Everything watching a preview operation's progress. */
+const subtitleWatchers = new Set<(progress: { opId: string; step: string; fraction?: number }) => void>()
+/** How to stop one, by the id it was started under. */
+const subtitleStops = new Map<string, () => void>()
+
+/**
+ * An operation that takes a few seconds and says how far through it is.
+ *
+ * Long enough to click away from, which is the whole point of having it here.
+ */
+function pretendToWork<T>(opId: string, step: string, outcome: T): Promise<T | { problem: string }> {
+  return new Promise((resolve) => {
+    let tick = 0
+    const timer = setInterval(() => {
+      tick += 1
+      for (const watcher of subtitleWatchers) watcher({ opId, step, fraction: tick / 20 })
+      if (tick >= 20) {
+        clearInterval(timer)
+        subtitleStops.delete(opId)
+        resolve(outcome)
+      }
+    }, 300)
+    subtitleStops.set(opId, () => {
+      clearInterval(timer)
+      subtitleStops.delete(opId)
+      resolve({ problem: 'Stopped.' })
+    })
+  })
+}
+
 export function installPreviewBridge(): void {
   // A key, so the metadata-lookup button renders in its live state rather
   // than greyed out. Nothing in the preview reaches themoviedb.org.
@@ -819,8 +849,68 @@ export function installPreviewBridge(): void {
     },
 
     subtitles: {
-      onProgress: never,
-      cancel: (): void => undefined,
+      onProgress: (listener: (progress: { opId: string; step: string; fraction?: number }) => void) => {
+        subtitleWatchers.add(listener)
+        return () => {
+          subtitleWatchers.delete(listener)
+        }
+      },
+      cancel: (opId: string): void => subtitleStops.get(opId)?.(),
+      saveAsFile: async (name: string): Promise<string> => `/preview/${name}`,
+
+      /*
+       * A transcription that takes its time.
+       *
+       * The preview exists so the screens can be driven without Tauri, and
+       * this is the screen with the most to get wrong: it is the only one with
+       * an operation long enough that somebody clicks away from it, which is
+       * exactly the case that used to throw the result away. A stub that
+       * returned instantly could not show that, so this one reports its way up
+       * from nothing like the real one does.
+       */
+      transcribe: (opId: string) =>
+        pretendToWork(opId, 'Transcribing — this is the slow part', {
+          cues: [
+            { startMs: 1000, endMs: 3500, text: 'This is the preview speaking.' },
+            { startMs: 4000, endMs: 6500, text: 'Nothing was really listened to.' }
+          ],
+          language: 'eng',
+          how: 'Transcribed by Whisper, on this machine'
+        }),
+
+      translate: (opId: string) =>
+        pretendToWork(opId, 'Translating', {
+          cues: [{ startMs: 1000, endMs: 3500, text: 'Ceci est la prévisualisation.' }],
+          language: 'fra'
+        }),
+
+      readTrack: (opId: string) =>
+        pretendToWork(opId, 'Reading the track', [
+          { startMs: 500, endMs: 2500, text: 'A line already in the film.' }
+        ]),
+
+      readFile: (opId: string) =>
+        pretendToWork(opId, 'Reading the file', [{ startMs: 0, endMs: 2000, text: 'From a file on disk.' }]),
+
+      search: (opId: string) => pretendToWork(opId, 'Searching', []),
+
+      check: (opId: string) =>
+        pretendToWork(opId, 'Listening for speech', {
+          report: {
+            state: 'in-sync' as const,
+            confidence: 'good' as const,
+            summary: 'The preview did not listen to anything.',
+            offsetMs: 0
+          },
+          audioStreamIndex: 1,
+          audioLanguage: 'eng',
+          speech: []
+        }),
+
+      write: (opId: string, mediaPath: string) =>
+        pretendToWork(opId, 'Putting the track into the file', { path: mediaPath }),
+
+      resync: (opId: string) => pretendToWork(opId, 'Resyncing', { tracks: [] }),
       // A believable Ollama, so the Detect button has something to find.
       models: async () => [
         { id: 'llama3.1:8b', parameters: '8B', quantisation: 'Q4_K_M', sizeBytes: 4_900_000_000 },

@@ -16,7 +16,6 @@ import { newId } from '@shared/ids.js'
 import { MODE_LABEL, findOverrideKey, resolveMode, type ResolvedMode } from '@shared/mode.js'
 import { blockedReasons } from '@shared/plex/blocked.js'
 import MetadataDialog from './MetadataDialog.js'
-import SubtitleDialog from './SubtitleDialog.js'
 import type { MetadataEdit } from '@shared/types.js'
 import { formatBitrate, formatBytes, formatDuration, parentDirectory, shortenPath } from '../format.js'
 import { mediaTitle } from '@shared/plex/title.js'
@@ -157,6 +156,7 @@ export default function FileDetail({
   onApplyMetadata,
   onRefresh,
   onSubtitleWritten,
+  onOpenSubtitles,
   onClose,
   outputOverride,
   onSetOutput
@@ -189,6 +189,15 @@ export default function FileDetail({
   onRefresh?: (path: string) => Promise<void> | void
   /** A subtitle track went into the film, so the row's streams are stale. */
   onSubtitleWritten?: (path: string) => void
+  /**
+   * Open the subtitle workshop for this file.
+   *
+   * It is opened by the app rather than here, and that is the whole point: a
+   * transcription outlives the row it was started from. Closing this panel,
+   * opening another file or changing tab all unmount this component, and when
+   * the screen owned the dialog that took a running Whisper with it.
+   */
+  onOpenSubtitles?: () => void
   /** Shown as a panel beside the list, which can be dismissed. */
   onClose?: () => void
   /** Where this file's repair goes, when that is not what Settings says. */
@@ -199,7 +208,6 @@ export default function FileDetail({
   const [copied, setCopied] = useState(false)
   const [editingMetadata, setEditingMetadata] = useState(false)
   const [openingMetadata, setOpeningMetadata] = useState(false)
-  const [workingOnSubtitles, setWorkingOnSubtitles] = useState(false)
   /** Subtitle tracks with something running on them, by stream index. */
   const [busyTracks, setBusyTracks] = useState<Set<number>>(new Set())
   const [trackNote, setTrackNote] = useState<{ text: string; bad?: boolean }>()
@@ -343,15 +351,6 @@ export default function FileDetail({
         ) : null}
       </div>
 
-      {workingOnSubtitles && settings ? (
-        <SubtitleDialog
-          result={result}
-          settings={settings}
-          onClose={() => setWorkingOnSubtitles(false)}
-          onWrote={onSubtitleWritten ?? (() => undefined)}
-        />
-      ) : null}
-
       {editingMetadata && settings && onApplyMetadata ? (
         <MetadataDialog
           result={result}
@@ -428,7 +427,7 @@ export default function FileDetail({
             result={result}
             settings={settings}
             busy={busyTracks}
-            onAddSubtitle={() => setWorkingOnSubtitles(true)}
+            onAddSubtitle={() => onOpenSubtitles?.()}
             onResync={(streamIndex) =>
               void onTrack(streamIndex, `Resyncing track ${streamIndex}`, async (opId) => {
                 const api = window.videofilefixer.subtitles

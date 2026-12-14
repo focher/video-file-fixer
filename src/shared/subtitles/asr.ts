@@ -186,7 +186,11 @@ export interface WhisperRun {
  * instead would mean reimplementing that badly.
  */
 export function buildWhisperCommand(run: WhisperRun): string[] {
-  const args = ['-m', run.modelPath, '-f', run.audioPath, '-osrt', '-of', run.outputStem]
+  // `-pp` is the only reason this run says anything about how far it has got.
+  // Without it a two-hour film is a bar that never moves, for as long as it
+  // takes, which is indistinguishable from a hang — and the one thing people
+  // do with a hung transcription is kill it.
+  const args = ['-m', run.modelPath, '-f', run.audioPath, '-osrt', '-of', run.outputStem, '-pp']
 
   const alpha2 = run.language ? languageAlpha2(run.language) : undefined
   // `auto` is Whisper's own name for "work it out from the first thirty
@@ -196,6 +200,150 @@ export function buildWhisperCommand(run: WhisperRun): string[] {
   if (run.threads && run.threads > 0) args.push('-t', String(run.threads))
 
   return args
+}
+
+/* ------------------------------------------------------------------ *
+ * How far Whisper has got
+ * ------------------------------------------------------------------ */
+
+/** `[00:01:23.000 --> 00:01:26.480]`, in either of the shapes it is printed in. */
+const SEGMENT = /\[\s*(?:(\d+):)?(\d+):(\d+)[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d+):(\d+)[.,](\d{1,3})\s*\]/
+
+/** `whisper_print_progress_callback: progress =  41%` */
+const PERCENT = /progress\s*=\s*(\d{1,3})\s*%/
+
+/**
+ * How far through the audio one line of Whisper's output says it is.
+ *
+ * Two signals, because neither is guaranteed. `-pp` asks for a percentage and
+ * every build that takes the flag prints one; the segments are printed as they
+ * are decoded and carry the position in the film, which is the more useful of
+ * the two and the one that survives a build that ignores the flag. Whichever
+ * arrives is used, and anything unrecognised is simply not progress — this is
+ * scraped output, so it is read for what it offers and never relied on.
+ *
+ * `undefined` means "this line said nothing about it", which is most lines.
+ */
+export function whisperProgress(line: string, durationSeconds?: number): number | undefined {
+  const percent = PERCENT.exec(line)
+  if (percent) {
+    const value = Number(percent[1])
+    if (Number.isFinite(value) && value >= 0) return Math.min(value / 100, 0.999)
+  }
+
+  const segment = SEGMENT.exec(line)
+  if (segment && durationSeconds && durationSeconds > 0) {
+    const hours = Number(segment[5] ?? 0)
+    const minutes = Number(segment[6])
+    const seconds = Number(segment[7])
+    const millis = Number(segment[8].padEnd(3, '0'))
+    const at = hours * 3600 + minutes * 60 + seconds + millis / 1000
+    if (Number.isFinite(at) && at >= 0) return Math.min(at / durationSeconds, 0.999)
+  }
+
+  return undefined
+}
+
+export interface WhisperProcess {
+  onStdout: (listener: (chunk: string) => void) => void
+  onStderr: (listener: (chunk: string) => void) => void
+  closed: Promise<{ code: number | null; signalName?: string }>
+  terminate: () => void
+}
+
+export class WhisperError extends Error {
+  constructor(
+    message: string,
+    public readonly output: string
+  ) {
+    super(message)
+    this.name = 'WhisperError'
+  }
+}
+
+/**
+ * Run Whisper, watching it rather than waiting on it.
+ *
+ * The reason this is not one `exec` call is the progress. Whisper writes its
+ * subtitle to a file and its running commentary to its output streams, so the
+ * only way to know how far through it is, is to be reading while it works —
+ * and transcription is far and away the longest thing this app does on one
+ * file, GPU or not.
+ *
+ * Which stream the commentary comes out of has moved between builds, so both
+ * are read for progress and both are kept for the error message.
+ */
+export async function runWhisper(options: {
+  binary: string
+  args: string[]
+  spawn: (command: string, args: string[]) => WhisperProcess
+  durationSeconds?: number
+  onProgress?: (fraction: number) => void
+  signal?: AbortSignal
+}): Promise<void> {
+  let child: WhisperProcess
+  try {
+    child = options.spawn(options.binary, options.args)
+  } catch (error) {
+    throw new WhisperError(`Could not start ${options.binary}: ${
+      error instanceof Error ? error.message : String(error)
+    }`, '')
+  }
+
+  // Only the tail: a transcription prints a line per segment, and a two-hour
+  // film has thousands of them.
+  const tail: string[] = []
+  let highest = 0
+  const buffers = { out: '', err: '' }
+
+  const read = (which: 'out' | 'err') => (chunk: string): void => {
+    buffers[which] += chunk
+    const lines = buffers[which].split('\n')
+    buffers[which] = lines.pop() ?? ''
+    for (const line of lines) {
+      tail.push(line)
+      if (tail.length > 40) tail.shift()
+      const fraction = whisperProgress(line, options.durationSeconds)
+      // Never backwards: the percentage and the segment positions disagree
+      // slightly, and a bar that jumps back reads as a fault.
+      if (fraction !== undefined && fraction > highest) {
+        highest = fraction
+        options.onProgress?.(fraction)
+      }
+    }
+  }
+
+  child.onStdout(read('out'))
+  child.onStderr(read('err'))
+
+  const onAbort = (): void => child.terminate()
+  options.signal?.addEventListener('abort', onAbort, { once: true })
+
+  try {
+    let code: number | null
+    let signalName: string | undefined
+    try {
+      ;({ code, signalName } = await child.closed)
+    } catch (error) {
+      throw new WhisperError(`Could not start ${options.binary}: ${
+        error instanceof Error ? error.message : String(error)
+      }`, '')
+    }
+
+    const output = tail.join('\n').trim()
+    if (options.signal?.aborted) throw new WhisperError('Cancelled', output)
+    if (code === 0) {
+      options.onProgress?.(1)
+      return
+    }
+    const reason = signalName ? `killed by ${signalName}` : `exited with code ${code}`
+    throw new WhisperError(
+      output ? `Whisper ${reason}: ${output.split('\n').slice(-6).join('\n')}` : `Whisper ${reason}`,
+      output
+    )
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort)
+  }
 }
 
 /** Both names the binary has shipped under, newest first. */

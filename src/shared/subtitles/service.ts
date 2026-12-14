@@ -37,6 +37,7 @@ import {
   buildUpload,
   buildWhisperCommand,
   planChunks,
+  runWhisper,
   readTranscription,
   secondsPerUpload,
   WHISPER_BINARY_NAMES,
@@ -649,7 +650,7 @@ export async function writeSubtitleTracks(
   try {
     report({ step: 'Writing the lines out' })
     for (let position = 0; position < usable.length; position++) {
-      await host.writeRange(working[position], 0, new TextEncoder().encode(formatSrt(usable[position].cues)))
+      await host.writeFile(working[position], new TextEncoder().encode(formatSrt(usable[position].cues)))
     }
 
     report({
@@ -699,12 +700,18 @@ export async function writeSubtitleTracks(
     return { path: promoted.finalPath }
   } catch (error) {
     await discardTemporary(temporary, host).catch(() => undefined)
-    return {
-      problem:
-        error instanceof Error
-          ? `The film was left alone: ${error.message}`
-          : 'The film was left alone; the tracks could not be written into it.'
-    }
+    /*
+     * Whatever was thrown, said out loud.
+     *
+     * This used to drop anything that was not an `Error` and print "the
+     * tracks could not be written into it" instead, which named neither the
+     * step nor the reason. A call across the bridge rejects with the string
+     * Rust returned rather than an `Error`, so the branch that lost the
+     * message was the branch every host failure took: the one fault this is
+     * most likely to hit was the one it could say least about.
+     */
+    const why = error instanceof Error ? error.message : String(error)
+    return { problem: `The film was left alone: ${why}` }
   } finally {
     for (const path of working) await host.remove(path).catch(() => undefined)
   }
@@ -894,18 +901,24 @@ async function transcribeLocally(
   const audioPath = scratchPath(shop, result.file.path, 'audio.wav')
   written.push(audioPath)
 
-  report({ step: 'Pulling the audio out', fraction: 0 })
-  await shop.host.exec(shop.ffmpegPath, buildAudioExtractCommand(result.file.path, streamIndex, audioPath), {
+  // The first half of the wait, and it decodes a whole audio track, so it gets
+  // a real fraction for the same reason the transcription does.
+  const extracting = 'Pulling the audio out'
+  report({ step: extracting, fraction: 0 })
+  await runFfmpeg({
+    ffmpegPath: shop.ffmpegPath,
+    args: buildAudioExtractCommand(result.file.path, streamIndex, audioPath),
+    durationSeconds: result.file.durationSeconds,
+    onProgress: ({ fraction }) => report({ step: extracting, fraction }),
     signal: options.signal,
-    // ffmpeg writes a lot to stderr at the default level and none of it is
-    // wanted here; a failure throws with it attached.
-    maxBytes: 64 * 1024
+    spawn: (command, commandArgs) => shop.host.spawnProcess(command, commandArgs)
   })
 
   const stem = audioPath.replace(/\.wav$/, '')
   written.push(`${stem}.srt`)
 
-  report({ step: 'Transcribing — this is the slow part' })
+  const step = 'Transcribing — this is the slow part'
+  report({ step, fraction: 0 })
   const args = buildWhisperCommand({
     binary,
     modelPath: model,
@@ -917,9 +930,27 @@ async function transcribeLocally(
   })
 
   try {
-    await shop.host.exec(binary, args, { signal: options.signal, maxBytes: 256 * 1024 })
+    /*
+     * Watched rather than waited on.
+     *
+     * This is the longest thing the app does to one file — longer than a
+     * re-encode on a CPU build, and still minutes on a GPU one — and it used
+     * to be a single blocking call behind a bar with no fraction in it. An
+     * indeterminate bar for forty minutes is indistinguishable from a hang,
+     * and what people do with a hung transcription is kill it. So Whisper is
+     * read while it works and says how far through the film it has got.
+     */
+    await runWhisper({
+      binary,
+      args,
+      spawn: (command, commandArgs) => shop.host.spawnProcess(command, commandArgs),
+      durationSeconds: result.file.durationSeconds,
+      onProgress: (fraction) => report({ step, fraction }),
+      signal: options.signal
+    })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    if (options.signal?.aborted) return { problem: 'Cancelled' }
     return {
       problem: `Whisper did not finish: ${message}`,
       hint: message.includes('ENOENT') || message.includes('not found') ? `Is ${binary} really there?` : undefined

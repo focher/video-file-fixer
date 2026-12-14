@@ -275,6 +275,7 @@ pub fn run() {
             host::host_list,
             host::host_read_range,
             host::find_media,
+            host::host_write_file,
             host::host_write_range,
             host::host_mkdirp,
             host::host_rename,

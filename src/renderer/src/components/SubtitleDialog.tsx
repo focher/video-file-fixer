@@ -30,7 +30,7 @@ import type { Cue } from '@shared/subtitles/cues.js'
 import type { SubtitleCandidate } from '@shared/subtitles/providers/types.js'
 import type { SyncReport } from '@shared/subtitles/sync.js'
 import type { LlmModel } from '@shared/subtitles/llm.js'
-import { cuesDurationMs } from '@shared/subtitles/cues.js'
+import { cuesDurationMs, formatSrt } from '@shared/subtitles/cues.js'
 import { formatDuration } from '../format.js'
 
 /** A subtitle that has been loaded, and where it came from. */
@@ -98,15 +98,40 @@ const STATE_BADGE: Record<SyncReport['state'], string> = {
 export default function SubtitleDialog({
   result,
   settings,
+  minimised,
   onClose,
+  onMinimise,
+  onBusyChange,
   onWrote
 }: {
   result: AnalysisResult
   settings: AppSettings
+  /**
+   * Out of the way, but still here.
+   *
+   * The screen is hidden and the component is not: every bit of what is going
+   * on — the running operation, the subtitle that came back, what was measured
+   * about it — is React state, and unmounting would throw all of it away. See
+   * `onMinimise`.
+   */
+  minimised?: boolean
   onClose: () => void
+  /**
+   * Put the screen away without stopping what it is doing.
+   *
+   * Clicking beside the dialog used to close it, which on a transcription was
+   * the worst of both: the run was never cancelled, so it went on burning a
+   * GPU to the end, and the screen that was going to receive the result was
+   * gone, so the result was thrown away when it arrived. Forty minutes of
+   * work, no subtitle, and nothing said. Now it steps aside and the app says
+   * where it went.
+   */
+  onMinimise: () => void
+  /** What is running, so the app can say so while this is out of the way. */
+  onBusyChange?: (busy: { what: string; step: string; fraction?: number } | undefined) => void
   /** The film was rewritten, so the row should be re-read. */
   onWrote: (path: string) => void
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const { file } = result
   const api = window.videofilefixer.subtitles
 
@@ -137,6 +162,13 @@ export default function SubtitleDialog({
       }),
     [api]
   )
+
+  // Said upwards so the app can show it while this screen is out of the way,
+  // and withdrawn when this unmounts so a finished run leaves no bar behind.
+  useEffect(() => {
+    onBusyChange?.(busy ? { what: busy.what, step: busy.step, fraction: busy.fraction } : undefined)
+  }, [busy, onBusyChange])
+  useEffect(() => () => onBusyChange?.(undefined), [onBusyChange])
 
   /**
    * Run one operation, with the screen in the right state either side of it.
@@ -389,6 +421,37 @@ export default function SubtitleDialog({
     })()
   }
 
+  /**
+   * Write the subtitle out as a file of its own instead of into the film.
+   *
+   * The other button is still the better answer for a library — a track in
+   * the film is one file to move and nothing to lose track of. This is for
+   * everything that is not that: a transcription somebody wants to correct in
+   * a subtitle editor first, a film they would rather not rewrite at all, or
+   * a player that reads sidecars and not tracks. It copies no part of the
+   * film and makes no backup, because it touches the film not at all.
+   *
+   * The suggested name is the one Plex looks for — the film's own name, the
+   * language, `.srt` — so the common case is to accept it and be done.
+   */
+  const saveAsFile = (): void => {
+    if (!loaded) return
+    void (async () => {
+      const stem = file.fileName.replace(/\.[^.]+$/, '')
+      const tag = normalizeLanguage(loaded.language)
+      const suggested = `${stem}${tag && tag !== 'und' ? `.${tag}` : ''}.srt`
+      try {
+        const written = await api.saveAsFile(suggested, formatSrt(loaded.cues))
+        if (written) {
+          setProblem(undefined)
+          setNote(`Saved as ${written}.`)
+        }
+      } catch (error) {
+        setProblem({ problem: error instanceof Error ? error.message : String(error) })
+      }
+    })()
+  }
+
   const loadModels = (): void => {
     void (async () => {
       const found = await run('Asking what models are there', (opId) => api.models(opId))
@@ -406,8 +469,11 @@ export default function SubtitleDialog({
   // timing check will say so.
   const short = loaded && duration > 0 && coverage > 0 && coverage < duration * 0.6
 
+  // Hidden, not gone: see `minimised`.
+  if (minimised) return null
+
   return (
-    <div className="overlay" onMouseDown={onClose}>
+    <div className="overlay" onMouseDown={() => (busy ? onMinimise() : onClose())}>
       <div
         className="dialog subtitle-dialog"
         role="dialog"
@@ -578,6 +644,13 @@ export default function SubtitleDialog({
                   ? `Replace track ${loaded.replaces} in the film`
                   : 'Add to the film as a track'}
               </button>
+              <button
+                disabled={!!busy}
+                onClick={saveAsFile}
+                title="Write it out as an .srt of your own, leaving the film untouched"
+              >
+                Save as a file…
+              </button>
             </div>
 
             {loaded.timing ? (
@@ -671,7 +744,21 @@ export default function SubtitleDialog({
         ) : null}
 
         <div className="about-actions">
-          <button onClick={onClose}>Close</button>
+          {busy ? (
+            <>
+              <button onClick={onMinimise}>Leave it running</button>
+              <button
+                onClick={() => {
+                  api.cancel(busy.opId)
+                  onClose()
+                }}
+              >
+                Stop and close
+              </button>
+            </>
+          ) : (
+            <button onClick={onClose}>Close</button>
+          )}
         </div>
       </div>
     </div>

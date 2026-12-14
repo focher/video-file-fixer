@@ -126,6 +126,21 @@ export function remoteHost(target: SshTarget, local: RepairHost): RepairHost {
       return sshSpawn(local, target, shellCommand([command, ...args]))
     },
 
+    /**
+     * A small text file, written where the film is.
+     *
+     * Unlike `writeRange` this one has to work remotely: the working `.srt`
+     * a subtitle mux reads from sits beside the film, and the film is over
+     * there. It goes through base64 rather than a heredoc because a subtitle
+     * is arbitrary text — it will contain quotes, backslashes and newlines,
+     * and one of them would otherwise end the command early.
+     */
+    async writeFile(path, bytes) {
+      let binary = ''
+      for (const byte of bytes) binary += String.fromCharCode(byte)
+      await run(shellCommand(['sh', '-c', `base64 -d > ${shellQuote(path)}`]), { input: btoa(binary) })
+    },
+
     async writeRange() {
       // In-place header edits are local-only by design: the gain is skipping a
       // copy, and there is no copy to skip when the bytes are already there.

@@ -2864,7 +2864,9 @@ export class RepairRunner {
   }
 
   private async writeText(path: string, text: string): Promise<void> {
-    await this.host.writeRange(path, 0, new TextEncoder().encode(text))
+    // `writeFile`, not `writeRange`: a retimed track is a file that has never
+    // existed, and the patch call does not make one.
+    await this.host.writeFile(path, new TextEncoder().encode(text))
   }
 }
 

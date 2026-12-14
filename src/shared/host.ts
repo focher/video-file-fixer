@@ -129,6 +129,17 @@ export interface RepairHost extends ProbeHost {
    * alone. This is how an MP4 header is corrected without rewriting a
    * forty-gigabyte file; it is only ever done where the file actually is.
    */
+  /**
+   * Write a whole file, making it if it is not there.
+   *
+   * Apart from `writeRange`, which patches bytes inside a file that already
+   * exists and must keep failing when it does not. Everything this app writes
+   * beside a film — the working `.srt` a subtitle mux reads its cues from, a
+   * retimed track on its way back in — is a file that has never existed, and
+   * sending those through the patch call is why none of them could be
+   * written.
+   */
+  writeFile: (path: string, bytes: Uint8Array) => Promise<void>
   writeRange: (path: string, offset: number, bytes: Uint8Array) => Promise<void>
   mkdirp: (path: string) => Promise<void>
   rename: (from: string, to: string) => Promise<void>

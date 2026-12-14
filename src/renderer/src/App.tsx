@@ -42,6 +42,7 @@ import type { FileStatus, ResultFacet } from '@shared/plex/facets.js'
 import { countFacets, countStatuses, fileStatus, filterResults, matchesStatus } from '@shared/plex/facets.js'
 import AboutDialog from './components/AboutDialog.js'
 import WhatsNewDialog from './components/WhatsNewDialog.js'
+import SubtitleDialog from './components/SubtitleDialog.js'
 import RemoteBrowser from './components/RemoteBrowser.js'
 import JobsPanel from './components/JobsPanel.js'
 import SettingsPanel from './components/SettingsPanel.js'
@@ -177,6 +178,21 @@ export default function App(): React.JSX.Element {
   const [selectAnchor, setSelectAnchor] = useState<string>()
   /** The row whose details are open in the panel beside the list. */
   const [openPath, setOpenPath] = useState<string>()
+  /**
+   * The file the subtitle workshop is open on, and whether it is out of the
+   * way.
+   *
+   * Here rather than in the detail panel, because the work outlives the
+   * screen it was started from. Transcribing a feature takes longer than
+   * anybody will sit looking at one row, and the panel unmounts the moment
+   * another file is opened, the panel is closed, or the tab is changed —
+   * which used to take a running Whisper with it and throw the result away
+   * when it arrived. Held up here, the dialog survives all three and can be
+   * put away and brought back. See `SubtitleDialog`'s `minimised`.
+   */
+  const [subtitleWork, setSubtitleWork] = useState<AnalysisResult>()
+  const [subtitlesAside, setSubtitlesAside] = useState(false)
+  const [subtitleBusy, setSubtitleBusy] = useState<{ what: string; step: string; fraction?: number }>()
   /**
    * Where one file's repair goes, when that is not what Settings says.
    *
@@ -1665,6 +1681,10 @@ export default function App(): React.JSX.Element {
                     onApplyMetadata={(path, edits, onlyThis) => void applyMetadata(path, edits, onlyThis)}
                     onRefresh={refreshFile}
                     onSubtitleWritten={(path) => void refreshFile(path)}
+                    onOpenSubtitles={() => {
+                      setSubtitleWork(openResult)
+                      setSubtitlesAside(false)
+                    }}
                     onClose={() => setOpenPath(undefined)}
                     outputOverride={outputOverrides[openResult.file.path]}
                     onSetOutput={(next) =>
@@ -2018,6 +2038,49 @@ export default function App(): React.JSX.Element {
           />
         ) : null}
       </div>
+
+      {/*
+        The subtitle workshop, and the line that says where it went.
+
+        Mounted here and never inside a row, so that nothing a person does to
+        the list can throw away work that is still running. When it is put
+        aside the component stays mounted and simply renders nothing, which is
+        what keeps the operation, the subtitle it has loaded and everything
+        measured about it intact until they come back to it.
+      */}
+      {subtitleWork && settings ? (
+        <SubtitleDialog
+          key={subtitleWork.file.path}
+          result={subtitleWork}
+          settings={settings}
+          minimised={subtitlesAside}
+          onClose={() => {
+            setSubtitleWork(undefined)
+            setSubtitlesAside(false)
+          }}
+          onMinimise={() => setSubtitlesAside(true)}
+          onBusyChange={setSubtitleBusy}
+          onWrote={(path) => void refreshFile(path)}
+        />
+      ) : null}
+
+      {subtitleWork && subtitlesAside ? (
+        <button
+          className="subtitle-aside"
+          onClick={() => setSubtitlesAside(false)}
+          title="Open the subtitle screen again"
+        >
+          <span className="subtitle-aside-what">
+            {subtitleBusy ? subtitleBusy.step : 'Subtitles'}
+            <span className="muted"> · {subtitleWork.file.fileName}</span>
+          </span>
+          {subtitleBusy ? (
+            <progress value={subtitleBusy.fraction ?? undefined} max={1} />
+          ) : (
+            <span className="badge ok">ready</span>
+          )}
+        </button>
+      ) : null}
 
       {aboutOpen ? (
         <AboutDialog

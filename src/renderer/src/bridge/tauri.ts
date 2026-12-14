@@ -788,6 +788,27 @@ function buildApi() {
       /** Stop one, by the id it was started under. */
       cancel: (opId: string): void => subtitleRuns.get(opId)?.abort(),
 
+      /**
+       * Write the subtitle out as a file of its own, wherever the user says.
+       *
+       * Everything else on that screen puts the subtitle *inside* the film,
+       * which is the better answer for a library — one file to move, nothing
+       * to lose. It is not the only answer. A sidecar costs no rewrite at all,
+       * Plex reads one perfectly well, and a transcription somebody wants to
+       * correct by hand has to come out of the film to be edited. So the
+       * screen offers both, and this is the other one: no mux, no backup, no
+       * copy of the film, just the text where it was asked for.
+       */
+      saveAsFile: async (suggestedName: string, contents: string): Promise<string | undefined> => {
+        const path = await saveDialog({
+          title: 'Save the subtitle',
+          defaultPath: suggestedName,
+          filters: [{ name: 'SubRip subtitle', extensions: ['srt'] }]
+        })
+        if (!path) return undefined
+        return invoke<string>('save_text', { path, contents })
+      },
+
       search: (opId: string, result: AnalysisResult) =>
         subtitleRun(opId, (shop, report) => findSubtitles(shop, result, report)),
 

@@ -1047,6 +1047,36 @@ mod flushing {
     }
 }
 
+/// Write a whole file, making it if it is not there.
+///
+/// Deliberately separate from `host_write_range`, which opens without
+/// `create` and must keep doing so: that one patches bytes inside a film that
+/// already exists, and a missing file there is a bug worth failing on rather
+/// than a new empty film to write a header into.
+///
+/// This one is for the small text files the app writes beside a film — the
+/// working `.srt` a subtitle mux reads its cues from, a retimed track on its
+/// way back in. Those never exist beforehand, which is the whole point, and
+/// routing them through the patch command is why none of them could be
+/// written: it failed on the open, every time, with "No such file".
+#[tauri::command]
+pub async fn host_write_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(&path)
+        .await
+        .map_err(|e| format!("could not open {path} for writing: {e}"))?;
+    file.write_all(&bytes)
+        .await
+        .map_err(|e| format!("could not write {path}: {e}"))?;
+    flush_to_disk(file, &path).await?;
+    Ok(())
+}
+
 /// Overwrite the bytes at `offset`, durably, leaving the rest alone.
 ///
 /// This is how an MP4 header is corrected without rewriting a forty-gigabyte
