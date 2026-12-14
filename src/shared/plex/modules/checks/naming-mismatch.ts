@@ -14,8 +14,16 @@
  *   - A pattern has to be set. Empty is the default, and it means "leave names
  *     alone" rather than "every file is wrongly named".
  *   - The pattern has to be fillable from what the file says. A file that has
- *     nothing for {title} keeps its name — see `nameFor` — so there is nothing
- *     to report and nothing to offer.
+ *     nothing for {title} keeps its name — see `nameFor`.
+ *
+ * That second one used to end the matter, and it was the wrong end. A file
+ * with no title tag is not a file the pattern has no opinion about; it is a
+ * file the pattern is *waiting* on, and what it is waiting for is one search.
+ * Saying nothing left the person to work that out, open Identify, search, pick
+ * and apply, and then queue the file a second time to get the rename that the
+ * first run had been one lookup away from. So an unfillable pattern now says
+ * so — `naming-needs-lookup` — and the repair that answers it has the file
+ * identified before the job is queued, which makes it one repair again.
  *
  * It used to want a third thing: that repaired files replace their originals.
  * The reasoning was that writing beside the original, or into a folder of its
@@ -38,8 +46,11 @@
  * same rename by the same rules, and the runner performs it in the same step.
  */
 
+import type { Finding } from '../../../types.js'
 import type { CheckModule } from '../framework.js'
-import { explainProblem, nameFor, templateFor } from '../../naming.js'
+import { explainProblem, nameFor, templateFor, type NamingProblem } from '../../naming.js'
+import { askFor, isAskable } from '../../bulk-metadata.js'
+import { guessedTags, kindOf } from '../../auto-metadata.js'
 import { tagsOf } from '../../metadata.js'
 import { extensionForName } from '../../output.js'
 
@@ -54,13 +65,15 @@ export const namingMismatch: CheckModule = {
   howItWorks:
     'The pattern under Settings → Output is filled in from what the file says about itself — its title, its ' +
     'series, its season and episode — and the result is compared with the name the file has. It is raised ' +
-    'when there is a pattern to compare against and every field in it has something behind it. Where ' +
+    'when there is a pattern to compare against and every field in it has something behind it. When a ' +
+    'field has nothing behind it — the file does not say what it is — that is reported instead, and the ' +
+    'repair looks it up before it renames. Where ' +
     'repaired files are written does not come into it: a rename copies nothing and makes no second file, ' +
     'so it happens where the file already is.',
   ifDisabled:
     'Files keep whatever names they have, and are reported as having nothing to do. A repair run for some ' +
     'other reason still renames them.',
-  raises: ['naming-mismatch'],
+  raises: ['naming-mismatch', 'naming-needs-lookup'],
 
   run({ file, settings, state }) {
     const tags = tagsOf(file)
@@ -112,12 +125,66 @@ export const namingMismatch: CheckModule = {
             undefined
     if (container === undefined) return {}
 
+    /**
+     * Whether a lookup has anything to offer this file.
+     *
+     * Three things have to hold, and the third is the one that keeps this from
+     * being a row against half a library:
+     *
+     *   - The pattern is unfillable for the one reason a lookup can mend. A
+     *     misspelled token is not fixed by knowing what the film is, and a
+     *     pattern that sanitises away to nothing is a pattern to change.
+     *   - The file name poses a question at all. `video1.mp4` has asked
+     *     nothing, and a search on it would answer something.
+     *   - The name would come out different. What the file name suggests is
+     *     not what a database would say, but it is close enough to answer
+     *     "would this change anything": a file already called
+     *     `Example (2020).mp4` under `{title} ({year})` is one the search
+     *     arrives back at, and a row for it would be telling somebody their
+     *     correctly named library needs work. Where the guess cannot fill the
+     *     pattern either — an episode whose own name nothing but a database
+     *     knows — the lookup is exactly what is missing, so that counts as a
+     *     difference.
+     */
+    function lookupWanted(): boolean {
+      if (named.problem?.kind !== 'empty') return false
+      const asked = askFor(file, kindOf(file))
+      if (!isAskable(asked)) return false
+      const guessed = nameFor(template, { ...tags, ...guessedTags(asked) }, stem)
+      return guessed.problem !== undefined || guessed.stem !== stem
+    }
+
     const wanted = `${named.stem}${extensionForName(extension, container, settings)}`
-    if (wanted === file.fileName) return {}
+
+    /*
+     * The pattern is sound and the file is the gap.
+     *
+     * `empty` is the one problem a lookup can close: every token is a real
+     * token, and one of them has nothing behind it. The others cannot be — a
+     * pattern with a misspelled token is not fixed by knowing what the film
+     * is, and a pattern that sanitises down to nothing is a pattern to change.
+     * So only this one is offered, and only when there is something in the
+     * name to search on; a file called `video1.mp4` has posed no question.
+     *
+     * It is `info` rather than a warning, and the reason is the size of the
+     * population. A library of correctly named films that carry no tags of
+     * their own is an ordinary library, not a library of two thousand faults,
+     * and turning every one of those rows amber would say the opposite. What
+     * it does do is put the file in Fixable — see `fileStatus` — because a
+     * repair genuinely would change it, and a row nobody can act on is the
+     * other way of saying nothing.
+     */
+    const lookupFinding = lookupWanted() ? needsLookupFinding(named.problem) : undefined
+
+    if (wanted === file.fileName) {
+      return lookupFinding ? { signals: { needsLookup: true }, findings: [lookupFinding] } : {}
+    }
 
     return {
-      signals: { rename: { from: file.fileName, to: wanted } },
+      signals: { rename: { from: file.fileName, to: wanted }, needsLookup: lookupFinding !== undefined },
       findings: [
+        // Before the rename it is waiting on: the order the two will happen in.
+        ...(lookupFinding ? [lookupFinding] : []),
         {
           code: 'naming-mismatch',
           severity: 'warning',
@@ -134,5 +201,30 @@ export const namingMismatch: CheckModule = {
         }
       ]
     }
+  }
+}
+
+/**
+ * The row a file gets while it is waiting to be identified.
+ *
+ * `info` rather than a warning, and the reason is the size of the population.
+ * A library of films that carry no tags of their own is an ordinary library,
+ * not a library of two thousand faults, and turning every one of those rows
+ * amber would say the opposite. What it does do is put the file in Fixable —
+ * see `fileStatus` — because a repair genuinely would change it, and a row
+ * nobody can act on is the other way of saying nothing.
+ */
+function needsLookupFinding(problem: NamingProblem | undefined): Finding {
+  const token = problem?.kind === 'empty' ? problem.token : 'title'
+  return {
+    code: 'naming-needs-lookup',
+    severity: 'info',
+    remedy: 'lossless',
+    title: 'This file does not say what it is, so it cannot be named',
+    detail:
+      `Your pattern asks for {${token}}, and the file carries nothing for it. Repairing it looks the file ` +
+      'up first, writes in what it finds, and then renames it — all in the one pass, and only when the ' +
+      'answer is not in doubt. Where it is in doubt, nothing is written and the job says what it found and ' +
+      'why it stopped, for Edit metadata to settle.'
   }
 }

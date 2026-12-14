@@ -196,6 +196,8 @@ export type FindingCode =
   | 'subtitle-order-first-wrong'
   // the file's own name
   | 'naming-mismatch'
+  /** The pattern is fillable in principle; the file just does not say what it is. */
+  | 'naming-needs-lookup'
   // what the file says about itself
   | 'metadata-missing'
   /**
@@ -452,6 +454,18 @@ export interface RepairPlan {
     /** The basename the Output pattern asks for, extension included. */
     to: string
   }
+  /**
+   * Find out what this file is before anything else happens to it.
+   *
+   * Set when the naming pattern has tokens the file has nothing to fill them
+   * with — a title, a year — which is the one gap a search can close. It is
+   * acted on before the job is queued, not inside it, so that what the lookup
+   * writes is in `metadataTags` by the time the name is worked out: one pass
+   * that identifies the file, tags it and renames it, rather than a repair
+   * that renames nothing followed by a trip through Identify and a second
+   * repair that does. See `auto-metadata`.
+   */
+  lookup?: true
   /** Findings this plan does not address. */
   unresolved: Finding[]
   /** True when a safe (lossless) plan cannot fix every blocker. */

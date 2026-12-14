@@ -15,15 +15,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppSettings, MediaFile, MetadataEdit } from '@shared/types.js'
 import {
   askFor,
-  episodeProposal,
-  isAskable,
   foundFrom,
-  movieProposal,
   takenCount,
-  unaskable,
   type AskedFor,
   type Proposal
 } from '@shared/plex/bulk-metadata.js'
+import { proposalFor } from '@shared/plex/auto-metadata.js'
 import type { TmdbKind } from '@shared/tmdb.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { isProblem, type MetadataMatch } from '@shared/metadata/providers/types.js'
@@ -162,51 +159,13 @@ export default function BulkMetadataDialog({
    * One row, asked and answered.
    *
    * The same function serves the opening sweep and a single row re-run by
-   * hand, so a corrected question is answered exactly as the first one was.
+   * hand, so a corrected question is answered exactly as the first one was —
+   * and the same function serves the lookup a repair does on its own, which is
+   * why the asking lives in `auto-metadata` and not here. A screen that found
+   * a film the repair could not would look like bad luck rather than a bug.
    */
   async function lookUp(file: MediaFile, asked: AskedFor): Promise<Proposal> {
-    if (!isAskable(asked)) return unaskable(file, asked)
-
-    try {
-      if (asked.kind === 'movie') {
-        const answer = await session.lookUp({
-          kind: 'movie',
-          // The path goes with every question: it is what a library manager
-          // identifies the file by, and it is ignored by a database.
-          filePath: file.path,
-          title: asked.query.trim() || undefined,
-          year: asked.year.trim() || undefined
-        })
-        if (isProblem(answer)) return { ...unaskable(file, asked), problem: answer.problem }
-        return movieProposal(file, asked, answer.matches)
-      }
-
-      const series = await seriesFor(asked.show, asked.year, file.path)
-      const best = series[0]
-      if (!best) return episodeProposal(file, asked, series, undefined)
-
-      /*
-       * The episode, asked of whichever service found the series. Sonarr is
-       * handed the file and answers with the episode it imported it as;
-       * themoviedb.org is handed the numbers and answers with the episode of
-       * that name. A refusal is an answer — the series has no such episode —
-       * and the proposal says so plainly.
-       */
-      const full = await session.fillIn({
-        ...best,
-        filePath: file.path,
-        season: Number(asked.season),
-        episode: Number(asked.episode)
-      })
-      return episodeProposal(file, asked, series, isProblem(full) ? undefined : full)
-    } catch (error) {
-      // One file that could not be reached is not a reason to lose the
-      // seventy-nine that could.
-      return {
-        ...unaskable(file, asked),
-        problem: error instanceof Error ? error.message : String(error)
-      }
-    }
+    return proposalFor(file, asked, session, seriesFor)
   }
 
   /** Search for every file, then show what came back. */

@@ -223,7 +223,7 @@ export function fileStatus(result: AnalysisResult): FileStatus {
    * a stream — so the early way out has to know about the rename, or a file
    * whose only fault is its name lands in Passed and is never offered.
    */
-  if (result.verdict === 'ok' && !result.plan.rename) return 'passed'
+  if (result.verdict === 'ok' && !result.plan.rename && !result.plan.lookup) return 'passed'
   // Same rule as the "blocked" facet and the detail pane's explanations.
   if (isBlocked(result)) return 'manual'
   if (result.plan.requiresTranscode) return 'reencode'
@@ -236,7 +236,7 @@ export function fileStatus(result: AnalysisResult): FileStatus {
    * re-encoded and also renaming is a re-encode, and calling it Fixable
    * would promise a lossless repair that is not going to happen.
    */
-  if (result.plan.rename) return 'fixable'
+  if (result.plan.rename || result.plan.lookup) return 'fixable'
   // Only advisory warnings are left, and the repair has nothing to change.
   return 'passed'
 }

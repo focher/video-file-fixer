@@ -164,6 +164,16 @@ export interface ScanState {
    */
   rename?: { from: string; to: string }
 
+  /**
+   * The pattern is waiting on knowing what the file is.
+   *
+   * Raised by the naming check when every token in the pattern is a real one
+   * and the file has nothing behind them. The repair that answers it does not
+   * do the searching — it only puts `lookup` on the plan, and the lookup runs
+   * before the job is queued. See `auto-metadata`.
+   */
+  needsLookup?: boolean
+
   /** Language tags and default/forced flags to write. */
   trackChanges: TrackPlanChange[]
   /** The audio track chosen to be the default. */
@@ -221,6 +231,8 @@ export interface ScanSignals {
   firstSubtitleIndex?: number
   /** The name the Output pattern asks for, when the file does not have it. */
   rename?: { from: string; to: string }
+  /** The pattern cannot be filled in until something says what this file is. */
+  needsLookup?: boolean
 }
 
 /**
@@ -319,6 +331,7 @@ export interface PlanFragment {
   resyncSubtitles?: RepairPlan['resyncSubtitles']
   videoLevel?: number
   rename?: RepairPlan['rename']
+  lookup?: true
 }
 
 export interface RepairResult {
@@ -408,6 +421,7 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
 
   if (signals.targetContainer) next.targetContainer = signals.targetContainer
   if (signals.rename) next.rename = signals.rename
+  if (signals.needsLookup) next.needsLookup = true
   if (signals.containerChange) next.containerChange = true
   if (signals.needsTranscode) next.needsTranscode = true
   if (signals.needsDeinterlace) next.needsDeinterlace = true

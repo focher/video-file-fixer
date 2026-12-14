@@ -64,6 +64,7 @@ import { resyncSubtitles } from './repairs/resync-subtitles.js'
 import { fixTrackMetadata } from './repairs/fix-track-metadata.js'
 import { manualMetadata } from './repairs/manual-metadata.js'
 import { dropCoverArt } from './repairs/drop-cover-art.js'
+import { lookUpMetadata } from './repairs/look-up-metadata.js'
 import { renameToPattern } from './repairs/rename-to-pattern.js'
 
 /**
@@ -145,9 +146,12 @@ export const REPAIR_MODULES: readonly RepairModule[] = [
   // every rule that had a view about the same track.
   manualMetadata,
   dropCoverArt,
-  // Asks for no strategy at all, so it can run anywhere; last, because a
-  // rename is the one thing that is true of the file whatever else happens
-  // to it.
+  // The last two ask for no strategy at all, so they can run anywhere, and
+  // they go last because they are about the file's name rather than its
+  // contents — true of it whatever else happens to it. The lookup comes
+  // before the rename for the reason the sequence exists at all: the name is
+  // worked out from what the lookup found.
+  lookUpMetadata,
   renameToPattern
 ]
 

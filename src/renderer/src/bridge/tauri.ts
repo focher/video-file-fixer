@@ -30,7 +30,9 @@ import type { RepairHost } from '@shared/host.js'
 import { DOLBY_VISION_HDR10_FILTER } from '@shared/plex/rules.js'
 import { runScan, type KnownFile } from '@shared/plex/scan.js'
 import { loadLibrary } from '../library.js'
-import { RepairRunner, type CopyBackReport } from '@shared/plex/runner.js'
+import { RepairRunner, type CopyBackReport, type LookupNote } from '@shared/plex/runner.js'
+import { kindOf, lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
+import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
 import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
@@ -1328,21 +1330,67 @@ function buildApi() {
               // Checked again: the probe is the slow part, and a file probed
               // before the click must not be queued after it.
               if (batch.cancelled) break
+              // `edits` is set when this came from the metadata screen: the
+              // plan then includes what was asked for by hand. With
+              // `editsOnly`, the plan is that edit and nothing else — the
+              // rules are not asked, because the edit is often the fact
+              // that changes their answer.
+              let analysed =
+                request.editsOnly && request.edits
+                  ? analyzeEditOnly(probed, settings, request.edits)
+                  : analyzeFile(probed, settings, request.edits)
+
+              /*
+               * The lookup, and then the analysis again on top of it.
+               *
+               * This is what makes identifying and renaming one repair rather
+               * than two. The tags the search returns are folded into the
+               * same `edits` a person would have typed, the file is analysed
+               * again with them in hand, and everything downstream — the name
+               * the pattern produces, the tags the job writes, where the
+               * output lands — is worked out from a file that now says what
+               * it is. Nothing about the runner has to know a lookup happened
+               * except the log, which says so.
+               *
+               * It deliberately does not run for an edit somebody made by
+               * hand: that edit is the answer to this very question, already
+               * given, and searching again would be second-guessing it.
+               */
+              let lookupNote: LookupNote | undefined
+              if (analysed.plan.lookup && !request.edits) {
+                const kind = kindOf(probed)
+                if (!anythingAskable(settings, kind)) {
+                  lookupNote = {
+                    found: false,
+                    asked: probed.fileName,
+                    problem:
+                      kind === 'tv'
+                        ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata, or switch on Sonarr under Settings → Services.'
+                        : 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr under Settings → Services.'
+                  }
+                } else {
+                  const session = metadataSession({ fetch: fetchThroughRust }, settings)
+                  const outcome = await timed('batch', `looking up ${probed.fileName}`, () =>
+                    lookUpForRepair(probed, session, kind)
+                  )
+                  if (wasFound(outcome)) {
+                    lookupNote = { found: true, label: outcome.label, why: outcome.why, asked: probed.fileName }
+                    analysed = analyzeFile(probed, settings, { tags: outcome.tags })
+                  } else {
+                    lookupNote = { found: false, problem: outcome.problem, asked: outcome.asked }
+                  }
+                }
+              }
+
+              if (batch.cancelled) break
               jobs.push(
                 active.enqueue({
-                  // `edits` is set when this came from the metadata screen: the
-                  // plan then includes what was asked for by hand. With
-                  // `editsOnly`, the plan is that edit and nothing else — the
-                  // rules are not asked, because the edit is often the fact
-                  // that changes their answer.
-                  result:
-                    request.editsOnly && request.edits
-                      ? analyzeEditOnly(probed, settings, request.edits)
-                      : analyzeFile(probed, settings, request.edits),
+                  result: analysed,
                   settings,
                   mode: repairModeFor(probed.path, overrides, settings.defaultMode, mode),
                   caps: environment.capabilities,
-                  scanRoot: request.scanRoot
+                  scanRoot: request.scanRoot,
+                  lookup: lookupNote
                 })
               )
             } catch (error) {

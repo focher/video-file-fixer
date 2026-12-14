@@ -81,12 +81,27 @@ export interface RunnerBinaries {
   doviToolPath?: string
 }
 
+/**
+ * What the lookup on the way into the queue settled.
+ *
+ * The search itself happens before the job exists — it has to, because what it
+ * finds is what the name is worked out from — so the job would otherwise have
+ * no account of the most consequential thing that happened to it. This is that
+ * account, and it is written into the log whether the lookup worked or not.
+ * See `auto-metadata`.
+ */
+export type LookupNote =
+  | { found: true; label: string; why: string; asked: string }
+  | { found: false; problem: string; asked: string }
+
 export interface EnqueueOptions {
   result: AnalysisResult
   settings: AppSettings
   mode: RepairMode
   caps?: EncoderCapabilities
   scanRoot?: string
+  /** Set when the plan asked to be identified first. See `LookupNote`. */
+  lookup?: LookupNote
 }
 
 export type JobListener = (job: Job) => void
@@ -624,7 +639,7 @@ export class RepairRunner {
    * file is `force-transcode`, which is what keeps "safe remux" safe.
    */
   enqueue(options: EnqueueOptions): Job {
-    const { result, settings, mode, scanRoot } = options
+    const { result, settings, mode, scanRoot, lookup } = options
     const id = newId()
     // What the file will say about itself once this job is done: its own tags
     // with whatever the plan is about to write over the top. A naming pattern
@@ -687,6 +702,36 @@ export class RepairRunner {
               : '')
         }
       ]
+    }
+
+    /*
+     * What the lookup did, said before anything else about this job.
+     *
+     * It belongs at the top because it is the reason the rest of the job looks
+     * the way it does: the name below came out of this answer, and somebody
+     * reading the log a week later needs to see what was matched and on what
+     * grounds before they see what it was renamed to.
+     */
+    if (lookup) {
+      base.log.push(
+        lookup.found
+          ? {
+              at: Date.now(),
+              level: 'info',
+              text: `Identified as ${lookup.label}`,
+              detail:
+                `searched   ${lookup.asked}\n` +
+                `taken      ${lookup.why}\n\n` +
+                'Only an answer with nothing left to choose between is taken without being asked. ' +
+                'Anything less certain is left for Edit metadata.'
+            }
+          : {
+              at: Date.now(),
+              level: 'warn',
+              text: 'Could not settle what this file is',
+              detail: `searched   ${lookup.asked}\n\n${lookup.problem}`
+            }
+      )
     }
 
     // In the list before anything reports on it, because `update` will not
@@ -754,7 +799,23 @@ export class RepairRunner {
       // byte of it changes — so it is worth doing and must not cost what a
       // repair costs.
       if (!renameOnly) {
-        const nothing = nothingToDo(result)
+        /*
+         * A lookup that came back unsure is not "nothing to do".
+         *
+         * Without this the job would end on "already Plex-ready", which is
+         * both wrong and the most discouraging thing it could say: the file
+         * cannot be named, the app knows exactly why, and the one line the
+         * person reads would be the one line that does not mention it.
+         */
+        const nothing =
+          lookup && !lookup.found
+            ? {
+                outcome: 'blocked' as JobOutcome,
+                message: 'Nothing was renamed — what this file is could not be settled',
+                text: 'the lookup did not settle what this file is',
+                detail: `${lookup.problem}\n\nSearched for ${lookup.asked}.`
+              }
+            : nothingToDo(result)
         const job: Job = {
           ...base,
           stage: 'finished',
@@ -1272,14 +1333,15 @@ export class RepairRunner {
     }
 
     // The same gate the header editor uses: what does the file say now?
+    let written: MediaFile
     try {
-      const probed = await probeFile(result.file.path, {
+      written = await probeFile(result.file.path, {
         ffprobePath: this.binaries.ffprobePath,
         host: this.host
       })
       const missing = Object.entries(tags).filter(([key, value]) => {
-        const written = Object.entries(probed.tags).find(([name]) => name.toLowerCase() === key)?.[1]
-        return value.trim() === '' ? written != null && written.trim() !== '' : (written ?? '') !== value
+        const got = Object.entries(written.tags).find(([name]) => name.toLowerCase() === key)?.[1]
+        return value.trim() === '' ? got != null && got.trim() !== '' : (got ?? '') !== value
       })
       if (missing.length > 0) {
         throw new Error(`the file does not read back with ${missing.map(([key]) => key).join(', ')}`)
@@ -1287,6 +1349,35 @@ export class RepairRunner {
     } catch (error) {
       this.log(id, 'warn', 'The tags did not verify; falling back to a full rewrite', String(error))
       return false
+    }
+
+    /*
+     * And where is the index now?
+     *
+     * `mp4tags` keeps `free` padding beside the header so it can grow without
+     * moving `mdat`. When what is being written outgrows that padding it does
+     * the other thing it can do: it writes the header at the end of the file.
+     * Measured, not assumed — a faststart m4v given a title, a year and a
+     * summary comes back with its index at the back.
+     *
+     * Left there, the job reports success and the next scan reports a blocker
+     * this repair caused, which is a second pass over the whole film for
+     * something that was right before it started. So it is put back here, in
+     * the job that moved it, and the file is left no worse than it was found.
+     */
+    if (result.file.faststart === true && written.faststart === false) {
+      this.log(
+        id,
+        'info',
+        'The tags outgrew the padding beside the index, so mp4tags moved the index to the end',
+        'Putting it back at the front now, in this job, rather than leaving the next scan to report it.'
+      )
+      if (!(await this.putIndexBack(id, result.file.path))) {
+        // Whatever could not be done cheaply, the ordinary rewrite does as a
+        // matter of course: every MP4 this app writes comes out index-first.
+        this.log(id, 'warn', 'Could not put the index back on its own; falling back to a full rewrite')
+        return false
+      }
     }
 
     const running = this.jobs.get(id)
@@ -2210,6 +2301,77 @@ export class RepairRunner {
       }
     }
     throw lastError
+  }
+
+  /**
+   * Put the index back at the front, after writing tags moved it to the end.
+   *
+   * One pass with qt-faststart and a rename over the original. It is not the
+   * instant edit the tag write was — the film is read and written once — but
+   * the alternative is a file that was faststart before the repair and is not
+   * after it, and the second repair the next scan would ask for costs exactly
+   * the same pass. Doing it here means one job, which is what was asked for.
+   *
+   * False for anything it will not do, so the caller can fall back to the
+   * ordinary rewrite, which writes every MP4 index-first anyway.
+   */
+  private async putIndexBack(id: string, path: string): Promise<boolean> {
+    const qtFaststartPath = this.binaries.qtFaststartPath
+    if (!qtFaststartPath) return false
+
+    const before = await probeFile(path, { ffprobePath: this.binaries.ffprobePath, host: this.host })
+    const temporaryPath = temporaryPathFor(path, this.host)
+    const started = performance.now()
+    try {
+      await runQtFaststart({
+        qtFaststartPath,
+        input: path,
+        output: temporaryPath,
+        spawn: (binary, binaryArgs) => this.host.spawnProcess(binary, binaryArgs)
+      })
+    } catch (error) {
+      await discardTemporary(temporaryPath, this.host)
+      this.log(
+        id,
+        'warn',
+        'qt-faststart could not move the index back',
+        error instanceof QtFaststartError
+          ? `${error.message}${error.outputTail ? `\n\n${error.outputTail}` : ''}`
+          : String(error)
+      )
+      return false
+    }
+
+    /*
+     * The same two questions the main path asks of it: did it write anything
+     * — it exits 0 having written nothing when the last atom is not the index
+     * — and does what it wrote still hold the same streams and the same tags
+     * as what went in.
+     */
+    let moved: MediaFile
+    try {
+      const info = await this.host.stat(temporaryPath).catch(() => undefined)
+      if (!info) throw new Error('it wrote no output')
+      moved = await probeFile(temporaryPath, { ffprobePath: this.binaries.ffprobePath, host: this.host })
+      const mismatch = indexMoveMismatch(before, moved)
+      if (mismatch) throw new Error(mismatch)
+      if (moved.faststart !== true) throw new Error('the index is still not at the front')
+    } catch (error) {
+      await discardTemporary(temporaryPath, this.host)
+      this.log(id, 'warn', 'The moved index did not verify; leaving the file as it is', String(error))
+      return false
+    }
+
+    // Beside the file it replaces, so this is a rename on one volume and the
+    // tagged header that was just written is never at risk of being half
+    // overwritten by a copy.
+    await this.host.rename(temporaryPath, path)
+    this.addPhase(id, 'qt-faststart', performance.now() - started, {
+      bytes: moved.sizeBytes,
+      note: 'index put back at the front after the tag write moved it'
+    })
+    this.log(id, 'info', 'The index is back at the front; the file needs no second repair')
+    return true
   }
 
   /**
