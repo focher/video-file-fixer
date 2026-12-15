@@ -3897,6 +3897,17 @@ select.bulk-metadata-found {
   line-height: 1;
 }
 
+/* A menu inside a dialog opens to the right of its trigger, not to the left.
+
+   The toolbar menus this component was built for sit at the right-hand edge of
+   the window, so the popover hangs leftwards from its trigger. A dialog scrolls
+   its own body, which clips anything reaching past its edge — and the sources
+   menu sits at the dialog's left margin, so half of it was cut off. */
+.subtitle-dialog .menu-button-popover {
+  right: auto;
+  left: 0;
+}
+
 .subtitle-sources,
 .subtitle-actions,
 .subtitle-models {

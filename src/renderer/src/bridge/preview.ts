@@ -886,10 +886,18 @@ export function installPreviewBridge(): void {
           how: 'Transcribed by Whisper, on this machine'
         }),
 
+      /*
+       * The real shape, not an approximation of it: the screen reads `how`
+       * into the line that says where the subtitle came from, and counts
+       * `untranslated` into a note. A stub missing either one throws on a
+       * success path, which is the one path a harness has to get right.
+       */
       translate: (opId: string) =>
         pretendToWork(opId, 'Translating', {
           cues: [{ startMs: 1000, endMs: 3500, text: 'Ceci est la prévisualisation.' }],
-          language: 'fra'
+          language: 'fra',
+          untranslated: [],
+          how: 'Translated from eng to fra by a preview'
         }),
 
       readTrack: (opId: string) =>

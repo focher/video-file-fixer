@@ -34,6 +34,34 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.10',
+    headline: 'Translating a track that is already in the film is two clicks, and never overwrites it.',
+    changes: [
+      {
+        title: 'Tick a track, press Translate',
+        body:
+          'Translating a subtitle the film already has meant finding it, opening it, and then finding the '
+          + 'translate controls underneath everything else \u2014 three steps, the first of which the app '
+          + 'should have done itself. Tick the track, choose the language and press the button: it reads the '
+          + 'track and translates it in one go.'
+      },
+      {
+        title: 'A translation is only ever added',
+        body:
+          'It goes in as a new track, or out as a file of its own, and the track it was made from is left '
+          + 'exactly as it is. A translation is a second opinion; writing it over the thing it was made from '
+          + 'would leave nothing to compare it against. The screen now says so, and offers nothing else.'
+      },
+      {
+        title: 'One dropdown for where a subtitle comes from',
+        body:
+          'Finding one online, taking one off disk and writing one from the audio were four buttons in a '
+          + 'row, reading as four unrelated things to do. They are four answers to one question, and they '
+          + 'are now behind one trigger that says what each of them does.'
+      }
+    ]
+  },
+  {
     version: '0.7.9',
     headline: 'A picked file that cannot be scanned says so, and a transcription is timed.',
     changes: [

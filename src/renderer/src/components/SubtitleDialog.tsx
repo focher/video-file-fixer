@@ -24,6 +24,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AnalysisResult, AppSettings, SubtitleStream } from '@shared/types.js'
 import { languageName, normalizeLanguage } from '@shared/languages.js'
 import LanguagePicker from './LanguagePicker.js'
+import MenuButton from './MenuButton.js'
 import { newId } from '@shared/ids.js'
 import { isTextSubtitle } from '@shared/plex/rules.js'
 import type { Cue } from '@shared/subtitles/cues.js'
@@ -389,6 +390,51 @@ export default function SubtitleDialog({
     setNote('The lines have been moved. The film is untouched until you put the track into it.')
   }
 
+  /** What to say about lines the model would not translate, wherever it was asked. */
+  const untranslatedNote = (count: number): string =>
+    `${count} line${count === 1 ? '' : 's'} came back from the model unusable even after a retry, and kept the ` +
+    'original wording rather than being left blank.'
+
+  /**
+   * Translate the ticked track, without making anybody open it first.
+   *
+   * Translating a track that is already in the film was a three-step errand:
+   * open it, scroll past everything that can be done to a loaded subtitle,
+   * then translate. Opening it is the app's business, not the user's — so
+   * ticking the track and pressing this reads it and translates it in one go.
+   *
+   * One at a time. Each translation is its own run through a language model,
+   * and the screen below holds one subtitle: two at once would be two long
+   * waits for one result.
+   */
+  const translatePicked = (): void => {
+    const index = [...picked][0]
+    const track = textTracks.find((item) => item.index === index)
+    if (!track) return
+    const from = normalizeLanguage(track.language)
+    void (async () => {
+      const done = await run(`Translating track ${index} to ${languageName(target)}`, async (opId) => {
+        const cues = await api.readTrack(opId, file.path, index)
+        // Cast for the same reason `run` casts: `failed` is deliberately
+        // written against `unknown`, so it reports the failure without
+        // narrowing the half that is left.
+        if (failed(cues)) return cues
+        return api.translate(opId, cues as Cue[], from, target)
+      })
+      if (!done) return
+      setLoaded({
+        cues: done.cues,
+        language: target,
+        origin: `${done.how} \u2014 from track ${index}`,
+        translatedFrom: from
+        // No `replaces`, deliberately: see `save`. A translation never goes
+        // over the track it was made from.
+      })
+      setCandidates(undefined)
+      if (done.untranslated.length > 0) setNote(untranslatedNote(done.untranslated.length))
+    })()
+  }
+
   const translateIt = (): void => {
     if (!loaded) return
     void (async () => {
@@ -406,12 +452,7 @@ export default function SubtitleDialog({
           timing: loaded.timing,
           retimed: loaded.retimed
         })
-        if (done.untranslated.length > 0) {
-          setNote(
-            `${done.untranslated.length} line${done.untranslated.length === 1 ? '' : 's'} came back from the model ` +
-              'unusable even after a retry, and kept the original wording rather than being left blank.'
-          )
-        }
+        if (done.untranslated.length > 0) setNote(untranslatedNote(done.untranslated.length))
       }
     })()
   }
@@ -497,6 +538,28 @@ export default function SubtitleDialog({
       }
     })()
   }
+
+  /**
+   * The ticked track a translation can be made from, if there is exactly one.
+   *
+   * One at a time, and not into the language it is already in: the button
+   * says which track and which language rather than leaving it to be guessed
+   * from whatever is ticked above it.
+   */
+  const translatableTrack = useMemo(() => {
+    if (picked.size !== 1) return undefined
+    const track = textTracks.find((item) => item.index === [...picked][0])
+    if (!track) return undefined
+    return normalizeLanguage(track.language) === normalizeLanguage(target) ? undefined : track
+  }, [picked, textTracks, target])
+
+  /** Why the translate button is off, said in the place somebody will look. */
+  const whyNotTranslatable =
+    picked.size === 0
+      ? 'Tick the track to translate'
+      : picked.size > 1
+        ? 'Translating goes one track at a time'
+        : `That track is already in ${languageName(target)}`
 
   const coverage = loaded ? cuesDurationMs(loaded.cues) / 1000 : 0
   const duration = file.durationSeconds ?? 0
@@ -584,6 +647,36 @@ export default function SubtitleDialog({
               corrected tracks go back in a single rewrite of the film. A track already in step is reported and left
               exactly as it was. The original is moved into the backup folder first when backups are on.
             </p>
+
+            {/* ---------- translating one of them ---------- */}
+            <div className="subtitle-actions">
+              <LanguagePicker
+                label="Translate into"
+                value={target}
+                onChange={setTarget}
+                disabled={!!busy}
+                preferred={settings.preferredLanguages}
+                omit={['und']}
+              />
+              <button
+                disabled={!!busy || !translatableTrack}
+                onClick={translatePicked}
+                title={
+                  translatableTrack
+                    ? `Read track ${translatableTrack.index} and translate it into ${languageName(target)}`
+                    : whyNotTranslatable
+                }
+              >
+                {translatableTrack
+                  ? `Translate track ${translatableTrack.index} from ${languageName(translatableTrack.language)}`
+                  : 'Translate a track'}
+              </button>
+            </div>
+            <p className="section-hint">
+              Tick one track and this reads it and translates it in a single step. What comes back is{' '}
+              <strong>added as a new track</strong> or saved as a file of its own — the track it was made from is
+              never written over.
+            </p>
           </>
         ) : null}
 
@@ -598,23 +691,49 @@ export default function SubtitleDialog({
         {/* ---------- adding one ---------- */}
         <h4 className="block-heading">Add a subtitle</h4>
         <div className="subtitle-sources">
-          <button disabled={!!busy} onClick={search}>
-            Find one online
-          </button>
-          <button disabled={!!busy} onClick={addFromFile}>
-            From a file on disk…
-          </button>
-          <button disabled={!!busy} onClick={() => fromAudio(false)}>
-            Write one from the audio
-          </button>
-          <button disabled={!!busy} onClick={() => fromAudio(true)}>
-            …and translate it to English
-          </button>
+          {/*
+            One trigger rather than four buttons. They are four answers to the
+            same question — where this subtitle is to come from — and as a row
+            they read as four unrelated things to do, with the longest of them
+            setting the width of everything beside it.
+          */}
+          <MenuButton
+            label="Where from…"
+            title="Where the new subtitle should come from"
+            disabled={!!busy}
+            disabledTitle="Something is already running"
+            items={[
+              {
+                key: 'online',
+                label: 'Find one online',
+                hint: 'Search the providers set up under Settings → Subtitles',
+                onSelect: search
+              },
+              {
+                key: 'disk',
+                label: 'From a file on disk…',
+                hint: 'An .srt you already have; the language is read from its name',
+                onSelect: addFromFile
+              },
+              {
+                key: 'audio',
+                label: 'Write one from the audio',
+                hint: 'Whisper listens to the film and writes down what it hears',
+                onSelect: () => fromAudio(false)
+              },
+              {
+                key: 'audio-english',
+                label: 'Write one from the audio, in English',
+                hint: 'Whisper’s own translation, which only ever produces English',
+                onSelect: () => fromAudio(true)
+              }
+            ]}
+          />
         </div>
         <p className="section-hint">
           Writing one from the audio goes through Whisper, set up under Settings → Subtitles. Translating in the same
-          pass is Whisper’s own, which only ever produces English; translating afterwards, below, goes through a
-          language model and will produce anything.
+          pass is Whisper’s own, which only ever produces English; translating a subtitle that already exists goes
+          through a language model and will produce anything.
         </p>
 
         {/* ---------- what came back from a search ---------- */}
@@ -675,19 +794,38 @@ export default function SubtitleDialog({
               <button disabled={!!busy} onClick={check}>
                 {loaded.timing ? 'Check the timing again' : 'Check the timing'}
               </button>
-              <button className="primary" disabled={!!busy} onClick={save}>
-                {loaded.replaces !== undefined && !loaded.translatedFrom
-                  ? `Replace track ${loaded.replaces} in the film`
-                  : 'Add to the film as a track'}
+              <button
+                className="primary"
+                disabled={!!busy}
+                onClick={save}
+                title={
+                  loaded.translatedFrom
+                    ? 'A translation is always added beside what it was made from, never over it'
+                    : undefined
+                }
+              >
+                {loaded.translatedFrom
+                  ? 'Add as a new track'
+                  : loaded.replaces !== undefined
+                    ? `Replace track ${loaded.replaces} in the film`
+                    : 'Add to the film as a track'}
               </button>
               <button
                 disabled={!!busy}
                 onClick={saveAsFile}
                 title="Write it out as an .srt of your own, leaving the film untouched"
               >
-                Save as a file…
+                {loaded.translatedFrom ? 'Save as a new file…' : 'Save as a file…'}
               </button>
             </div>
+            {loaded.translatedFrom ? (
+              <p className="section-hint">
+                Those are the only two places a translation goes: in as a new {languageName(loaded.language)} track,
+                or out as a file. The {languageName(loaded.translatedFrom)} it was made from stays exactly as it is —
+                a translation is a second opinion, and overwriting the thing it was made from would leave nothing to
+                compare it against.
+              </p>
+            ) : null}
 
             {loaded.timing ? (
               <div className="subtitle-timing">
