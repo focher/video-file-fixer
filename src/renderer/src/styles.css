@@ -4024,6 +4024,15 @@ select.bulk-metadata-found {
   width: 160px;
 }
 
+/* The clock does not wrap and does not jostle the bar beside it as the
+   seconds tick: fixed digits, and nothing else allowed to shrink it. */
+.subtitle-clock {
+  flex: none;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The subtitle screen, put aside while it keeps working.
 
    Fixed to the bottom corner rather than in the layout: it appears and
@@ -4065,6 +4074,12 @@ select.bulk-metadata-found {
 .subtitle-aside progress {
   width: 110px;
   flex: none;
+}
+
+.subtitle-aside .mono {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- starting a repair ---------- */

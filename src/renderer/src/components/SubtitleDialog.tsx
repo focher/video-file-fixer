@@ -32,6 +32,7 @@ import type { SyncReport } from '@shared/subtitles/sync.js'
 import type { LlmModel } from '@shared/subtitles/llm.js'
 import { cuesDurationMs, formatSrt } from '@shared/subtitles/cues.js'
 import { formatDuration } from '../format.js'
+import { formatStopwatch, formatTaken, remainingFrom } from '@shared/time.js'
 
 /** A subtitle that has been loaded, and where it came from. */
 interface Loaded {
@@ -55,7 +56,15 @@ interface Loaded {
   replaces?: number
 }
 
-type Busy = { opId: string; what: string; step: string; fraction?: number }
+/**
+ * `startedAt` is what the clock on the screen counts from.
+ *
+ * A transcription is the longest thing this app does and the only one with no
+ * outward sign of life beyond a bar: knowing it has been going four minutes,
+ * and roughly how many are left, is the difference between waiting and
+ * wondering whether it has hung.
+ */
+type Busy = { opId: string; what: string; step: string; fraction?: number; startedAt: number }
 
 /**
  * Anything the API hands back may be a problem instead; this is that test.
@@ -128,7 +137,7 @@ export default function SubtitleDialog({
    */
   onMinimise: () => void
   /** What is running, so the app can say so while this is out of the way. */
-  onBusyChange?: (busy: { what: string; step: string; fraction?: number } | undefined) => void
+  onBusyChange?: (busy: { what: string; step: string; fraction?: number; startedAt: number } | undefined) => void
   /** The film was rewritten, so the row should be re-read. */
   onWrote: (path: string) => void
 }): React.JSX.Element | null {
@@ -163,10 +172,27 @@ export default function SubtitleDialog({
     [api]
   )
 
+  /**
+   * The second hand.
+   *
+   * It runs only while something is running: an idle screen re-rendering once
+   * a second for ever would be a strange thing to leave behind a dialog
+   * nobody is watching.
+   */
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!busy) return undefined
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [busy?.opId])
+
   // Said upwards so the app can show it while this screen is out of the way,
   // and withdrawn when this unmounts so a finished run leaves no bar behind.
   useEffect(() => {
-    onBusyChange?.(busy ? { what: busy.what, step: busy.step, fraction: busy.fraction } : undefined)
+    onBusyChange?.(
+      busy ? { what: busy.what, step: busy.step, fraction: busy.fraction, startedAt: busy.startedAt } : undefined
+    )
   }, [busy, onBusyChange])
   useEffect(() => () => onBusyChange?.(undefined), [onBusyChange])
 
@@ -182,7 +208,7 @@ export default function SubtitleDialog({
       const opId = newId()
       setProblem(undefined)
       setNote(undefined)
-      setBusy({ opId, what, step: what })
+      setBusy({ opId, what, step: what, startedAt: Date.now() })
       try {
         const outcome = await work(opId)
         if (failed(outcome)) {
@@ -324,12 +350,22 @@ export default function SubtitleDialog({
 
   const fromAudio = (translateToEnglish: boolean): void => {
     void (async () => {
+      const startedAt = Date.now()
       const written = await run(
         translateToEnglish ? 'Transcribing and translating' : 'Transcribing',
         (opId) => api.transcribe(opId, result, { translateToEnglish })
       )
       if (written) {
-        setLoaded({ cues: written.cues, language: written.language, origin: written.how })
+        // The length of the run goes into the line that says where the
+        // subtitle came from, and stays there. It is the one number anybody
+        // asks about afterwards — whether this machine is worth transcribing
+        // on at all — and the clock it was read off vanishes the moment the
+        // run ends.
+        setLoaded({
+          cues: written.cues,
+          language: written.language,
+          origin: `${written.how} — took ${formatTaken(Date.now() - startedAt)}`
+        })
         setCandidates(undefined)
       }
     })()
@@ -724,6 +760,19 @@ export default function SubtitleDialog({
           <div className="subtitle-busy">
             <div className="detail-text">{busy.step}</div>
             <progress value={busy.fraction ?? undefined} max={1} />
+            {/*
+              How long it has been going, and — once there is enough of a run
+              to extrapolate from honestly — how much of it is left.
+            */}
+            <span className="subtitle-clock mono" title="How long this has been running">
+              {formatStopwatch(now - busy.startedAt)}
+              {(() => {
+                const left = remainingFrom(now - busy.startedAt, busy.fraction)
+                return left === undefined ? null : (
+                  <span className="muted"> · about {formatTaken(left)} left</span>
+                )
+              })()}
+            </span>
             <button className="ghost" onClick={() => api.cancel(busy.opId)}>
               Stop
             </button>

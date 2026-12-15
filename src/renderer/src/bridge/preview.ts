@@ -829,7 +829,15 @@ export function installPreviewBridge(): void {
        */
       confirm: async (text: string): Promise<boolean> => window.confirm(text),
       say: async (text: string): Promise<void> => window.alert(text),
-      pickPaths: async (): Promise<string[]> => ['/library/Movies'],
+      /*
+       * A film and a trailer, because "Add files…" is a picker that shows
+       * every file: the harness should be able to show both what happens to
+       * the one that is scanned and what is said about the one that is not.
+       */
+      pickPaths: async (): Promise<string[]> => [
+        '/library/Movies/Arrival (2016)/Arrival (2016).mkv',
+        '/library/Movies/Arrival (2016)/Arrival trailer.avi'
+      ],
       pickFolders: async (): Promise<string[]> => ['/library/Movies'],
       pickDirectory: async (): Promise<undefined> => undefined,
       pickBinary: async (): Promise<undefined> => undefined,

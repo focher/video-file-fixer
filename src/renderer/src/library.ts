@@ -8,7 +8,14 @@
 
 import type { AnalysisResult, MediaFile } from '@shared/types.js'
 
-export { isWithin, matchesSearch, probesWorthKeeping, stalePaths } from '@shared/library.js'
+export {
+  isWithin,
+  matchesSearch,
+  probesWorthKeeping,
+  stalePaths,
+  unsupportedPickMessage,
+  unsupportedPicks
+} from '@shared/library.js'
 
 export interface LibraryEntry {
   /** Absolute path; the key. */

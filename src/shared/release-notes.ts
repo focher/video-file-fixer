@@ -34,6 +34,31 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.9',
+    headline: 'A picked file that cannot be scanned says so, and a transcription is timed.',
+    changes: [
+      {
+        title: '\u201cAdd files\u2026\u201d says why a file was not added',
+        body:
+          'The picker shows every file, on purpose \u2014 pointing at something and being told why it is not '
+          + 'listed is worth more than a dialog that greys it out and explains nothing. But the scan then '
+          + 'kept only the extensions named in Settings and said nothing about the rest, so picking an .avi '
+          + 'looked exactly like the button being broken: the dialog opened, the file was picked, the list '
+          + 'did not change. It now says which files it will not look at and what is scanned, and adds the '
+          + 'rest of what you picked.'
+      },
+      {
+        title: 'A transcription is on the clock',
+        body:
+          'Writing a subtitle from the audio runs for minutes on a GPU and an hour without one. There is now '
+          + 'a clock beside the bar counting the run, and \u2014 once there is enough of it to extrapolate '
+          + 'from honestly \u2014 roughly how much is left. It carries on in the corner while the screen is '
+          + 'put aside, and when it finishes the line that says where the subtitle came from says how long '
+          + 'it took.'
+      }
+    ]
+  },
+  {
     version: '0.7.8',
     headline: 'Subtitles can be written into the film again, and a transcription survives being clicked away from.',
     changes: [

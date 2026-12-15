@@ -82,3 +82,69 @@ export function probesWorthKeeping(
   }
   return [...byPath].map(([path, file]) => ({ path, file }))
 }
+
+/** The file name's extension, lower case and without its dot; '' when it has none. */
+function extensionOf(path: string): string {
+  const name = path.split(/[\\/]/).pop() ?? ''
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+/** The extension list as Settings holds it, normalised for comparing. */
+function scannedExtensions(extensions: string[]): Set<string> {
+  return new Set(extensions.map((extension) => extension.trim().replace(/^\./, '').toLowerCase()).filter(Boolean))
+}
+
+/**
+ * The picked files whose type the scan will not look at.
+ *
+ * The file picker deliberately shows every file: a folder of `.avi` is worth
+ * being able to point at, and a picker that greys them out says nothing about
+ * why. The scan then keeps only the extensions named in Settings — silently,
+ * because for a folder of ten thousand files silence is the only sane answer.
+ * For a file somebody chose by hand it reads as the button being broken: the
+ * dialog opens, the file is picked, and the list does not change.
+ *
+ * So the picked paths are checked here, before the scan, and what it would
+ * drop is said out loud instead.
+ */
+export function unsupportedPicks(paths: string[], extensions: string[]): string[] {
+  const scanned = scannedExtensions(extensions)
+  // An empty list is a setting nobody has filled in, not a refusal of
+  // everything: the scan is what decides then, exactly as it did before.
+  if (scanned.size === 0) return []
+  return paths.filter((path) => !scanned.has(extensionOf(path)))
+}
+
+/** "mkv, m4v and mp4", for saying a list out loud. */
+export function listOut(items: string[]): string {
+  if (items.length === 0) return ''
+  if (items.length === 1) return items[0]
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
+}
+
+/**
+ * What to tell somebody who picked files the scan will not look at.
+ *
+ * Names the files, says what is scanned, and says where the list lives — the
+ * three things needed to either accept the answer or change it. The names are
+ * the file names rather than the whole paths: they were just chosen in a
+ * picker, so where they are is not in question.
+ */
+export function unsupportedPickMessage(refused: string[], extensions: string[]): string {
+  const names = refused.map((path) => path.split(/[\\/]/).pop() ?? path)
+  const shown = names.slice(0, 8)
+  const rest = names.length - shown.length
+  const head =
+    names.length === 1
+      ? `“${names[0]}” is not one of the file types being scanned, so it was not added.`
+      : `${names.length} of the files you picked are not file types being scanned, so they were not added:` +
+        `\n\n${shown.join('\n')}${rest > 0 ? `\n…and ${rest} more` : ''}`
+  const scanned = [...scannedExtensions(extensions)]
+  const theirs = [...new Set(refused.map(extensionOf).filter(Boolean))]
+  const settings =
+    theirs.length > 0
+      ? ` Add ${listOut(theirs)} to that list if you want ${theirs.length === 1 ? 'it' : 'them'} looked at.`
+      : ''
+  return `${head}\n\nSettings, under FFmpeg, lists the extensions that are scanned: ${listOut(scanned)}.${settings}`
+}

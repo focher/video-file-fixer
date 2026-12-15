@@ -15,6 +15,7 @@ import type {
 import { withQueuedOrder } from '@shared/jobs.js'
 import { resolveMode } from '@shared/mode.js'
 import { newId } from '@shared/ids.js'
+import { formatStopwatch } from '@shared/time.js'
 import { compareNames } from '@shared/natural-order.js'
 import { isLatest, newLedger, noteWrite, reconcile } from '@shared/settings-writes.js'
 import { DEFAULT_SORT, nextSort, sortResults, type SortState } from '@shared/sort.js'
@@ -77,6 +78,8 @@ import {
   matchesSearch,
   probesWorthKeeping,
   stalePaths,
+  unsupportedPickMessage,
+  unsupportedPicks,
   writeLibrary,
   type LibraryEntry
 } from './library.js'
@@ -192,7 +195,22 @@ export default function App(): React.JSX.Element {
    */
   const [subtitleWork, setSubtitleWork] = useState<AnalysisResult>()
   const [subtitlesAside, setSubtitlesAside] = useState(false)
-  const [subtitleBusy, setSubtitleBusy] = useState<{ what: string; step: string; fraction?: number }>()
+  const [subtitleBusy, setSubtitleBusy] =
+    useState<{ what: string; step: string; fraction?: number; startedAt: number }>()
+  /**
+   * The clock on the bar, ticking only while there is something to time.
+   *
+   * A transcription left running in the background is exactly the case the
+   * bar exists for, and "how long has this been going" is the question being
+   * asked of it.
+   */
+  const [subtitleNow, setSubtitleNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!subtitleBusy) return undefined
+    setSubtitleNow(Date.now())
+    const timer = setInterval(() => setSubtitleNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [subtitleBusy?.startedAt])
   /**
    * Where one file's repair goes, when that is not what Settings says.
    *
@@ -579,11 +597,31 @@ export default function App(): React.JSX.Element {
         setBrowsingRemote(true)
         return
       }
-      const paths =
-        kind === 'folders'
-          ? await window.videofilefixer.dialog.pickFolders()
-          : await window.videofilefixer.dialog.pickPaths()
-      await startScan(paths)
+      if (kind === 'folders') {
+        await startScan(await window.videofilefixer.dialog.pickFolders())
+        return
+      }
+
+      // Picked by hand, one file at a time, so a file the scan would drop is
+      // said out loud rather than dropped. The picker shows every file on
+      // purpose — it is the only way to point at something and be told why it
+      // is not listed — and this is the telling.
+      const picked = await window.videofilefixer.dialog.pickPaths()
+      if (picked.length === 0) return
+      // No list at all means settings have not arrived yet, and `unsupportedPicks`
+      // refuses nothing on an empty list: the scan decides, as it always did.
+      const extensions = settingsRef.current?.mediaExtensions ?? []
+      const refused = unsupportedPicks(picked, extensions)
+      if (refused.length > 0) {
+        await window.videofilefixer.dialog.say(
+          unsupportedPickMessage(refused, extensions),
+          refused.length === 1 ? 'That file was not added' : 'Those files were not added'
+        )
+      }
+      // Whatever was usable still goes in: picking six films and one trailer
+      // should add the six.
+      const usable = picked.filter((path) => !refused.includes(path))
+      if (usable.length > 0) await startScan(usable)
     },
     [startScan]
   )
@@ -2075,7 +2113,10 @@ export default function App(): React.JSX.Element {
             <span className="muted"> · {subtitleWork.file.fileName}</span>
           </span>
           {subtitleBusy ? (
-            <progress value={subtitleBusy.fraction ?? undefined} max={1} />
+            <>
+              <span className="mono">{formatStopwatch(subtitleNow - subtitleBusy.startedAt)}</span>
+              <progress value={subtitleBusy.fraction ?? undefined} max={1} />
+            </>
           ) : (
             <span className="badge ok">ready</span>
           )}
