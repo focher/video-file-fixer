@@ -3908,6 +3908,33 @@ select.bulk-metadata-found {
   left: 0;
 }
 
+/* The bar and the clock on one line, the clock not shrinking as it ticks. */
+.job-running {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.job-running .progress {
+  flex: 1;
+  min-width: 0;
+}
+
+.job-clock {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+/* What a non-repair job is doing, beside the film's name: present, but not
+   competing with the name for the eye. */
+.job-what {
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .subtitle-sources,
 .subtitle-actions,
 .subtitle-models {

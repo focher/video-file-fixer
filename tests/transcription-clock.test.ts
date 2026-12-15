@@ -73,11 +73,11 @@ describe('the subtitle screen', () => {
     expect(source).toContain('setInterval(() => setNow(Date.now()), 1000)')
   })
 
-  it('keeps the length of a transcription in the line that says where it came from', async () => {
+  it('still times the work it runs itself — reading a track, checking the timing', async () => {
     const source = await read('src/renderer/src/components/SubtitleDialog.tsx')
-    const fromAudio = source.slice(source.indexOf('const fromAudio'), source.indexOf('/* --- what can be done'))
-    expect(fromAudio).toContain('const startedAt = Date.now()')
-    expect(fromAudio).toContain('origin: `${written.how} — took ${formatTaken(Date.now() - startedAt)}`')
+    // The long two are queued now; what is left here is short, and the clock
+    // is the same one.
+    expect(source).toContain('const queue = (work: () => Promise<Job>): void =>')
   })
 
   it('tells the app when it started, so the bar can show the same clock', async () => {
@@ -91,5 +91,20 @@ describe('the bar it leaves on the main screen', () => {
     const source = await read('src/renderer/src/App.tsx')
     expect(source).toContain('formatStopwatch(subtitleNow - subtitleBusy.startedAt)')
     expect(source).toContain('if (!subtitleBusy) return undefined')
+  })
+})
+
+describe('a queued job, which is where the long work went', () => {
+  it('shows a clock while it runs', async () => {
+    const source = await read('src/renderer/src/components/JobsPanel.tsx')
+    expect(source).toContain("job.kind === 'subtitle' && job.startedAt")
+    expect(source).toContain('formatStopwatch(now - job.startedAt)')
+  })
+
+  it('keeps how long it took in the line it ends on', async () => {
+    const source = await read('src/shared/plex/runner.ts')
+    const task = source.slice(source.indexOf('enqueueTask(options: TaskJobOptions)'), source.indexOf('enqueue(options: EnqueueOptions)'))
+    expect(task).toContain('const took = ran.startedAt ? ` in ${formatTaken(Date.now() - ran.startedAt)}` : \'\'')
+    expect(task).toContain('const message = `${outcome.message}${took}`')
   })
 })

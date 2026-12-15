@@ -21,10 +21,10 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { AnalysisResult, AppSettings, SubtitleStream } from '@shared/types.js'
+import type { AnalysisResult, AppSettings, Job, SubtitleStream } from '@shared/types.js'
 import { languageName, normalizeLanguage } from '@shared/languages.js'
 import LanguagePicker from './LanguagePicker.js'
-import MenuButton from './MenuButton.js'
+import MenuButton, { type MenuButtonItem } from './MenuButton.js'
 import { newId } from '@shared/ids.js'
 import { isTextSubtitle } from '@shared/plex/rules.js'
 import type { Cue } from '@shared/subtitles/cues.js'
@@ -46,8 +46,6 @@ interface Loaded {
   timing?: SyncReport
   /** True once the timing report has been applied to the cues above. */
   retimed?: boolean
-  /** Set when this is a translation, so the written track is named for it. */
-  translatedFrom?: string
   /**
    * The stream index this came out of, when it came out of this film.
    *
@@ -112,7 +110,8 @@ export default function SubtitleDialog({
   onClose,
   onMinimise,
   onBusyChange,
-  onWrote
+  onWrote,
+  onQueued
 }: {
   result: AnalysisResult
   settings: AppSettings
@@ -141,6 +140,13 @@ export default function SubtitleDialog({
   onBusyChange?: (busy: { what: string; step: string; fraction?: number; startedAt: number } | undefined) => void
   /** The film was rewritten, so the row should be re-read. */
   onWrote: (path: string) => void
+  /**
+   * Something long was handed to the queue.
+   *
+   * The app takes it from here: it shows the Queue, and re-reads the row when
+   * the job finishes. This screen's part is over, so it closes.
+   */
+  onQueued: (job: Job) => void
 }): React.JSX.Element | null {
   const { file } = result
   const api = window.videofilefixer.subtitles
@@ -156,6 +162,29 @@ export default function SubtitleDialog({
   const [candidates, setCandidates] = useState<SubtitleCandidate[] | undefined>()
   const [models, setModels] = useState<LlmModel[] | undefined>()
   const [target, setTarget] = useState(() => normalizeLanguage(settings.preferredSubtitleLanguage))
+
+  /**
+   * The two places a translation can go, offered the same way wherever it is
+   * started from.
+   *
+   * There is no third. It is never written over the track it was made from: a
+   * translation is a second opinion, and overwriting what it was made from
+   * would leave nothing to compare it against.
+   */
+  const translateInto = (queueIt: (as: 'track' | 'file') => void): MenuButtonItem[] => [
+    {
+      key: 'track',
+      label: `Add a ${languageName(target)} track to the film`,
+      hint: 'The film is rewritten with the new track in it; whatever it was made from is left alone',
+      onSelect: () => queueIt('track')
+    },
+    {
+      key: 'file',
+      label: `Save a ${languageName(target)} .srt beside the film`,
+      hint: 'A subtitle file next to the film, named the way Plex looks for it; the film is not touched',
+      onSelect: () => queueIt('file')
+    }
+  ]
 
   // Progress arrives for every operation in the app; only this one's is shown.
   const busyRef = useRef<string | undefined>(undefined)
@@ -349,27 +378,33 @@ export default function SubtitleDialog({
     })()
   }
 
-  const fromAudio = (translateToEnglish: boolean): void => {
+  /**
+   * Hand a long piece of work to the queue, and get out of its way.
+   *
+   * Transcribing and translating are the two things on this screen that run
+   * for tens of minutes, and both used to run inside the dialog — which meant
+   * they were only alive while the dialog was. Opening the subtitle screen
+   * for a second film replaced the screen the first run was reporting to, so
+   * the run carried on with nowhere to put what it produced.
+   *
+   * They are jobs now. They wait their turn behind whatever else is running,
+   * they say where they have got to in the Queue, Stop stops them, and
+   * starting one for the next film is just another row.
+   */
+  const queue = (work: () => Promise<Job>): void => {
     void (async () => {
-      const startedAt = Date.now()
-      const written = await run(
-        translateToEnglish ? 'Transcribing and translating' : 'Transcribing',
-        (opId) => api.transcribe(opId, result, { translateToEnglish })
-      )
-      if (written) {
-        // The length of the run goes into the line that says where the
-        // subtitle came from, and stays there. It is the one number anybody
-        // asks about afterwards — whether this machine is worth transcribing
-        // on at all — and the clock it was read off vanishes the moment the
-        // run ends.
-        setLoaded({
-          cues: written.cues,
-          language: written.language,
-          origin: `${written.how} — took ${formatTaken(Date.now() - startedAt)}`
-        })
-        setCandidates(undefined)
+      setProblem(undefined)
+      setNote(undefined)
+      try {
+        onQueued(await work())
+      } catch (error) {
+        setProblem({ problem: error instanceof Error ? error.message : String(error) })
       }
     })()
+  }
+
+  const fromAudio = (translateToEnglish: boolean, as: 'track' | 'file' = 'track'): void => {
+    queue(() => api.queueTranscription(result, { translateToEnglish, as }))
   }
 
   /* --- what can be done to it --- */
@@ -390,71 +425,27 @@ export default function SubtitleDialog({
     setNote('The lines have been moved. The film is untouched until you put the track into it.')
   }
 
-  /** What to say about lines the model would not translate, wherever it was asked. */
-  const untranslatedNote = (count: number): string =>
-    `${count} line${count === 1 ? '' : 's'} came back from the model unusable even after a retry, and kept the ` +
-    'original wording rather than being left blank.'
-
-  /**
-   * Translate the ticked track, without making anybody open it first.
-   *
-   * Translating a track that is already in the film was a three-step errand:
-   * open it, scroll past everything that can be done to a loaded subtitle,
-   * then translate. Opening it is the app's business, not the user's — so
-   * ticking the track and pressing this reads it and translates it in one go.
-   *
-   * One at a time. Each translation is its own run through a language model,
-   * and the screen below holds one subtitle: two at once would be two long
-   * waits for one result.
-   */
-  const translatePicked = (): void => {
-    const index = [...picked][0]
-    const track = textTracks.find((item) => item.index === index)
+  const translatePicked = (as: 'track' | 'file'): void => {
+    const track = translatableTrack
     if (!track) return
-    const from = normalizeLanguage(track.language)
-    void (async () => {
-      const done = await run(`Translating track ${index} to ${languageName(target)}`, async (opId) => {
-        const cues = await api.readTrack(opId, file.path, index)
-        // Cast for the same reason `run` casts: `failed` is deliberately
-        // written against `unknown`, so it reports the failure without
-        // narrowing the half that is left.
-        if (failed(cues)) return cues
-        return api.translate(opId, cues as Cue[], from, target)
+    queue(() =>
+      api.queueTranslation({
+        result,
+        from: normalizeLanguage(track.language),
+        to: target,
+        as,
+        // Read when its turn comes rather than now: nothing should be read
+        // for work that is still waiting, least of all over a link.
+        streamIndex: track.index,
+        origin: `track ${track.index}`
       })
-      if (!done) return
-      setLoaded({
-        cues: done.cues,
-        language: target,
-        origin: `${done.how} \u2014 from track ${index}`,
-        translatedFrom: from
-        // No `replaces`, deliberately: see `save`. A translation never goes
-        // over the track it was made from.
-      })
-      setCandidates(undefined)
-      if (done.untranslated.length > 0) setNote(untranslatedNote(done.untranslated.length))
-    })()
+    )
   }
 
-  const translateIt = (): void => {
+  const translateIt = (as: 'track' | 'file'): void => {
     if (!loaded) return
-    void (async () => {
-      const done = await run(`Translating to ${languageName(target)}`, (opId) =>
-        api.translate(opId, loaded.cues, loaded.language, target)
-      )
-      if (done) {
-        setLoaded({
-          cues: done.cues,
-          language: target,
-          origin: done.how,
-          translatedFrom: loaded.language,
-          // A translation is the same timing as what it came from, so a check
-          // already done still holds.
-          timing: loaded.timing,
-          retimed: loaded.retimed
-        })
-        if (done.untranslated.length > 0) setNote(untranslatedNote(done.untranslated.length))
-      }
-    })()
+    const { cues, language, origin } = loaded
+    queue(() => api.queueTranslation({ result, from: language, to: target, as, cues, origin }))
   }
 
   /**
@@ -469,7 +460,7 @@ export default function SubtitleDialog({
   const save = (): void => {
     if (!loaded) return
     void (async () => {
-      const replacing = loaded.replaces !== undefined && !loaded.translatedFrom
+      const replacing = loaded.replaces !== undefined
       const replacedTrack = textTracks.find((track) => track.index === loaded.replaces)
       const written = await run(
         replacing ? 'Replacing the track in the film' : 'Adding the track to the film',
@@ -482,7 +473,7 @@ export default function SubtitleDialog({
             // flags the track already had.
             forced: replacing ? !!loaded.forced : loaded.forced,
             default: replacing ? !!replacedTrack?.disposition.default : undefined,
-            title: loaded.translatedFrom ? `${languageName(loaded.language)} (Video File Fixer)` : undefined
+            title: undefined
           })
       )
       if (written) {
@@ -658,24 +649,26 @@ export default function SubtitleDialog({
                 preferred={settings.preferredLanguages}
                 omit={['und']}
               />
-              <button
-                disabled={!!busy || !translatableTrack}
-                onClick={translatePicked}
+              <MenuButton
+                label={
+                  translatableTrack
+                    ? `Translate track ${translatableTrack.index} from ${languageName(translatableTrack.language)}`
+                    : 'Translate a track'
+                }
                 title={
                   translatableTrack
                     ? `Read track ${translatableTrack.index} and translate it into ${languageName(target)}`
                     : whyNotTranslatable
                 }
-              >
-                {translatableTrack
-                  ? `Translate track ${translatableTrack.index} from ${languageName(translatableTrack.language)}`
-                  : 'Translate a track'}
-              </button>
+                disabled={!!busy || !translatableTrack}
+                disabledTitle={whyNotTranslatable}
+                items={translateInto((as) => translatePicked(as))}
+              />
             </div>
             <p className="section-hint">
-              Tick one track and this reads it and translates it in a single step. What comes back is{' '}
-              <strong>added as a new track</strong> or saved as a file of its own — the track it was made from is
-              never written over.
+              Tick one track and this queues the whole errand: the track is read, translated, and either{' '}
+              <strong>added as a new track</strong> or saved as a file of its own. The track it was made from is
+              never written over. It runs in the Queue, so a long translation does not hold this screen open.
             </p>
           </>
         ) : null}
@@ -718,22 +711,30 @@ export default function SubtitleDialog({
               {
                 key: 'audio',
                 label: 'Write one from the audio',
-                hint: 'Whisper listens to the film and writes down what it hears',
+                hint: 'Queued: Whisper listens to the film and the track goes in when it finishes',
                 onSelect: () => fromAudio(false)
               },
               {
                 key: 'audio-english',
                 label: 'Write one from the audio, in English',
-                hint: 'Whisper’s own translation, which only ever produces English',
+                hint: 'Queued: Whisper’s own translation, which only ever produces English',
                 onSelect: () => fromAudio(true)
+              },
+              {
+                key: 'audio-file',
+                label: 'Write one from the audio, as a file beside the film',
+                hint: 'Queued: the same, saved as an .srt next to the film instead of going into it',
+                onSelect: () => fromAudio(false, 'file')
               }
             ]}
           />
         </div>
         <p className="section-hint">
-          Writing one from the audio goes through Whisper, set up under Settings → Subtitles. Translating in the same
-          pass is Whisper’s own, which only ever produces English; translating a subtitle that already exists goes
-          through a language model and will produce anything.
+          Writing one from the audio goes through Whisper, set up under Settings → Subtitles, and is{' '}
+          <strong>queued</strong> rather than run here: it takes tens of minutes, so it goes in the Queue beside the
+          repairs, where it can be watched and stopped and where starting one for the next film does not disturb it.
+          Translating in the same pass is Whisper’s own, which only ever produces English; translating a subtitle
+          that already exists goes through a language model and will produce anything.
         </p>
 
         {/* ---------- what came back from a search ---------- */}
@@ -794,38 +795,19 @@ export default function SubtitleDialog({
               <button disabled={!!busy} onClick={check}>
                 {loaded.timing ? 'Check the timing again' : 'Check the timing'}
               </button>
-              <button
-                className="primary"
-                disabled={!!busy}
-                onClick={save}
-                title={
-                  loaded.translatedFrom
-                    ? 'A translation is always added beside what it was made from, never over it'
-                    : undefined
-                }
-              >
-                {loaded.translatedFrom
-                  ? 'Add as a new track'
-                  : loaded.replaces !== undefined
-                    ? `Replace track ${loaded.replaces} in the film`
-                    : 'Add to the film as a track'}
+              <button className="primary" disabled={!!busy} onClick={save}>
+                {loaded.replaces !== undefined
+                  ? `Replace track ${loaded.replaces} in the film`
+                  : 'Add to the film as a track'}
               </button>
               <button
                 disabled={!!busy}
                 onClick={saveAsFile}
                 title="Write it out as an .srt of your own, leaving the film untouched"
               >
-                {loaded.translatedFrom ? 'Save as a new file…' : 'Save as a file…'}
+                Save as a file…
               </button>
             </div>
-            {loaded.translatedFrom ? (
-              <p className="section-hint">
-                Those are the only two places a translation goes: in as a new {languageName(loaded.language)} track,
-                or out as a file. The {languageName(loaded.translatedFrom)} it was made from stays exactly as it is —
-                a translation is a second opinion, and overwriting the thing it was made from would leave nothing to
-                compare it against.
-              </p>
-            ) : null}
 
             {loaded.timing ? (
               <div className="subtitle-timing">
@@ -857,9 +839,13 @@ export default function SubtitleDialog({
                 preferred={settings.preferredLanguages}
                 omit={['und']}
               />
-              <button disabled={!!busy || normalizeLanguage(target) === loaded.language} onClick={translateIt}>
-                Translate from {languageName(loaded.language)}
-              </button>
+              <MenuButton
+                label={`Translate from ${languageName(loaded.language)}`}
+                title={`Translate these lines into ${languageName(target)}`}
+                disabled={!!busy || normalizeLanguage(target) === loaded.language}
+                disabledTitle={`These lines are already in ${languageName(target)}`}
+                items={translateInto((as) => translateIt(as))}
+              />
               {settings.translationEngine === 'ollama' ? (
                 <button className="ghost" disabled={!!busy} onClick={loadModels}>
                   What models are there?

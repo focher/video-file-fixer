@@ -2099,6 +2099,20 @@ export default function App(): React.JSX.Element {
           onMinimise={() => setSubtitlesAside(true)}
           onBusyChange={setSubtitleBusy}
           onWrote={(path) => void refreshFile(path)}
+          /*
+            Handed to the queue: show it, and re-read the row when it lands.
+
+            The screen closes because its part is over — what it was asked to
+            arrange is now a row with its own progress, log and Stop, and a
+            dialog sitting on top of the queue saying "queued" would hide the
+            thing it was telling them to look at.
+          */
+          onQueued={(job) => {
+            rescanAfterRef.current.add(job.id)
+            setSubtitleWork(undefined)
+            setSubtitlesAside(false)
+            setTab('jobs')
+          }}
         />
       ) : null}
 

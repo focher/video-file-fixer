@@ -34,6 +34,36 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.7.11',
+    headline: 'Transcribing and translating are jobs in the Queue, so starting one no longer costs you the last.',
+    changes: [
+      {
+        title: 'Starting a second transcription no longer throws away the first',
+        body:
+          'Transcribing ran inside the subtitle screen, which meant it was alive only as long as that '
+          + 'screen. Opening the subtitle screen for another film replaced the one the running '
+          + 'transcription was reporting to \u2014 so it carried on burning a GPU with nowhere to put what '
+          + 'it produced, which from the outside is indistinguishable from it having been cancelled.'
+      },
+      {
+        title: 'They go in the Queue, with everything else',
+        body:
+          'Transcribing a film\u2019s audio and translating a subtitle are now jobs: they wait their turn '
+          + 'behind whatever else is running, they say where they have got to with a clock and a bar, Stop '
+          + 'stops them, the log records what happened, and the finished line says what was added and how '
+          + 'long it took. Queue as many as you like, from as many films as you like.'
+      },
+      {
+        title: 'Each one is the whole errand',
+        body:
+          'A job listens to the film, or reads the track and translates it, and then puts the result where '
+          + 'you asked \u2014 in as a new track, or beside the film as an .srt. Nothing waits half-finished '
+          + 'to be collected by a screen that may not be open any more. A translation is still only ever '
+          + 'added: the track it was made from is left exactly as it is.'
+      }
+    ]
+  },
+  {
     version: '0.7.10',
     headline: 'Translating a track that is already in the film is two clicks, and never overwrites it.',
     changes: [

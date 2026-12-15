@@ -28,6 +28,7 @@
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { isImageSubtitle } from '@shared/plex/rules.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { languageName } from '@shared/languages.js'
 import { adviseCopyBack, copyBackWidth } from '@shared/plex/copy-back.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import type {
@@ -360,6 +361,69 @@ function arrivals(): IntakeItem[] {
       log: [note('Found in /downloads/complete', 1000 * 45)]
     }
   ]
+}
+
+/** Whoever is watching the queue, so a job queued later can still report. */
+const jobListeners = new Set<(job: Job) => void>()
+
+/**
+ * A subtitle job, queued and then getting on with it.
+ *
+ * The sample queue is a fixed list; this is the other half — what happens
+ * when something is queued *now*. It reports itself the way the real runner
+ * does, one update at a time, so the Queue can be watched filling up from the
+ * subtitle screen without a machine that has Whisper on it.
+ */
+function pretendToQueue(sourcePath: string, what: string, ending: string): Job {
+  const job: Job = {
+    id: `preview-${what}-${Date.now()}`,
+    kind: 'subtitle',
+    what,
+    sourcePath,
+    outputPath: sourcePath,
+    strategy: 'none',
+    mode: 'safe-remux',
+    state: 'queued',
+    stage: 'waiting',
+    progress: { fraction: 0 },
+    log: [{ at: Date.now(), level: 'info', text: `Queued: ${what}` }]
+  }
+  const tell = (next: Job): void => {
+    for (const listener of jobListeners) listener(next)
+  }
+  let current = job
+  const steps = 12
+  for (let step = 1; step <= steps; step++) {
+    setTimeout(() => {
+      current = {
+        ...current,
+        state: 'running',
+        stage: 'planning',
+        startedAt: current.startedAt ?? Date.now(),
+        message: step < steps - 1 ? what : 'Putting the track into the file',
+        progress: { fraction: step / steps }
+      }
+      tell(current)
+    }, step * 400)
+  }
+  setTimeout(
+    () => {
+      current = {
+        ...current,
+        state: 'done',
+        stage: 'finished',
+        outcome: 'repaired',
+        progress: { fraction: 1 },
+        message: ending,
+        finishedAt: Date.now(),
+        log: [...current.log, { at: Date.now(), level: 'info', text: ending }]
+      }
+      tell(current)
+    },
+    (steps + 1) * 400
+  )
+  setTimeout(() => tell(job), 0)
+  return job
 }
 
 function queue(): Job[] {
@@ -745,7 +809,10 @@ export function installPreviewBridge(): void {
       /** The sample queue arrives the way real ones do: one update per job. */
       onUpdate: (listener: (job: Job) => void) => {
         for (const job of queue()) setTimeout(() => listener(job), 60)
-        return () => undefined
+        // Kept, so a subtitle job queued from the dialog reports itself here
+        // rather than vanishing into a list that was fixed at startup.
+        jobListeners.add(listener)
+        return () => jobListeners.delete(listener)
       },
       cancel: async (): Promise<void> => undefined,
       cancelAll: async (): Promise<string[]> => [],
@@ -876,6 +943,31 @@ export function installPreviewBridge(): void {
        * returned instantly could not show that, so this one reports its way up
        * from nothing like the real one does.
        */
+      queueTranscription: async (
+        result: { file: { path: string } },
+        options: { translateToEnglish?: boolean; as: 'track' | 'file' }
+      ): Promise<Job> =>
+        pretendToQueue(
+          result.file.path,
+          options.translateToEnglish ? 'Transcribing the audio, in English' : 'Transcribing the audio',
+          options.as === 'file'
+            ? 'Saved Arrival (2016).eng.srt — 1,412 lines'
+            : 'Added an English track — 1,412 lines'
+        ),
+
+      queueTranslation: async (request: {
+        result: { file: { path: string } }
+        to: string
+        as: 'track' | 'file'
+      }): Promise<Job> =>
+        pretendToQueue(
+          request.result.file.path,
+          `Translating into ${languageName(request.to)}`,
+          request.as === 'file'
+            ? `Saved a ${languageName(request.to)} .srt — 1,412 lines`
+            : `Added a ${languageName(request.to)} track — 1,412 lines`
+        ),
+
       transcribe: (opId: string) =>
         pretendToWork(opId, 'Transcribing — this is the slow part', {
           cues: [

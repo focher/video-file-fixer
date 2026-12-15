@@ -1132,6 +1132,20 @@ export interface JobHost {
 
 export interface Job {
   id: string
+  /**
+   * What sort of work this is.
+   *
+   * Absent means a repair, which is all the queue used to hold. A `subtitle`
+   * job writes a subtitle track into the film — transcribing it from the
+   * audio, or translating one that is already there — and has none of a
+   * repair's shape: no plan, no strategy, no stages, no backup of a copy that
+   * was never made. It is here rather than in a queue of its own because the
+   * reason to queue it is the reason to queue a repair: one machine, one GPU,
+   * and a person who wants to start the next film without stopping this one.
+   */
+  kind?: 'repair' | 'subtitle'
+  /** For a job that is not a repair: the line under the film's name. */
+  what?: string
   sourcePath: string
   /** What it did, once it has finished doing it. */
   outcome?: JobOutcome

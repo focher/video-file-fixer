@@ -83,6 +83,8 @@ import {
 } from '@shared/subtitles/service.js'
 import { applySync, type SyncReport } from '@shared/subtitles/sync.js'
 import type { Cue } from '@shared/subtitles/cues.js'
+import { formatSrt } from '@shared/subtitles/cues.js'
+import { languageName, normalizeLanguage } from '@shared/languages.js'
 import type { SpeechInterval } from '@shared/subtitles/silence.js'
 import type { HttpReply, HttpRequest, SubtitleCandidate } from '@shared/subtitles/providers/types.js'
 import type { UploadRequest } from '@shared/subtitles/asr.js'
@@ -542,6 +544,21 @@ async function workshop(): Promise<Workshop | { problem: string }> {
 }
 
 /**
+ * Where a subtitle goes when it is saved beside the film rather than into it.
+ *
+ * The name Plex looks for: the film's own name, the language, `.srt`. A file
+ * already at that name is written over, which is the same answer the editor
+ * in the dialog gives when somebody picks a name that exists — the alternative
+ * is a folder of `.eng (2).srt`.
+ */
+function sidecarFor(shop: Workshop, mediaPath: string, language: string): string {
+  const paths = shop.host.paths
+  const stem = paths.basename(mediaPath, paths.extname(mediaPath))
+  const tag = normalizeLanguage(language)
+  return paths.join(paths.dirname(mediaPath), `${stem}${tag && tag !== 'und' ? `.${tag}` : ''}.srt`)
+}
+
+/**
  * How far a model download has got.
  *
  * Rust emits this, so unlike the subtitle progress above it really does cross
@@ -807,6 +824,167 @@ function buildApi() {
         })
         if (!path) return undefined
         return invoke<string>('save_text', { path, contents })
+      },
+
+      /**
+       * Queue a transcription instead of running it here.
+       *
+       * Whisper on a feature is tens of minutes. Run from the dialog it was
+       * tied to the dialog: opening the subtitle screen for a second film
+       * replaced the first one's screen, which was the only thing listening
+       * for the result — so the run carried on burning a GPU with nowhere to
+       * put what it produced. It belongs in the queue for the same reasons a
+       * repair does, and now it is one: it waits its turn, it reports where
+       * it has got to, Stop stops it, and starting another is just another
+       * row.
+       *
+       * The whole errand is the job, end to end — listen, write the track in,
+       * or save it beside the film — because a job that stops half way and
+       * waits to be collected is the problem this is fixing.
+       */
+      queueTranscription: async (
+        result: AnalysisResult,
+        options: { translateToEnglish?: boolean; as: 'track' | 'file' }
+      ): Promise<Job> => {
+        const active = await ensureRunner()
+        const what = options.translateToEnglish
+          ? 'Transcribing the audio, in English'
+          : 'Transcribing the audio'
+        return active.enqueueTask({
+          kind: 'subtitle',
+          sourcePath: result.file.path,
+          what,
+          detail:
+            `file       ${result.file.path}\n` +
+            `produces   ${options.as === 'file' ? 'an .srt beside the film' : 'a new subtitle track in the film'}`,
+          run: async ({ signal, report, log }) => {
+            const shop = await workshop()
+            if ('problem' in shop) throw new Error(shop.problem)
+            const written = await transcribe(shop, result, {
+              translateToEnglish: options.translateToEnglish,
+              signal,
+              report
+            })
+            if ('problem' in written) {
+              throw new Error(written.hint ? `${written.problem}\n\n${written.hint}` : written.problem)
+            }
+            const lines = written.cues.length.toLocaleString()
+            log('info', `${lines} lines of ${languageName(written.language)}`, written.how)
+
+            if (options.as === 'file') {
+              const beside = sidecarFor(shop, result.file.path, written.language)
+              await shop.host.writeFile(beside, new TextEncoder().encode(formatSrt(written.cues)))
+              return { message: `Saved ${shop.host.paths.basename(beside)} — ${lines} lines`, path: beside }
+            }
+
+            const put = await writeSubtitleTracks(
+              shop,
+              result.file.path,
+              [
+                {
+                  cues: written.cues,
+                  language: written.language,
+                  title: `${languageName(written.language)} (Video File Fixer)`
+                }
+              ],
+              { streams: result.file.streams, signal, report }
+            )
+            if ('problem' in put) throw new Error(put.problem)
+            return {
+              message: `Added a ${languageName(written.language)} track — ${lines} lines`,
+              path: put.path
+            }
+          }
+        })
+      },
+
+      /**
+       * The same for a translation, which is the other slow one.
+       *
+       * Either a track already in the film, read when its turn comes, or a
+       * subtitle already on screen, handed over as cues. The result is always
+       * *added*: the track it was made from is left exactly as it is.
+       */
+      queueTranslation: async (request: {
+        result: AnalysisResult
+        from: string
+        to: string
+        /** Into the film as a new track, or out as an .srt beside it. */
+        as: 'track' | 'file'
+        /** The track to read when the job starts; left out when `cues` is given. */
+        streamIndex?: number
+        cues?: Cue[]
+        /** Where it came from, for the log. */
+        origin: string
+      }): Promise<Job> => {
+        const active = await ensureRunner()
+        return active.enqueueTask({
+          kind: 'subtitle',
+          sourcePath: request.result.file.path,
+          what: `Translating into ${languageName(request.to)}`,
+          detail:
+            `file       ${request.result.file.path}\n` +
+            `from       ${request.origin}\n` +
+            `produces   ${
+              request.as === 'file'
+                ? `a ${languageName(request.to)} .srt beside the film`
+                : `a new ${languageName(request.to)} track in the film`
+            }`,
+          run: async ({ signal, report, log }) => {
+            const shop = await workshop()
+            if ('problem' in shop) throw new Error(shop.problem)
+
+            let cues = request.cues
+            if (!cues) {
+              if (request.streamIndex === undefined) throw new Error('Nothing was given to translate.')
+              report({ step: `Reading track ${request.streamIndex}` })
+              const read = await readEmbedded(shop, request.result.file.path, request.streamIndex, signal)
+              if ('problem' in read) throw new Error(read.problem)
+              cues = read
+            }
+
+            const done = await translate(shop, cues, request.from, request.to, { signal, report })
+            if ('problem' in done) throw new Error(done.problem)
+            const lines = done.cues.length.toLocaleString()
+            log('info', `${lines} lines translated`, done.how)
+            if (done.untranslated.length > 0) {
+              log(
+                'warn',
+                `${done.untranslated.length} line${done.untranslated.length === 1 ? '' : 's'} kept the original wording`,
+                'The model would not translate them, even on a retry. They are in the track as they were rather than blank.'
+              )
+            }
+
+            if (request.as === 'file') {
+              const beside = sidecarFor(shop, request.result.file.path, request.to)
+              await shop.host.writeFile(beside, new TextEncoder().encode(formatSrt(done.cues)))
+              return { message: `Saved ${shop.host.paths.basename(beside)} — ${lines} lines`, path: beside }
+            }
+
+            /*
+             * Added, never over the top of what it came from.
+             *
+             * No `replaceStreamIndex` here, and nothing that could put one
+             * here: a translation is a second opinion, and writing it over
+             * the track it was made from would leave nothing to compare it
+             * against.
+             */
+            const put = await writeSubtitleTracks(
+              shop,
+              request.result.file.path,
+              [
+                {
+                  cues: done.cues,
+                  language: request.to,
+                  title: `${languageName(request.to)} (Video File Fixer)`
+                }
+              ],
+              { streams: request.result.file.streams, signal, report }
+            )
+            if ('problem' in put) throw new Error(put.problem)
+            return { message: `Added a ${languageName(request.to)} track — ${lines} lines`, path: put.path }
+          }
+        })
       },
 
       search: (opId: string, result: AnalysisResult) =>

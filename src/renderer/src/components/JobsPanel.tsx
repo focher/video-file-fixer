@@ -10,6 +10,7 @@ import { actionableSelection, selectThrough } from '@shared/selection.js'
 import { shiftHeld } from '../shift.js'
 import { CopyIcon, FolderIcon, GripIcon, StopIcon } from './icons.js'
 import { mediaTitle } from '@shared/plex/title.js'
+import { formatStopwatch } from '@shared/time.js'
 import { readPref, writePref } from '../prefs.js'
 import { thisPlatform } from '../platform.js'
 import MenuButton from './MenuButton.js'
@@ -815,6 +816,13 @@ export default function JobsPanel({
                   */}
                   <div className="job-title">
                     {jobTitle(job, resultsByPath.get(job.sourcePath))}
+                    {/*
+                      A repair's row says what it is from the stages below it.
+                      A job that is not a repair has no stages, so it says what
+                      it is here — otherwise a transcription and a remux of the
+                      same film are two identical rows.
+                    */}
+                    {job.what ? <span className="job-what"> · {job.what}</span> : null}
                   </div>
                   {job.message ? (
                     <div className="muted" style={{ fontSize: 12 }}>
@@ -822,8 +830,18 @@ export default function JobsPanel({
                     </div>
                   ) : null}
                   {job.state === 'running' ? (
-                    <div className="progress" style={{ marginTop: 6 }}>
-                      <div style={{ width: `${Math.round(job.progress.fraction * 100)}%` }} />
+                    <div className="job-running">
+                      <div className="progress">
+                        <div style={{ width: `${Math.round(job.progress.fraction * 100)}%` }} />
+                      </div>
+                      {/*
+                        A repair's cost is in the timings underneath it, step
+                        by step. A transcription has one step and runs for
+                        tens of minutes, so what it needs is a clock.
+                      */}
+                      {job.kind === 'subtitle' && job.startedAt ? (
+                        <span className="job-clock mono">{formatStopwatch(now - job.startedAt)}</span>
+                      ) : null}
                     </div>
                   ) : null}
                   <StageTrack job={job} now={now} />

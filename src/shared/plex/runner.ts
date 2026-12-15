@@ -7,6 +7,7 @@
  */
 
 import { newId } from '../ids.js'
+import { formatTaken } from '../time.js'
 import { begin, setFact, timed, trace } from '../trace.js'
 import type {
   AnalysisResult,
@@ -102,6 +103,47 @@ export interface EnqueueOptions {
   scanRoot?: string
   /** Set when the plan asked to be identified first. See `LookupNote`. */
   lookup?: LookupNote
+}
+
+/**
+ * A piece of work that is not a repair, queued the same way.
+ *
+ * The queue is not a repair queue by nature — it is a list of long things to
+ * do to one person's files, one or two at a time, with somewhere to watch
+ * them and a way to stop them. Transcribing a film's audio is exactly that
+ * and was none of it: it ran inside a dialog, so starting a second one took
+ * the first one's screen away and dropped its result on the floor.
+ *
+ * The work itself stays where it already lives — the bridge owns the subtitle
+ * workshop — and only the running of it comes here. So this takes a function
+ * rather than a description: the runner provides the slot, the row, the log,
+ * the progress and the abort, and knows nothing about subtitles.
+ */
+export interface TaskJobOptions {
+  /** The film it is about; the row is named after it. */
+  sourcePath: string
+  kind: 'subtitle'
+  /** The line under the film's name: "Transcribing the audio". */
+  what: string
+  /** What goes in the log the moment it is queued. */
+  detail?: string
+  run: (context: TaskContext) => Promise<TaskResult>
+}
+
+export interface TaskContext {
+  signal: AbortSignal
+  /** Where it has got to, in its own words, with a fraction where there is one. */
+  report: (progress: { step?: string; fraction?: number }) => void
+  log: (level: JobLogLevel, text: string, detail?: string) => void
+}
+
+export interface TaskResult {
+  /** The one line the row ends on. */
+  message: string
+  /** The file that was written, when one was, so the row can be re-read. */
+  path?: string
+  /** Defaults to `repaired`: something in the file changed. */
+  outcome?: JobOutcome
 }
 
 export type JobListener = (job: Job) => void
@@ -638,6 +680,97 @@ export class RepairRunner {
    * that needs a video re-encode is *skipped* unless the resolved mode for that
    * file is `force-transcode`, which is what keeps "safe remux" safe.
    */
+  /**
+   * Queue something that is not a repair.
+   *
+   * Same list, same slots, same Stop button, same log. What it does not get is
+   * a repair's shape — there is no plan to describe, no container to change,
+   * no backup of a copy that was never made — so the row carries its own line
+   * of what it is doing instead of a strategy, and the stage indicator stays
+   * out of its way.
+   */
+  enqueueTask(options: TaskJobOptions): Job {
+    const id = newId()
+    const base: Job = {
+      id,
+      kind: options.kind,
+      what: options.what,
+      sourcePath: options.sourcePath,
+      // Nothing is written anywhere else: these jobs change the film itself.
+      outputPath: options.sourcePath,
+      strategy: 'none',
+      mode: 'safe-remux',
+      state: 'queued',
+      stage: 'waiting',
+      host: { kind: this.host.kind, label: this.host.label },
+      progress: { fraction: 0 },
+      log: [{ at: Date.now(), level: 'info', text: `Queued: ${options.what}`, detail: options.detail }]
+    }
+
+    this.jobs.set(id, base)
+    trace('job', `queued ${options.what} for ${options.sourcePath}`, { ref: id })
+    this.update(base)
+
+    void this.queue.add({
+      id,
+      run: async (signal) => {
+        const queued = this.jobs.get(id)
+        if (!queued) return
+        this.update({ ...queued, state: 'running', stage: 'planning', startedAt: Date.now() })
+        const finished = begin('job', `${options.what} for ${this.host.paths.basename(options.sourcePath)}`, {
+          ref: id
+        })
+        try {
+          const outcome = await options.run({
+            signal,
+            report: ({ step, fraction }) => {
+              const running = this.jobs.get(id)
+              if (!running || isFinished(running.state)) return
+              this.update({
+                ...running,
+                // The step is the message while it runs; the outcome replaces
+                // it at the end. One line that keeps saying something true
+                // beats two that have to be read together.
+                message: step ?? running.message,
+                progress: { ...running.progress, fraction: fraction ?? running.progress.fraction }
+              })
+            },
+            log: (level, text, detail) => this.log(id, level, text, detail)
+          })
+          const ran = this.jobs.get(id)
+          if (!ran) return
+          /*
+           * How long it took, on the line that stays.
+           *
+           * These are the long ones — a transcription is tens of minutes —
+           * and "how long did that take" is the question asked afterwards,
+           * every time. The row's own clock is gone the moment it stops, so
+           * the number goes into the sentence that remains.
+           */
+          const took = ran.startedAt ? ` in ${formatTaken(Date.now() - ran.startedAt)}` : ''
+          const message = `${outcome.message}${took}`
+          this.update({
+            ...ran,
+            state: 'done',
+            outcome: outcome.outcome ?? 'repaired',
+            stage: 'finished',
+            outputPath: outcome.path ?? ran.outputPath,
+            progress: { ...ran.progress, fraction: 1 },
+            message,
+            finishedAt: Date.now(),
+            log: [...ran.log, { at: Date.now(), level: 'info', text: message }]
+          })
+          finished()
+        } catch (error) {
+          finished({ failed: error })
+          this.reportUnexpected(id, error, signal)
+        }
+      }
+    })
+
+    return base
+  }
+
   enqueue(options: EnqueueOptions): Job {
     const { result, settings, mode, scanRoot, lookup } = options
     const id = newId()

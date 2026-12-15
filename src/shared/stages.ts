@@ -76,6 +76,10 @@ export function stageIndex(stage: JobStage | undefined): number {
 export function stepsFor(job: Job): StageStep[] {
   // A skipped job never started, so it has no steps to show.
   if (job.state === 'skipped') return []
+  // Neither has a job that is not a repair: connecting, copying, verifying
+  // and moving are the steps of rewriting a film in place, and a subtitle job
+  // says where it is in its own words instead.
+  if (job.kind === 'subtitle') return []
   const current = job.stage
   const position = stageIndex(current)
   const stages = new Set<JobStage>(BACKBONE)
@@ -119,6 +123,17 @@ export function stalledSeconds(job: Job, now: number, threshold = 20_000): numbe
 
 /** One line of status for a running job. */
 export function describeProgress(job: Job): string {
+  /*
+   * A job that is not a repair has no stage worth naming.
+   *
+   * "Planning" is a repair working out which ffmpeg command to run; a
+   * transcription is listening to a film, and the row already says so in its
+   * own words. All that is left to add here is how far along it is.
+   */
+  if (job.kind === 'subtitle') {
+    if (job.state !== 'running') return ''
+    return job.progress.fraction > 0 ? `${Math.round(job.progress.fraction * 100)}%` : ''
+  }
   if (job.state !== 'running') return STAGE_LABEL[job.stage ?? 'waiting']
   const stage = job.stage ?? 'copying'
   if ((stage === 'copying' || stage === 'staging') && job.progress.fraction > 0) {
