@@ -459,7 +459,7 @@ describe('buildSubtitleMuxCommand', () => {
 
     // There is no "overwrite this stream" in ffmpeg — only everything, minus
     // the one, plus the replacement.
-    expect(maps(args)).toEqual(['0', '-0:3', '1:0'])
+    expect(maps(args)).toEqual(['0', '-0:d', '-0:3', '1:0'])
     expect(valueAfter(args, '-c')).toBe('copy')
     // One subtitle survives, so the new one is the second: writing its
     // language to `s:s:0` would retag the track that stayed.
@@ -473,7 +473,7 @@ describe('buildSubtitleMuxCommand', () => {
       tracks: [{ subtitlePath: '/tmp/new.srt', language: 'fre', forced: true, title: 'Forced' }]
     })
 
-    expect(maps(args)).toEqual(['0', '1:0'])
+    expect(maps(args)).toEqual(['0', '-0:d', '1:0'])
     expect(valueAfter(args, '-metadata:s:s:1')).toBe('language=fre')
     expect(valueAfter(args, '-disposition:s:1')).toBe('forced')
   })
@@ -491,7 +491,7 @@ describe('buildSubtitleMuxCommand', () => {
     // Three inputs: the film and the two subtitles. Doing these one at a time
     // would copy the whole film twice.
     expect(args.filter((arg) => arg === '-i')).toHaveLength(3)
-    expect(maps(args)).toEqual(['0', '-0:2', '-0:3', '1:0', '2:0'])
+    expect(maps(args)).toEqual(['0', '-0:d', '-0:2', '-0:3', '1:0', '2:0'])
     // Three subtitles, two replaced: one survives, so the new pair are 1 and 2.
     expect(valueAfter(args, '-metadata:s:s:1')).toBe('language=eng')
     expect(valueAfter(args, '-metadata:s:s:2')).toBe('language=fre')

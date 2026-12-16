@@ -758,6 +758,26 @@ export function buildSubtitleMuxCommand(options: SubtitleMuxOptions): string[] {
   for (const track of tracks) args.push('-i', track.subtitlePath)
 
   args.push('-map', '0')
+  /*
+   * Everything except the film's data streams.
+   *
+   * An MP4 chapter track is not metadata to ffmpeg: it reads it as a stream,
+   * of codec `bin_data` with the tag `text`, and `-map 0` therefore asks for
+   * it by name. The mov muxer cannot write one, so it refused the whole
+   * header — `Tag text incompatible with output codec id '98314'` — and
+   * nothing came out at all. Any film with chapters failed this way, and a
+   * film without them worked, which is why it looked like a regression rather
+   * than a file this had never handled.
+   *
+   * Dropping the stream does not drop the chapters. They are carried as
+   * chapter metadata, which ffmpeg copies of its own accord, and the muxer
+   * builds the track again on the way out — so the output has its chapters
+   * and a chapter track that the muxer itself wrote.
+   *
+   * Negative maps that match nothing are not an error, so this needs no
+   * guard for the ordinary film that has no data stream at all.
+   */
+  args.push('-map', '-0:d')
   for (const track of tracks) {
     if (track.replaceStreamIndex !== undefined) args.push('-map', `-0:${track.replaceStreamIndex}`)
   }
