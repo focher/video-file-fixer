@@ -1066,9 +1066,10 @@ command will run before anything touches the disk.
 ## Caveats
 
 - Compatibility tiers are judgement calls about a *typical* client fleet, not a
-  Plex-published matrix. Settings exist for the two that most often differ:
-  whether HEVC counts as compatible (on by default), and the H.264 level
-  ceiling.
+  Plex-published matrix. Settings exist for the three that most often differ:
+  whether to warn about HEVC (it does not warn by default, and only ever warns),
+  the preferred
+  final encoding, and the H.264 level ceiling.
 - Dolby Vision profile 5 can be converted to plain HDR10, which is off by
   default (Settings → Compatibility). It is a full re-encode through
   libplacebo, and the Dolby Vision layer is deliberately dropped: profile 5

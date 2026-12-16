@@ -1256,7 +1256,7 @@ function CompatibilitySection(props: SettingsPanelProps): React.JSX.Element {
       <Field
         label="HEVC / H.265"
         inline
-        hint="Untick this to be warned about HEVC files, which only direct play on recent devices. It only warns: it does not re-encode anything. To convert, set Preferred final encoding below."
+        hint="Untick this if any client is a browser or a streaming box older than about 2017, to be warned about HEVC files. It only warns and never re-encodes by itself, and it is independent of Preferred final encoding. Unticking it on an older settings file may already have set an H.264 target below; ticking it again does not undo that."
       >
         <input
           type="checkbox"

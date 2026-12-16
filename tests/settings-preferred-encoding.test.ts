@@ -41,6 +41,11 @@ describe('preferred final encoding in Settings', () => {
   it('no longer claims the HEVC checkbox forces a re-encode', async () => {
     const section = await compatibilitySection()
     expect(section).not.toContain('Treat HEVC as compatible')
+    expect(section).toContain('Do not warn about HEVC')
+    expect(section).toMatch(/only warns and never re-encodes by itself/)
+    expect(section).toContain('independent of Preferred final encoding')
+    expect(section).toContain('older than about 2017')
+    expect(section).toContain('ticking it again does not undo that')
     expect(section).toContain('set({ allowHevc:')
   })
 })

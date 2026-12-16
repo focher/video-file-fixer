@@ -116,6 +116,17 @@ describe('analyzeFile — video', () => {
     expect(codes(analyzeFile(mkv(streams), { ...base, allowHevc: false }))).toContain('video-codec-limited')
   })
 
+  it('does not warn that HEVC is limited when HEVC is the preferred final encoding', () => {
+    const streams = [video({ language: 'eng', codec: 'hevc', profile: 'Main 10' }), audio({ index: 1 })]
+    const unticked = { ...base, allowHevc: false }
+    expect(codes(analyzeFile(mkv(streams), { ...unticked, preferredVideoEncoding: 'hevc' }))).not.toContain(
+      'video-codec-limited'
+    )
+    expect(codes(analyzeFile(mkv(streams), { ...unticked, preferredVideoEncoding: 'as-is' }))).toContain(
+      'video-codec-limited'
+    )
+  })
+
   it('flags HEVC in MP4 carrying the hev1 tag as a metadata-only blocker', () => {
     const result = analyzeFile(
       mp4([video({ language: 'eng', codec: 'hevc', profile: 'Main 10', codecTag: 'hev1' }), audio({ index: 1 })]),

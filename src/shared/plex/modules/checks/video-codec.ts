@@ -48,7 +48,11 @@ export const videoCodec: CheckModule = {
       }
     }
 
-    if (tier === 'limited' && !(codec === 'hevc' && settings.allowHevc)) {
+    // Asking for HEVC as the final encoding says HEVC is what is wanted, so
+    // warning that it only plays on recent devices would contradict the
+    // setting. The "Do not warn about HEVC" box stays for every other target.
+    const wantsHevc = settings.preferredVideoEncoding === 'hevc'
+    if (tier === 'limited' && !(codec === 'hevc' && (settings.allowHevc || wantsHevc))) {
       const isHevc = codec === 'hevc' || codec === 'h265'
       // HEVC alone is demoted: with "Do not warn about HEVC" off it was only
       // ever a preference, and the target-encoding check owns that now. VP9,

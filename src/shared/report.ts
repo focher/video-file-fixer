@@ -146,7 +146,7 @@ function describeSettings(settings: AppSettings): string[] {
   return [
     `target container  ${settings.targetContainer}`,
     `remux MKV to MP4  ${settings.remuxMkvToMp4}`,
-    `HEVC compatible   ${settings.allowHevc}`,
+    `HEVC not warned   ${settings.allowHevc}`,
     `final encoding    ${settings.preferredVideoEncoding}`,
     `max H.264 level   ${settings.maxH264Level}`,
     `max height        ${settings.maxHeight}`,
