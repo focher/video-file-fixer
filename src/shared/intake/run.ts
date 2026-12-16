@@ -692,7 +692,10 @@ export class IntakeRun {
       this.put(
         this.hold(item, [
           `The conversion was skipped: ${job.message ?? 'no reason given'}`,
-          this.deps.settings.intakeMode === 'safe-remux'
+          // The specific hint is only true of the skip it describes. The runner
+          // also skips a file in a backup folder, report-only mode and a lookup
+          // that came back unsure, and none of those is "only a re-encode left".
+          job.outcome === 'needs-transcode' && this.deps.settings.intakeMode === 'safe-remux'
             ? 'Watch folders are set to lossless conversions only, and nothing else about this file needs doing. ' +
               'The only thing left to do is a video re-encode — a preference or a rule of yours, never a repair for a ' +
               'file that cannot be played — and this mode does not run one. ' +

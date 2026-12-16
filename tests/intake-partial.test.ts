@@ -19,6 +19,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { analyzeFile } from '@shared/plex/analyze.js'
+import { complianceOf } from '@shared/intake/compliance.js'
+import { mkv, mainAudio, video } from './fixtures.js'
 import { localHost } from './node-host.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { RepairRunner } from '@shared/plex/runner.js'
@@ -127,7 +130,9 @@ function radarrSaysReady(outputPath: string) {
 async function runToSettled(
   folder: string,
   patch: Partial<AppSettings>,
-  capabilities?: EncoderCapabilities
+  capabilities?: EncoderCapabilities,
+  /** Stand in for the runner: report this job instead of running one. */
+  fakeJob?: Partial<Job>
 ): Promise<IntakeItem> {
   const host = localHost()
   let run!: IntakeRun
@@ -142,8 +147,12 @@ async function runToSettled(
     host,
     ffprobePath: FFPROBE!,
     fetch: radarrSaysReady(folder),
-    convert: (result, convertSettings, mode, edits) =>
-      runner.enqueue({ result, settings: convertSettings, mode, edits, caps: capabilities }),
+    convert: (result, convertSettings, mode, edits) => {
+      if (!fakeJob) return runner.enqueue({ result, settings: convertSettings, mode, edits, caps: capabilities })
+      const job = { id: 'fake-job', state: 'skipped', ...fakeJob } as Job
+      setTimeout(() => run.noteJob(job), 50)
+      return { ...job, state: 'queued' } as Job
+    },
     capabilities: capabilities ? () => capabilities : undefined,
     onItems: () => undefined,
     onHandled: () => undefined
@@ -189,22 +198,146 @@ describe.runIf(enabled)('an arrival whose repair did what it was allowed to', ()
     expect(item.stage).not.toBe('done')
     expect(existsSync(join(movies, 'Dune (2021)', 'Dune (2021).m4v'))).toBe(false)
   }, 180_000)
+})
+
+describe.runIf(enabled)('the hint on a skipped arrival', () => {
+  const SAFE = { intakeMode: 'safe-remux' as const, preferredVideoEncoding: 'hevc' as const }
 
   /*
-   * The one case where nothing at all can be done short of the re-encode: the
-   * file is already in the right container, so the job is skipped outright.
-   * It is held, and the hint does not claim the file cannot be played.
+   * Real arrivals do not reach the runner's re-encode-only skip: the file is
+   * always written into the staging folder under the template's name, so even
+   * an mp4 already named correctly has a rename or a copy to do, and takes the
+   * partial path instead (see the two tests below). So the hint is exercised
+   * by reporting the job the runner would have skipped, once per reason the
+   * plan can carry. The hint reads only the job's outcome, so it has to be
+   * true whichever reason the plan holds.
    */
-  it('holds a skipped, already-mp4 off-target arrival and says why', async () => {
-    const folder = await arrive('libx264', ['-preset', 'ultrafast'], 'dune.2021.mp4')
-    const item = await runToSettled(
-      folder,
-      { intakeMode: 'safe-remux', preferredVideoEncoding: 'hevc' },
+  it.each(['preference', 'requested', undefined] as const)(
+    'names the re-encode, and not an unplayable file, when the reason is %s',
+    async (reason) => {
+      const folder = await arrive('libx264', ['-preset', 'ultrafast'], 'Dune (2021).mp4')
+      const item = await runToSettled(folder, SAFE, NVENC, {
+        outcome: 'needs-transcode',
+        message: 'Needs a video re-encode, which safe remux will not do.',
+        analysis: { plan: { transcodeReason: reason } } as Job['analysis']
+      })
+      const text = (item.heldFor ?? []).join(' ')
+      expect(item.stage, item.note).toBe('held')
+      expect(text).toContain('was skipped')
+      expect(text).toContain('video re-encode')
+      expect(text).toContain('a preference or a rule of yours')
+      expect(text).toContain('lossless conversions only')
+      expect(text).not.toMatch(/unplayable|not direct.?play/i)
+      expect(existsSync(join(movies, 'Dune (2021)', 'Dune (2021).m4v'))).toBe(false)
+    },
+    180_000
+  )
+
+  it('holds a real off-target arrival on the finding, not on "skipped"', async () => {
+    const folder = await arrive('libx264', ['-preset', 'ultrafast'], 'Dune (2021).mp4')
+    const item = await runToSettled(folder, SAFE, NVENC)
+    const text = (item.heldFor ?? []).join(' ')
+    expect(item.stage, item.note).toBe('held')
+    expect(text).toContain('not the preferred HEVC')
+    expect(text).not.toContain('was skipped')
+  }, 180_000)
+
+  /* A rule of the user's that asks for the re-encode, with a report to name it. */
+  it('holds a real arrival on the rule that asked for the re-encode', async () => {
+    const folder = await arrive('libx264', ['-preset', 'ultrafast'], 'Dune (2021).mp4')
+    const item = await runToSettled(folder, {
+      intakeMode: 'safe-remux',
+      userModules: [
+        {
+          id: 'user.rule-0',
+          script:
+            'name Re-encode h264\nwhen video.codec is h264\nreport warning "Rule wants it" "Re-encode this."\nfix transcode-video'
+        }
+      ]
+    })
+    const text = (item.heldFor ?? []).join(' ')
+    expect(item.stage, item.note).toBe('held')
+    expect(text).toContain('Rule wants it')
+    expect(text).not.toContain('was skipped')
+    expect(existsSync(join(movies, 'Dune (2021)', 'Dune (2021).m4v'))).toBe(false)
+  }, 180_000)
+
+  /* The runner skips for other reasons too, and the hint must not claim them. */
+  it.each(['blocked', 'report-only'] as const)(
+    'does not say a re-encode is all that is left when the skip was %s',
+    async (outcome) => {
+      const folder = await arrive('libx264', ['-preset', 'ultrafast', '-movflags', '+faststart'], 'Dune (2021).m4v')
+      const item = await runToSettled(folder, SAFE, NVENC, { outcome, message: 'something else' })
+      const text = (item.heldFor ?? []).join(' ')
+      expect(item.stage).toBe('held')
+      expect(text).toContain('was skipped: something else')
+      expect(text).not.toContain('video re-encode')
+      expect(text).not.toContain('lossless conversions only')
+      expect(text).toContain('Open the queue')
+    },
+    180_000
+  )
+})
+
+describe('what compliance says about a file still wanting a re-encode', () => {
+  const offTarget = () =>
+    analyzeFile(
+      mkv([video({ language: 'eng', codec: 'h264' }), mainAudio({ index: 1, codec: 'aac', language: 'eng' })]),
+      { ...DEFAULT_SETTINGS, preferredVideoEncoding: 'hevc' },
+      undefined,
       NVENC
     )
-    expect(item.stage, item.note).not.toBe('done')
-    expect(existsSync(join(movies, 'Dune (2021)', 'Dune (2021).m4v'))).toBe(false)
-    const text = (item.heldFor ?? []).join(' ')
-    if (text.includes('was skipped')) expect(text).toContain('video re-encode')
-  }, 180_000)
+
+  it('names the finding, as title and detail, beside the generic sentence', () => {
+    const result = offTarget()
+    expect(result.plan.strategy).toBe('transcode-video')
+    const finding = result.findings.find((one) => one.code === 'video-encoding-off-target')!
+    const verdict = complianceOf(result)
+    expect(verdict.ok).toBe(false)
+    expect(verdict.reasons.some((reason) => reason.startsWith('The rules still want a video re-encode'))).toBe(true)
+    expect(verdict.reasons).toContain(`${finding.title} — ${finding.detail}`)
+  })
+
+  /*
+   * The de-duplication is by object, so it only works while `unresolved` is
+   * made of the very objects in `findings`. If that ever stops being so, a
+   * blocker would be reported twice and this fails.
+   */
+  it('shares finding objects between findings and unresolved', () => {
+    const result = offTarget()
+    for (const finding of result.plan.unresolved) expect(result.findings).toContain(finding)
+  })
+
+  it('does not repeat a blocking finding', () => {
+    const noAudio = analyzeFile(
+      mkv([video({ language: 'eng', codec: 'mpeg2video' })]),
+      { ...DEFAULT_SETTINGS, compatibilityAudio: 'off' },
+      undefined,
+      NVENC
+    )
+    const reasons = complianceOf(noAudio).reasons
+    expect(new Set(reasons).size).toBe(reasons.length)
+  })
+
+  /*
+   * A rule that asks for the re-encode names itself in the hold only if it
+   * also has a report line: the finding is what carries its title and detail.
+   */
+  it('names a script rule when it reports, and holds on the generic sentence when it does not', () => {
+    const file = mkv([video({ language: 'eng', codec: 'h264' }), mainAudio({ index: 1, codec: 'aac', language: 'eng' })])
+    const rule = (lines: string) => ({
+      ...DEFAULT_SETTINGS,
+      userModules: [{ id: 'user.rule-0', script: `name Re-encode h264\nwhen video.codec is h264\n${lines}` }]
+    })
+    const reporting = analyzeFile(file, rule('report warning "Rule wants it" "Re-encode this."\nfix transcode-video'))
+    expect(reporting.findings.find((one) => one.code === 'custom')?.remedy).toBe('transcode')
+    expect(complianceOf(reporting).reasons.join(' ')).toContain('Rule wants it')
+
+    const silent = analyzeFile(file, rule('fix transcode-video'))
+    expect(silent.findings.some((one) => one.code === 'custom')).toBe(false)
+    const reasons = complianceOf(silent).reasons
+    expect(silent.plan.strategy).toBe('transcode-video')
+    expect(reasons).toHaveLength(1)
+    expect(reasons[0]).toContain('still want a video re-encode')
+  })
 })
