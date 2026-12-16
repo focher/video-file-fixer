@@ -195,13 +195,18 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     const credential = credentialFor(provider, settings)
     const refusals: string[] = []
 
-    const found = await step(
-      provider,
-      () => provider.search(query, credential),
-      (reply) => provider.readSearch(reply, query)
-    )
-    if (!isProblem(found) && found.length > 0) return { provider, matches: found }
-    if (isProblem(found)) refusals.push(found.problem)
+    // The library lists one kind of thing. Asked about the other kind, a
+    // service has nothing to say there, which is not a refusal and is not
+    // reported as one; its queue and history match by path, and are still asked.
+    if (provider.kinds.includes(query.kind)) {
+      const found = await step(
+        provider,
+        () => provider.search(query, credential),
+        (reply) => provider.readSearch(reply, query)
+      )
+      if (!isProblem(found) && found.length > 0) return { provider, matches: found }
+      if (isProblem(found)) refusals.push(found.problem)
+    }
 
     for (const extra of provider.also ?? []) {
       const more = await step(

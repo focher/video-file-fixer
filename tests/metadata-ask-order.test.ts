@@ -113,3 +113,25 @@ describe('a file both services claim', () => {
     expect(answer.matches[0].kind).toBe('tv')
   })
 })
+
+describe('a file neither service knows', () => {
+  it('reports that each found nothing, without blaming either for the other kind', async () => {
+    const session = metadataSession(
+      net({
+        'nas:7878/api/v3/movie': [],
+        'nas:7878/api/v3/queue': { records: [] },
+        'nas:7878/api/v3/history': { records: [] },
+        'nas:8989/api/v3/series': [],
+        'nas:8989/api/v3/queue': { records: [] },
+        'nas:8989/api/v3/history': { records: [] }
+      }),
+      SETTINGS
+    )
+    const answer = await session.lookUp({ kind: 'movie', filePath: CONTESTED })
+    if (!isProblem(answer)) throw new Error('expected a problem')
+    expect(answer.problem).not.toContain('only knows about')
+    // Radarr's own "no film at that path" is its ordinary answer for the kind it knows.
+    expect(answer.problem).toContain('Radarr’s library has no film of that name.')
+    expect(answer.problem).toContain('Sonarr found nothing.')
+  })
+})
