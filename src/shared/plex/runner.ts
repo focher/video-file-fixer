@@ -1058,7 +1058,7 @@ export class RepairRunner {
         stage: 'finished',
         state: 'skipped',
         outcome: 'needs-transcode',
-        message: 'Needs a video re-encode, which safe remux will not do. Set this file or folder to Force transcode.',
+        message: 'Needs a video re-encode, which safe remux will not do. Set this file, folder or watch folder to Force transcode.',
         log: [
           ...base.log,
           {
@@ -1067,7 +1067,7 @@ export class RepairRunner {
             text: 'Skipped: needs a video re-encode',
             detail:
               `mode is "${mode}", which only does lossless work.\n` +
-              'Set this file or its folder to Force transcode to allow the re-encode.'
+              'Set this file, folder or watch folder to Force transcode to allow the re-encode.'
           }
         ]
       }

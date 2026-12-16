@@ -13,7 +13,7 @@
  */
 
 import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -210,6 +210,14 @@ describe('a partly repaired job, finished', () => {
     expect(blocked.message).toContain('still needs a video re-encode')
     // A job that did not finish is left alone.
     expect(internals.withLeftover({ id: 'j', state: 'failed' } as Job).outcome).toBeUndefined()
+  })
+
+  it('names every place a re-encode can be allowed, in every message that tells you to', () => {
+    const source = readFileSync(new URL('../src/shared/plex/runner.ts', import.meta.url), 'utf8')
+    const lines = source.split('\n').filter((line) => /Set this file|set this file/.test(line) && line.includes('Force transcode'))
+    expect(lines.length).toBeGreaterThanOrEqual(3)
+    for (const line of lines) expect(line).toContain('watch folder')
+    expect(source).not.toMatch(/this file or (its )?folder to Force transcode/i)
   })
 
   it('does not keep a note about a job once it has stopped', async () => {
