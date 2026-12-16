@@ -16,8 +16,10 @@ export const videoCodec: CheckModule = {
     'some will not.',
   howItWorks:
     'Each codec sits in one of three groups: decoded everywhere (H.264), decoded by recent hardware (HEVC, ' +
-    'VP9, AV1), or decoded by essentially nothing (MPEG-2, VC-1, DivX and the rest). HEVC is treated as fine ' +
-    'when "Do not warn about HEVC" is on under Compatibility, which it is by default.',
+    'VP9, AV1), or decoded by essentially nothing (MPEG-2, VC-1, DivX and the rest). HEVC raises no warning ' +
+    'when HEVC is the Preferred final encoding, or when "Do not warn about HEVC" is on under Compatibility, ' +
+    'which it is by default. The warning is advice only: nothing is re-encoded because of it. To have the app ' +
+    're-encode, set the Preferred final encoding to H.264.',
   ifDisabled:
     'Nothing is said about the codec, so a library full of MPEG-2 or VC-1 will look healthy while the server ' +
     'transcodes every play.',
@@ -28,6 +30,7 @@ export const videoCodec: CheckModule = {
     if (!stream) return {}
 
     const codec = stream.codec.toLowerCase()
+    const isHevc = codec === 'hevc' || codec === 'h265'
     const tier = videoCodecTier(codec)
 
     if (tier === 'none') {
@@ -52,8 +55,7 @@ export const videoCodec: CheckModule = {
     // warning that it only plays on recent devices would contradict the
     // setting. The "Do not warn about HEVC" box stays for every other target.
     const wantsHevc = settings.preferredVideoEncoding === 'hevc'
-    if (tier === 'limited' && !(codec === 'hevc' && (settings.allowHevc || wantsHevc))) {
-      const isHevc = codec === 'hevc' || codec === 'h265'
+    if (tier === 'limited' && !(isHevc && (settings.allowHevc || wantsHevc))) {
       // HEVC alone is demoted: with "Do not warn about HEVC" off it was only
       // ever a preference, and the target-encoding check owns that now. VP9,
       // AV1 and the old MPEG families are not a preference — a remote client
@@ -72,7 +74,9 @@ export const videoCodec: CheckModule = {
             title: `Video codec ${stream.codec.toUpperCase()} only direct plays on recent devices`,
             detail: isHevc
               ? 'HEVC direct plays on recent TVs, Apple devices and phones, but not in most browsers or on older ' +
-                'streaming boxes. Tick "Do not warn about HEVC" in Settings if your clients all support it.'
+                'streaming boxes. This is advice only and nothing is re-encoded for it. Set Preferred final encoding ' +
+                'in Settings to H.264 to have the app convert it, or to HEVC (or tick "Do not warn about HEVC") if ' +
+                'your clients all support it.'
               : `${stream.codec.toUpperCase()} has patchy hardware decoder coverage; a meaningful share of clients ` +
                 'will transcode it.',
             streamIndexes: [stream.index]

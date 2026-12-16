@@ -40,4 +40,14 @@ describe('video-codec-limited remedy', () => {
     expect(c.ok).toBe(true)
     expect(c.reasons).toEqual([])
   })
+
+  it('treats h265 as HEVC when the target is HEVC, and points at the setting that acts', () => {
+    const quiet = analyzeFile(file('h265', 'Main 10'), settings({ allowHevc: false, preferredVideoEncoding: 'hevc' }))
+    expect(limited(quiet)).toHaveLength(0)
+
+    const warned = analyzeFile(file('h265', 'Main 10'), settings({ allowHevc: false, preferredVideoEncoding: 'as-is' }))
+    expect(limited(warned)).toHaveLength(1)
+    expect(limited(warned)[0]?.detail).toContain('Preferred final encoding')
+    expect(limited(warned)[0]?.detail).toContain('advice only')
+  })
 })
