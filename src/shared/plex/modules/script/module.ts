@@ -73,8 +73,9 @@ export function moduleFromScript(id: string, script: ParsedScript): CheckModule 
       for (const fix of script.fixes) {
         if (fix === 'transcode-video') {
           signals.needsTranscode = true
-          // Somebody asked for it by hand; it is not a preference to be dropped.
-          signals.transcodeReason = 'unplayable'
+          // Asked for by name: never dropped like a preference, but a file that
+          // plays is not unplayable, so it does not override the repair mode.
+          signals.transcodeReason = 'requested'
           continue
         }
         if (fix === 'remux') {

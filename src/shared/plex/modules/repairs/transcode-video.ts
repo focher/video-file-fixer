@@ -95,7 +95,11 @@ export const transcodeVideo: RepairModule = {
           label: `Re-encode video to ${outputName}`,
           detail:
             (onlyByPreference
-              ? `The video plays as it is, but it is not in the preferred encoding. Re-encoding to ${outputName} ` +
+              ? // Of the findings that used to count as demanding an encode,
+                // only a downscale (resolution) actually rides along in the
+                // same pass; anamorphic and ref-frames signal nothing.
+                `The video plays as it is, but it is not in the preferred encoding. Re-encoding to ${outputName} ` +
+                (state.scaleHeight != null ? `and scaling it down to ${state.scaleHeight}p ` : '') +
                 'brings it into line, at the cost of one encode now.'
               : `The current video stream cannot be direct played. Re-encoding to ${outputName} makes it play natively on ` +
                 'every client, at the cost of one encode now.')

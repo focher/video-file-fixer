@@ -106,6 +106,24 @@ export function isUserModule(module: ModuleDescription): boolean {
  * ------------------------------------------------------------------ */
 
 /**
+ * Why a re-encode is wanted, strongest first. When several checks give
+ * different reasons the strongest wins, whatever order they ran in.
+ *
+ * - `'unplayable'` — the file cannot be direct played. Re-encode it whatever
+ *   the repair mode says.
+ * - `'requested'` — a user script rule asked for this encode. Never dropped
+ *   for want of a hardware encoder, because the user asked for it by name, but
+ *   it does not override the repair mode.
+ * - `'preference'` — the file plays and is merely off-target. Only acted on
+ *   with a hardware encoder.
+ *
+ * An undefined reason means "do not drop": a re-encode with no stated reason
+ * is treated as required, which is the safe direction. Absence is never
+ * permission to skip.
+ */
+export type TranscodeReason = 'unplayable' | 'requested' | 'preference'
+
+/**
  * What the checks have concluded so far.
  *
  * This is the running total of everything decided about a file: the findings
@@ -113,8 +131,6 @@ export function isUserModule(module: ModuleDescription): boolean {
  * read it too — `targetContainer` in particular, which several of them need
  * and none of them decides for itself.
  */
-export type TranscodeReason = 'unplayable' | 'preference'
-
 export interface ScanState {
   /** Where the repaired file is headed. Starts as the setting, refined by the container checks. */
   targetContainer: 'mp4' | 'mkv'
@@ -428,6 +444,8 @@ export function initialState(settings: AppSettings): ScanState {
   }
 }
 
+const REASON_RANK: Record<TranscodeReason, number> = { preference: 0, requested: 1, unplayable: 2 }
+
 /**
  * Fold one check's conclusions into the running state.
  *
@@ -443,8 +461,11 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
   if (signals.needsLookup) next.needsLookup = true
   if (signals.containerChange) next.containerChange = true
   if (signals.needsTranscode) next.needsTranscode = true
-  // Order-independent: 'unplayable' wins whichever check spoke first.
-  if (signals.transcodeReason === 'unplayable' || (signals.transcodeReason && !next.transcodeReason)) {
+  // Order-independent: the stronger reason wins whichever check spoke first.
+  if (
+    signals.transcodeReason &&
+    (!next.transcodeReason || REASON_RANK[signals.transcodeReason] > REASON_RANK[next.transcodeReason])
+  ) {
     next.transcodeReason = signals.transcodeReason
   }
   if (signals.needsDeinterlace) next.needsDeinterlace = true

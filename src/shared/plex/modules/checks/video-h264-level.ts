@@ -47,7 +47,9 @@ export const videoH264Level: CheckModule = {
         : ''
 
     return {
-      signals: relabel ? { relabelLevel: settings.maxH264Level } : { needsTranscode: true, transcodeReason: 'unplayable' },
+      signals: relabel
+        ? { relabelLevel: settings.maxH264Level }
+        : { needsTranscode: true, transcodeReason: 'unplayable' },
       findings: [
         {
           code: 'video-level-too-high',

@@ -472,11 +472,13 @@ export interface RepairPlan {
   /** True when a safe (lossless) plan cannot fix every blocker. */
   requiresTranscode: boolean
   /**
-   * Why a re-encode is wanted: `'unplayable'` (the file cannot direct play, so
-   * the repair mode does not get a say) or `'preference'` (it plays fine and is
-   * only off the preferred encoding). `'unplayable'` wins when both apply.
+   * Why a re-encode is wanted. `'unplayable'` (cannot direct play; the repair
+   * mode does not get a say) beats `'requested'` (a user script rule asked; not
+   * dropped for want of a GPU, but the repair mode still applies) beats
+   * `'preference'` (plays fine, merely off-target; needs a hardware encoder).
+   * Undefined means "do not drop" — never read absence as permission to skip.
    */
-  transcodeReason?: 'unplayable' | 'preference'
+  transcodeReason?: 'unplayable' | 'requested' | 'preference'
   /** Rough note about cost, e.g. "stream copy" / "GPU video re-encode". */
   costNote: string
   /**
