@@ -34,6 +34,56 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.1',
+    headline:
+      'Five fixes: episode lookups, the index position of every tagged MP4, subtitles for films with chapters, and two parts of the interface that were being cut off.',
+    changes: [
+      {
+        title: 'Looking an episode up asks about an episode',
+        body:
+          'The lookup screen opened on “Films” whatever was selected, so an episode was searched for by '
+          + 'its whole file name — “Severance - S1E01” — and Sonarr’s series list was never searched at '
+          + 'all, because a service is only asked about the kind of thing it keeps. Nothing matched, the '
+          + 'row arrived unticked, and Apply wrote nothing. It now asks about each file as that file '
+          + 'looks, and Films and Episodes remain for a name that reads wrong.'
+      },
+      {
+        title: 'The MP4 index stays at the front',
+        body:
+          'ffmpeg leaves no room beside the index it has just moved to the front, so the three tags it '
+          + 'cannot write — the rating, the cast, and an episode’s series description — were written '
+          + 'past the end of the film, taking the index with them. Every file carrying any of those came '
+          + 'out with the exact fault the rules call a blocker, and an episode carries one every time. '
+          + 'The index is now put back in the same job rather than left for the next scan to find.'
+      },
+      {
+        title: 'A subtitle can be written into a film that has chapters',
+        body:
+          'ffmpeg reads an MP4 chapter track as a stream rather than as metadata, and the copy asked for '
+          + 'every stream — so the muxer refused the whole file and nothing was written. It looked like '
+          + 'a recent break; in fact it had only ever worked on films without chapters. The chapters are '
+          + 'kept, and are written back by the muxer as they always were.'
+      },
+      {
+        title: 'A narrow window scrolls the lists instead of squashing them',
+        body:
+          'Columns had permission to shrink to nothing, so in a small window a heading ran out of its '
+          + 'own cell and across the one beside it, and the scrollbar that appeared had nothing to '
+          + 'scroll to. Each column now has a width it will not go below and the list scrolls properly. '
+          + 'A dragged column in the queue also stopped working below a certain window width, and no '
+          + 'longer does.'
+      },
+      {
+        title: 'A menu is no longer cut off by the dialog it opens in',
+        body:
+          'A dialog scrolls its own body, which cut off anything reaching past its edge — so “Where '
+          + 'from…” in the subtitle screen showed three of its five sources and left a scrollbar as the '
+          + 'only clue. Menus are now drawn above everything, placed against the button that opened '
+          + 'them, and flip above it when there is no room below.'
+      }
+    ]
+  },
+  {
     version: '0.8.0',
     headline:
       'Arrivals stops asking: it identifies what it can, fixes everything it is allowed to, and tells you what is actually left.',
