@@ -56,14 +56,6 @@ describe('preferred video encoding', () => {
     expect(result.verdict).not.toBe('ok')
   })
 
-  it('no longer re-encodes HEVC merely because allowHevc is off', () => {
-    for (const codec of ['hevc']) {
-      const result = analyzeFile(fileOf(codec, 'Main'), settings({ allowHevc: false }), undefined, NVENC)
-      expect(codes(result)).toContain('video-codec-limited')
-      expect(result.plan.requiresTranscode).toBe(false)
-    }
-  })
-
   it('turns a stored allowHevc:false into an H.264 target', () => {
     expect(withDefaults({ allowHevc: false }).preferredVideoEncoding).toBe('h264')
   })
@@ -138,6 +130,26 @@ describe('what the limited tier still holds back', () => {
     const detail = r.plan.actions.find((a) => /Re-encode/.test(a.label))?.detail ?? ''
     expect(detail).not.toContain('cannot be direct played')
     expect(detail).toContain('preferred encoding')
+  })
+
+  const detailOf = (r: ReturnType<typeof analyzeFile>) =>
+    r.plan.actions.find((a) => /Re-encode/.test(a.label))?.detail ?? ''
+
+  it('says the file plays for a migrated user whose HEVC file is off the H.264 target', () => {
+    const migrated = withDefaults({ allowHevc: false })
+    const r = analyzeFile(only('hevc'), migrated, undefined, NVENC)
+    expect(codes(r)).toEqual(expect.arrayContaining(['video-codec-limited', 'video-encoding-off-target']))
+    expect(r.plan.requiresTranscode).toBe(true)
+    expect(detailOf(r)).not.toContain('cannot be direct played')
+    expect(detailOf(r)).toContain('preferred encoding')
+  })
+
+  it('says the file plays when the only other transcode-remedy finding is an audio one', () => {
+    const file = mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng', codec: 'ac3' })])
+    const r = analyzeFile(file, settings({ preferredVideoEncoding: 'hevc' }), undefined, NVENC)
+    expect(r.findings.some((f) => f.remedy === 'transcode' && f.code !== 'video-encoding-off-target')).toBe(true)
+    expect(detailOf(r)).not.toContain('cannot be direct played')
+    expect(detailOf(r)).toContain('preferred encoding')
   })
 
   it('keeps the unplayable wording when something else demands the re-encode', () => {

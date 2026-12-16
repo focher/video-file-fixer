@@ -3,7 +3,33 @@
  */
 
 import type { RepairModule } from '../framework.js'
-import type { VideoTranscodeSpec } from '../../../types.js'
+import type { Finding, VideoStream, VideoTranscodeSpec } from '../../../types.js'
+import { HEVC_SAFE_PROFILES } from '../../rules.js'
+
+const VIDEO_REENCODE_CODES: ReadonlySet<string> = new Set([
+  'video-codec-unsupported',
+  'video-codec-limited',
+  'video-high10-profile',
+  'video-level-too-high',
+  'video-chroma-unsupported',
+  'video-interlaced',
+  'video-resolution-high',
+  'video-anamorphic',
+  'video-refframes-high',
+  'video-dolby-vision-profile'
+])
+
+/** True when a finding is one of the video checks asking for a re-encode. */
+function demandsVideoReencode(finding: Finding, source: VideoStream): boolean {
+  if (finding.remedy !== 'transcode' || !VIDEO_REENCODE_CODES.has(finding.code)) return false
+  if (finding.code !== 'video-codec-limited') return true
+  // HEVC in a safe profile can only have this note because "Treat HEVC as
+  // compatible" is off. That is a preference, and signals nothing.
+  const codec = source.codec.toLowerCase()
+  const profile = (source.profile ?? '').toLowerCase()
+  const hevc = codec === 'hevc' || codec === 'h265'
+  return !(hevc && (!profile || HEVC_SAFE_PROFILES.has(profile)))
+}
 
 export const transcodeVideo: RepairModule = {
   id: 'repair.transcode-video',
@@ -77,13 +103,15 @@ export const transcodeVideo: RepairModule = {
       quality: settings.videoQuality
     }
 
-    // Demanded only by the preferred encoding: that finding is there and no
-    // other finding asks for a re-encode. The file plays; it is just not in
-    // the encoding that was asked for.
+    // Demanded only by the preferred encoding: the off-target finding is there
+    // and nothing else asks for a *video* re-encode. Judged on which finding it
+    // is rather than on its remedy class, because audio findings and the
+    // HEVC-is-merely-limited note both carry the "transcode" remedy without
+    // asking for a video re-encode at all.
     const onlyByPreference =
       !convertDolbyVision &&
       findings.some((f) => f.code === 'video-encoding-off-target') &&
-      !findings.some((f) => f.remedy === 'transcode' && f.code !== 'video-encoding-off-target')
+      !findings.some((f) => demandsVideoReencode(f, source))
 
     const action = convertDolbyVision
       ? {
