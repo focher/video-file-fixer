@@ -435,16 +435,13 @@ export class IntakeRun {
     let match = item.match
     if (!match) {
       const found = await this.strictMatch(item)
-      if (!found) {
-        this.put(
-          this.hold(item, [
-            'Nothing could say what this file is. Radarr and Sonarr have no download at this path, and ' +
-              'no lookup matched the name it arrived under.'
-          ])
-        )
+      if ('refusals' in found) {
+        // What each service that was asked actually said, and nothing about
+        // any that was not.
+        this.put(this.hold(item, ['Nothing could say what this file is.', ...found.refusals]))
         return
       }
-      match = found
+      match = found.match
     }
 
     const tags = tagsFor(match)
@@ -477,11 +474,15 @@ export class IntakeRun {
     }
   }
 
-  private async strictMatch(item: IntakeItem): Promise<MetadataMatch | undefined> {
+  private async strictMatch(item: IntakeItem): Promise<{ match: MetadataMatch } | { refusals: string[] }> {
     const net: MetadataNet = { fetch: (request) => this.deps.fetch(request) }
     const session = metadataSession(net, this.deps.settings)
     const answer = await session.lookUp(this.queryFor(item))
-    if (isProblem(answer) || answer.matches.length === 0) return undefined
+    if (isProblem(answer)) {
+      // One refusal per sentence, as the session joined them.
+      return { refusals: answer.problem.split(/(?<=[.!?])\s+/).filter((one) => one.length > 0) }
+    }
+    if (answer.matches.length === 0) return { refusals: [`${answer.provider.name} found nothing.`] }
 
     /*
      * A path match is the service saying "this file is that film". Without
@@ -491,10 +492,10 @@ export class IntakeRun {
      * anything else is held for somebody to look at.
      */
     const exact = answer.matches.find((one) => one.pathMatch)
-    if (!exact) return undefined
+    if (!exact) return { refusals: [`${answer.provider.name} found nothing.`] }
 
     const full = await session.fillIn({ ...exact, filePath: item.sourcePath })
-    return isProblem(full) ? exact : full
+    return { match: isProblem(full) ? exact : full }
   }
 
   private placementFor(match: MetadataMatch, tags: Record<string, string>, item: IntakeItem): Placement {

@@ -248,6 +248,20 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     }
 
     /*
+     * A service switched on but missing its address or key is never asked, so
+     * it would otherwise vanish from the account of what was tried. Saying
+     * "No Radarr address" is the difference between a file nobody can name
+     * and a setting left half done. These asks are refused before any request
+     * is made, so naming them does not claim a call that never happened.
+     */
+    const asked = new Set(asking.map((provider) => provider.id))
+    const unfinished = settings.metadataProviders.filter((id) => !asked.has(id))
+    for (const provider of askOrder(query.kind, unfinished)) {
+      const answer = await ask(provider, query)
+      if (isProblem(answer)) refusals.push(named(provider.name, provider.id, answer.problem))
+    }
+
+    /*
      * Every refusal, not the last one. "Radarr has no film at that path" on
      * its own reads as a failure of Radarr; followed by "themoviedb.org found
      * nothing" it is the whole story, and the second line is the one that says
