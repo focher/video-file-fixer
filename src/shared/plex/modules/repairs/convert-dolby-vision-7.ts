@@ -28,7 +28,7 @@ export const convertDolbyVision7: RepairModule = {
     'Profile 7 files are reported and left alone, which is what the app did before dovi_tool was bundled.',
   answers: ['video-dolby-vision-profile'],
 
-  run({ video, state }) {
+  run({ video, state, reencodeDeclined }) {
     if (!state.convertDolbyVision7) return {}
     const source = video[0]
     if (!source) return {}
@@ -36,7 +36,7 @@ export const convertDolbyVision7: RepairModule = {
     // A re-encode already rewrites the stream from scratch, and the two cannot
     // both own the video track. The transcode wins: it is only ever chosen
     // when something about the picture itself has to change.
-    if (state.needsTranscode) return {}
+    if (state.needsTranscode && !reencodeDeclined) return {}
 
     return {
       // A stream copy for everything ffmpeg touches: the conversion happens

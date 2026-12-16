@@ -86,7 +86,17 @@ export interface IntakeDeps {
    * knows about encoder capabilities and concurrency, none of which is this
    * module's business.
    */
-  convert: (result: AnalysisResult, settings: AppSettings, mode: RepairMode) => Job | undefined
+  convert: (
+    result: AnalysisResult,
+    settings: AppSettings,
+    mode: RepairMode,
+    /**
+     * What the plan was built with: the matched tags and the `hd_video` read
+     * off the film. A repair that has to plan again (see the runner's partial
+     * path) needs them, or the lookup this run just did is thrown away.
+     */
+    edits?: MetadataEdit
+  ) => Job | undefined
   /** Called after anything changes, with the whole list. */
   onItems: (items: readonly IntakeItem[]) => void
   /** A source file that has been dealt with and must not be taken again. */
@@ -635,12 +645,16 @@ export class IntakeRun {
 
     /*
      * A conversion asked for by hand is asked to make the file pass, so it is
-     * allowed to re-encode what a remux cannot fix. The automatic pass still
-     * obeys the mode set under Watch folders, where a surprise eight-hour
-     * encode at four in the morning is nobody's idea of unattended.
+     * allowed to re-encode what a remux cannot fix. The automatic pass obeys
+     * the mode set under Watch folders for a re-encode that is only a
+     * preference or a rule: a surprise eight-hour encode at four in the
+     * morning is nobody's idea of unattended, so under Safe remux it does the
+     * lossless work and holds the file. A file that cannot be direct played
+     * is the exception, because holding it forever helps nobody: the repair
+     * runner re-encodes it whatever the mode says.
      */
     const mode: RepairMode = item.byHand ? 'force-transcode' : settings.intakeMode
-    const job = this.deps.convert(result, convertWith, mode)
+    const job = this.deps.convert(result, convertWith, mode, withHd)
     if (!job) {
       this.put(moveTo(item, 'failed', 'The conversion could not be queued.'))
       return

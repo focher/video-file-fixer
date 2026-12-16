@@ -23,10 +23,11 @@ export const relabelH264Level: RepairModule = {
     'correcting the label would have cost nothing.',
   answers: ['video-level-too-high'],
 
-  run({ video, state }) {
+  run({ video, state, reencodeDeclined }) {
     // A relabel only applies when the video is copied; a re-encode sets the
-    // level itself.
-    if (state.needsTranscode || state.relabelLevel == null) return {}
+    // level itself. A re-encode that has been declined is not going to happen,
+    // so the video is copied and the label is the one thing that can be fixed.
+    if ((state.needsTranscode && !reencodeDeclined) || state.relabelLevel == null) return {}
 
     const level = video[0]?.level
     return {

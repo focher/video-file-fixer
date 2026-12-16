@@ -37,8 +37,8 @@ export const transcodeVideo: RepairModule = {
     'video-dolby-vision-profile'
   ],
 
-  run({ video, settings, state }) {
-    if (!state.needsTranscode) return {}
+  run({ video, settings, state, reencodeDeclined }) {
+    if (!state.needsTranscode || reencodeDeclined) return {}
     const source = video[0]
     if (!source) return {}
 

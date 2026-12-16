@@ -57,13 +57,15 @@ function mediaContext(
   file: MediaFile,
   settings: AppSettings,
   edits?: MetadataEdit,
-  capabilities?: EncoderCapabilities
+  capabilities?: EncoderCapabilities,
+  reencodeDeclined?: boolean
 ): MediaContext {
   return {
     file,
     settings,
     edits,
     capabilities,
+    reencodeDeclined,
     video: videoStreams(file),
     audio: audioStreams(file),
     subtitles: subtitleStreams(file),
@@ -95,13 +97,20 @@ function runChecks(media: MediaContext): { findings: Finding[]; state: ScanState
   return { findings, state }
 }
 
+/** What a caller can ask of an analysis beyond the file and the settings. */
+export interface AnalyzeOptions {
+  /** Plan everything except the video re-encode. See `MediaContext.reencodeDeclined`. */
+  declineReencode?: boolean
+}
+
 export function analyzeWithModules(
   file: MediaFile,
   settings: AppSettings,
   edits?: MetadataEdit,
-  capabilities?: EncoderCapabilities
+  capabilities?: EncoderCapabilities,
+  options?: AnalyzeOptions
 ): AnalysisResult {
-  const media = mediaContext(file, settings, edits, capabilities)
+  const media = mediaContext(file, settings, edits, capabilities, options?.declineReencode)
   const { findings: rawFindings, state } = runChecks(media)
 
   /* --- repairs ------------------------------------------------------- */

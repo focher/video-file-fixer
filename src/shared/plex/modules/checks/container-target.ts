@@ -25,7 +25,7 @@ export const containerTarget: CheckModule = {
     'store will have the repair attempted into MP4 anyway.',
   raises: ['container-blocked-by-stream'],
 
-  run({ file, video, audio, settings, state }) {
+  run({ file, video, audio, settings, state, reencodeDeclined }) {
     let targetContainer = settings.targetContainer
 
     if (file.container === 'matroska' && !(settings.remuxMkvToMp4 && settings.targetContainer === 'mp4')) {
@@ -35,7 +35,7 @@ export const containerTarget: CheckModule = {
     // A video codec MP4 cannot hold only forces MKV if we are not re-encoding
     // the video anyway — a re-encode produces H.264/HEVC, which MP4 accepts.
     const videoBlocksMp4 =
-      video[0] != null && !canStreamCopyIntoMp4('video', video[0].codec) && !state.needsTranscode
+      video[0] != null && !canStreamCopyIntoMp4('video', video[0].codec) && !(state.needsTranscode && !reencodeDeclined)
 
     // Audio is different: dropping a lossless track to satisfy the container
     // would destroy data the user may well care about, so the container yields

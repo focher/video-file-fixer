@@ -416,12 +416,12 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
       ffprobePath: ready.ffprobePath,
       capabilities: () => latestCapabilities,
       fetch: (request) => fetchThroughRust(request),
-      convert: (result, convertSettings, mode) => {
+      convert: (result, convertSettings, mode, edits) => {
         // The runner is reached synchronously here on purpose: `convert` is
         // called in the middle of a round, and awaiting a rebuild of the
         // toolchain inside it would let a second round start.
         if (!runner) return undefined
-        return runner.enqueue({ result, settings: convertSettings, mode })
+        return runner.enqueue({ result, settings: convertSettings, mode, edits })
       },
       onItems: (items) => {
         intakeItems = [...items]

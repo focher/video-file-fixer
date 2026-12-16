@@ -118,6 +118,30 @@ describe('a re-encode the mode will not run', () => {
     // rules ask for it again on the written file.
   })
 
+  it('does the lossless fixes that a re-encode would have made unnecessary', () => {
+    // An H.264 Level 4.2 stream that fits 4.1: relabelling it is a header
+    // rewrite. The re-encode would have set the level itself, so the relabel
+    // used to stand aside for it, and with the re-encode declined nothing did it.
+    const LEVEL_42 = mkv([video({ language: 'eng', level: 42 }), mainAudio({ index: 1, language: 'eng' })])
+    const planned = analyzeFile(LEVEL_42, SETTINGS, undefined, NVENC)
+    expect(planned.plan.requiresTranscode).toBe(true)
+
+    const { job } = enqueue(LEVEL_42, 'safe-remux')
+    expect(job.state).toBe('queued')
+    expect(job.analysis?.plan.videoLevel).toBe(41)
+    expect(job.analysis?.plan.actions.map((a) => a.label).join(' ')).toContain('relabel H.264 Level 4.2 as 4.1')
+    expect(job.analysis?.plan.videoTranscode).toBeUndefined()
+  })
+
+  it('keeps the matched tags when it plans again', () => {
+    const runner = new RepairRunner({ ffmpegPath: '/bin/false', ffprobePath: '/bin/false' }, 1, () => undefined, localHost())
+    const edits = { tags: { title: 'Dune', date: '2021', hd_video: '2' } }
+    const result = analyzeFile(OFF_TARGET_BUT_ALSO_WRONG_CONTAINER, SETTINGS, edits, NVENC)
+    const job = runner.enqueue({ result, settings: SETTINGS, mode: 'safe-remux', caps: NVENC, edits })
+    expect(job.strategy).toBe('remux')
+    expect(job.analysis?.plan.metadataTags).toMatchObject({ title: 'Dune', hd_video: '2' })
+  })
+
   it('re-encodes an unplayable file even in a lossless-only mode', () => {
     const { job } = enqueue(MPEG2, 'safe-remux')
     expect(job.state).toBe('queued')
@@ -165,6 +189,16 @@ describe('a partly repaired job, finished', () => {
     expect(job.outcome).toBe('partly-repaired')
     expect(job.message).toContain('renamed')
     expect(job.message).toContain('still needs')
+    // Built from what remains, not from a stock sentence.
+    expect(job.message).toContain('not the preferred HEVC')
+  })
+
+  it('does not keep a note about a job once it has stopped', async () => {
+    const runner = new RepairRunner({ ffmpegPath: '/bin/false', ffprobePath: '/bin/false' }, 1, () => undefined, localHost())
+    runner.enqueue({ result: analyzeFile(OFF_TARGET_BUT_ALSO_WRONG_CONTAINER, SETTINGS, undefined, NVENC), settings: SETTINGS, mode: 'safe-remux', caps: NVENC })
+    for (let waited = 0; waited < 3000 && runner.list()[0]?.state !== 'failed'; waited += 25) await settle(25)
+    expect(runner.list()[0]?.state).toBe('failed')
+    expect((runner as unknown as { leftovers: Map<string, string> }).leftovers.size).toBe(0)
   })
 
   const FFMPEG = ['/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH ?? '').split(':')]
@@ -173,7 +207,7 @@ describe('a partly repaired job, finished', () => {
   const FFPROBE = FFMPEG?.replace(/ffmpeg$/, 'ffprobe')
 
   it.runIf(Boolean(FFMPEG && FFPROBE && existsSync(FFPROBE)))(
-    'remuxes for real and still reports the re-encode that is left',
+    'does the lossless work on a file it may not re-encode, for real',
     { timeout: 60_000 },
     async () => {
       const folder = join(dir, 'Movies')
@@ -184,7 +218,7 @@ describe('a partly repaired job, finished', () => {
         '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24:duration=2',
         '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
         '-map', '0:v', '-map', '1:a',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-level:v', '4.2', '-c:a', 'aac',
         '-metadata:s:v:0', 'language=eng', '-metadata:s:a:0', 'language=eng',
         '-y', path
       ])
@@ -208,6 +242,9 @@ describe('a partly repaired job, finished', () => {
       const after = analyzeFile(written, SETTINGS, undefined, NVENC)
       expect(after.verdict).not.toBe('ok')
       expect(codes(after)).toContain('video-encoding-off-target')
+      // The lossless fix a re-encode would have pre-empted was done as well.
+      expect(codes(after)).not.toContain('video-level-too-high')
+      expect(finished?.message).toContain('not the preferred HEVC')
     }
   )
 })

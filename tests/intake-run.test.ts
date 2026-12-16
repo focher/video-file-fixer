@@ -143,7 +143,7 @@ function harness(appSettings: AppSettings, fetch: (request: HttpRequest) => Prom
     host,
     ffprobePath: FFPROBE!,
     fetch,
-    convert: (result, convertSettings, mode) => runner.enqueue({ result, settings: convertSettings, mode }),
+    convert: (result, convertSettings, mode, edits) => runner.enqueue({ result, settings: convertSettings, mode, edits }),
     onItems: (items) => {
       latest = [...items]
     },

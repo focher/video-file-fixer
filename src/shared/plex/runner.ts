@@ -67,8 +67,6 @@ import { matroskaPatchesFor, readMatroskaTracks } from './mkv-patch.js'
 import { explainProblem } from './naming.js'
 import { tagsOf } from './metadata.js'
 import { analyzeFile } from './analyze.js'
-import { withModuleEnabled } from './modules/framework.js'
-import { transcodeVideo } from './modules/repairs/transcode-video.js'
 import { blockingFindings } from './blocked.js'
 import { isStaleTemporary } from '../temporary.js'
 import type { BackupRecord } from '../backups.js'
@@ -621,6 +619,9 @@ export class RepairRunner {
     // Every update is also a sign of life: the queue uses this to tell a job
     // that is working from one whose link has gone quiet.
     const stamped = this.withLeftover({ ...job, updatedAt: Date.now() })
+    // Said once, on the way out, and then not kept: the entry has done its work
+    // the moment the job stops, and one left per partial job would be a leak.
+    if (isFinished(stamped.state)) this.leftovers.delete(stamped.id)
     this.jobs.set(stamped.id, stamped)
     this.onUpdate(stamped)
   }
@@ -833,20 +834,12 @@ export class RepairRunner {
       mode !== 'force-transcode' &&
       result.plan.transcodeReason !== 'unplayable'
     ) {
-      const without = analyzeFile(
-        result.file,
-        {
-          ...settings,
-          ...withModuleEnabled(transcodeVideo, false, settings)
-        },
-        options.edits,
-        options.caps
-      )
+      const without = analyzeFile(result.file, settings, options.edits, options.caps, { declineReencode: true })
       if (without.plan.strategy === 'none' && !without.plan.rename) {
         // Rewriting a 40 GB film to change nothing is not an improvement.
         skipForReencode = true
       } else {
-        leftover = stillNeedsReencode(result.plan.transcodeReason)
+        leftover = describeWhatRemains(without, result.plan.transcodeReason)
         result = without
       }
     }
@@ -3195,16 +3188,44 @@ function nothingToDo(result: AnalysisResult): {
   return { outcome: 'already-right', message: 'Already Plex-ready — nothing to change', text: 'already Plex-ready' }
 }
 
-/** What a partial repair says is left, by why the re-encode was wanted. */
-function stillNeedsReencode(reason: AnalysisResult['plan']['transcodeReason']): string {
-  const why =
-    reason === 'requested'
-      ? 'a rule of yours asks for it'
-      : 'the video plays, but is not in the preferred encoding'
-  return (
-    `the video still needs a re-encode (${why}), which this mode will not do — ` +
-    'set this file or folder to Force transcode'
-  )
+/**
+ * What a partial repair says is left, built from what the rebuilt plan did not
+ * address rather than from the reason it was rebuilt.
+ *
+ * The findings answered by the declined re-encode are named together, then
+ * anything else the plan could not fix for its own reasons, so a file with a
+ * 10-bit finding and a preference says both and a file with a blocker no
+ * repair addresses does not read as merely waiting on an encode.
+ */
+function describeWhatRemains(
+  rebuilt: AnalysisResult,
+  reason: AnalysisResult['plan']['transcodeReason']
+): string {
+  const name = (findings: readonly { title: string }[]): string => {
+    const titles = [...new Set(findings.map((finding) => finding.title))]
+    const shown = titles.slice(0, 3).join('; ')
+    return titles.length > 3 ? `${shown}; and ${titles.length - 3} more` : shown
+  }
+  const needsEncode = rebuilt.plan.unresolved.filter((finding) => finding.remedy === 'transcode')
+  const other = rebuilt.plan.unresolved.filter((finding) => finding.remedy !== 'transcode')
+
+  const parts: string[] = []
+  if (needsEncode.length > 0) {
+    parts.push(
+      `still needs a video re-encode, which this mode will not do (${name(needsEncode)}) — ` +
+        'set this file or folder to Force transcode'
+    )
+  } else {
+    // The plan asked for an encode without a finding to name it, which is what
+    // a rule of the user's own does.
+    parts.push(
+      `still needs a video re-encode (${
+        reason === 'requested' ? 'a rule of yours asks for it' : 'the video is not in the preferred encoding'
+      }), which this mode will not do — set this file or folder to Force transcode`
+    )
+  }
+  if (other.length > 0) parts.push(`also still needs attention: ${name(other)}`)
+  return parts.join('; ')
 }
 
 /** Whether a job has reached a state it will not move out of. */

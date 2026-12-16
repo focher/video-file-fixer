@@ -14,7 +14,7 @@
 
 import type { AnalysisResult, AppSettings, EncoderCapabilities, MediaFile } from '../types.js'
 import type { MetadataEdit } from './metadata.js'
-import { analyzeWithModules } from './modules/engine.js'
+import { analyzeWithModules, type AnalyzeOptions } from './modules/engine.js'
 
 /**
  * `edits` is what a person asked for by hand, when there is any. Passing it
@@ -29,7 +29,8 @@ export function analyzeFile(
   file: MediaFile,
   settings: AppSettings,
   edits?: MetadataEdit,
-  capabilities?: EncoderCapabilities
+  capabilities?: EncoderCapabilities,
+  options?: AnalyzeOptions
 ): AnalysisResult {
-  return analyzeWithModules(file, settings, edits, capabilities)
+  return analyzeWithModules(file, settings, edits, capabilities, options)
 }

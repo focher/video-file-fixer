@@ -295,6 +295,17 @@ export interface MediaContext {
    * answers false for it.
    */
   readonly capabilities?: EncoderCapabilities
+  /**
+   * The video re-encode has been declined for this run: a repair mode that only
+   * does lossless work was asked to do everything else the file needs.
+   *
+   * It is not the same as the re-encode not being wanted. The checks still say
+   * it is, and the findings stay on the file; what changes is that nothing is
+   * planned around an encode that will not happen. A repair that gives way to a
+   * re-encode (a level relabel, a Dolby Vision conversion) therefore does its
+   * own work, and a container check stops assuming the video will be rewritten.
+   */
+  readonly reencodeDeclined?: boolean
   /** Real video tracks — embedded cover art is filtered out. */
   readonly video: readonly VideoStream[]
   readonly audio: readonly AudioStream[]
