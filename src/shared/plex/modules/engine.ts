@@ -241,6 +241,7 @@ export function analyzeWithModules(
   plan.trackChanges = trackChanges
   plan.videoCodecTag = videoCodecTag
   plan.requiresTranscode = settled === 'transcode-video'
+  if (state.needsTranscode && state.transcodeReason) plan.transcodeReason = state.transcodeReason
   plan.costNote = costNoteFor(settled)
   plan.unresolved = unresolvedFindings(findings, settled, unrepaired)
 

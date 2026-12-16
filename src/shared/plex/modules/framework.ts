@@ -113,6 +113,8 @@ export function isUserModule(module: ModuleDescription): boolean {
  * read it too — `targetContainer` in particular, which several of them need
  * and none of them decides for itself.
  */
+export type TranscodeReason = 'unplayable' | 'preference'
+
 export interface ScanState {
   /** Where the repaired file is headed. Starts as the setting, refined by the container checks. */
   targetContainer: 'mp4' | 'mkv'
@@ -121,6 +123,12 @@ export interface ScanState {
 
   /** The video stream cannot be direct played as it is and has to be re-encoded. */
   needsTranscode: boolean
+  /**
+   * Why: `'unplayable'` when the file cannot direct play as it is, `'preference'`
+   * when it plays fine and is merely off the preferred encoding. Unset until
+   * something asks for a re-encode, and `'unplayable'` wins over `'preference'`.
+   */
+  transcodeReason?: TranscodeReason
   /** Any re-encode has to deinterlace. */
   needsDeinterlace: boolean
   /** The source is more than 8-bit or not 4:2:0, so the pixel format has to change. */
@@ -210,6 +218,8 @@ export interface ScanSignals {
   targetContainer?: 'mp4' | 'mkv'
   containerChange?: boolean
   needsTranscode?: boolean
+  /** Why the re-encode is wanted; only meaningful alongside `needsTranscode`. */
+  transcodeReason?: TranscodeReason
   needsDeinterlace?: boolean
   needsPixelFormatChange?: boolean
   convertDolbyVision?: boolean
@@ -433,6 +443,10 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
   if (signals.needsLookup) next.needsLookup = true
   if (signals.containerChange) next.containerChange = true
   if (signals.needsTranscode) next.needsTranscode = true
+  // Order-independent: 'unplayable' wins whichever check spoke first.
+  if (signals.transcodeReason === 'unplayable' || (signals.transcodeReason && !next.transcodeReason)) {
+    next.transcodeReason = signals.transcodeReason
+  }
   if (signals.needsDeinterlace) next.needsDeinterlace = true
   if (signals.needsPixelFormatChange) next.needsPixelFormatChange = true
   if (signals.convertDolbyVision) next.convertDolbyVision = true

@@ -26,7 +26,7 @@ export const videoChroma: CheckModule = {
     if (stream.chromaSubsampling !== '4:2:2' && stream.chromaSubsampling !== '4:4:4') return {}
 
     return {
-      signals: { needsTranscode: true, needsPixelFormatChange: true },
+      signals: { needsTranscode: true, transcodeReason: 'unplayable', needsPixelFormatChange: true },
       findings: [
         {
           code: 'video-chroma-unsupported',

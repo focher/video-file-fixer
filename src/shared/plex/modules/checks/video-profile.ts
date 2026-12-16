@@ -72,6 +72,10 @@ export const videoProfile: CheckModule = {
     }
 
     if (findings.length === 0) return {}
-    return { findings, signals: { needsTranscode, needsPixelFormatChange } }
+    return { findings, signals: {
+        needsTranscode,
+        transcodeReason: needsTranscode ? 'unplayable' : undefined,
+        needsPixelFormatChange
+      } }
   }
 }

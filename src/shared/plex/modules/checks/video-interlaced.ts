@@ -25,7 +25,7 @@ export const videoInterlaced: CheckModule = {
     if (!stream?.isInterlaced) return {}
 
     return {
-      signals: { needsTranscode: true, needsDeinterlace: true },
+      signals: { needsTranscode: true, transcodeReason: 'unplayable', needsDeinterlace: true },
       findings: [
         {
           code: 'video-interlaced',

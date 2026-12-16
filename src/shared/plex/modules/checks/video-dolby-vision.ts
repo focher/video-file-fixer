@@ -53,7 +53,7 @@ export const videoDolbyVision: CheckModule = {
 
     return {
       signals: converting
-        ? { needsTranscode: true, convertDolbyVision: true }
+        ? { needsTranscode: true, transcodeReason: 'unplayable', convertDolbyVision: true }
         : convertingTo81
           ? { convertDolbyVision7: true }
           : undefined,

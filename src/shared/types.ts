@@ -471,6 +471,12 @@ export interface RepairPlan {
   unresolved: Finding[]
   /** True when a safe (lossless) plan cannot fix every blocker. */
   requiresTranscode: boolean
+  /**
+   * Why a re-encode is wanted: `'unplayable'` (the file cannot direct play, so
+   * the repair mode does not get a say) or `'preference'` (it plays fine and is
+   * only off the preferred encoding). `'unplayable'` wins when both apply.
+   */
+  transcodeReason?: 'unplayable' | 'preference'
   /** Rough note about cost, e.g. "stream copy" / "GPU video re-encode". */
   costNote: string
   /**

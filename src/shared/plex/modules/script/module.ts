@@ -73,6 +73,8 @@ export function moduleFromScript(id: string, script: ParsedScript): CheckModule 
       for (const fix of script.fixes) {
         if (fix === 'transcode-video') {
           signals.needsTranscode = true
+          // Somebody asked for it by hand; it is not a preference to be dropped.
+          signals.transcodeReason = 'unplayable'
           continue
         }
         if (fix === 'remux') {

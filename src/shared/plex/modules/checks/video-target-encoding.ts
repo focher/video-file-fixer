@@ -39,7 +39,9 @@ export const videoTargetEncoding: CheckModule = {
     return {
       // The machine decides whether the work is attempted, never whether the
       // file is off-target.
-      signals: hasHardwareEncoder(capabilities) ? { needsTranscode: true } : undefined,
+      signals: hasHardwareEncoder(capabilities)
+        ? { needsTranscode: true, transcodeReason: 'preference' }
+        : undefined,
       findings: [
         {
           code: 'video-encoding-off-target',

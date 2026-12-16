@@ -32,7 +32,7 @@ export const videoCodec: CheckModule = {
 
     if (tier === 'none') {
       return {
-        signals: { needsTranscode: true },
+        signals: { needsTranscode: true, transcodeReason: 'unplayable' },
         findings: [
           {
             code: 'video-codec-unsupported',
@@ -56,7 +56,7 @@ export const videoCodec: CheckModule = {
       // may not play them at all — so they still hold the file for a re-encode.
       const merelyLimited = isHevc
       return {
-        signals: merelyLimited ? undefined : { needsTranscode: true },
+        signals: merelyLimited ? undefined : { needsTranscode: true, transcodeReason: 'unplayable' },
         findings: [
           {
             code: 'video-codec-limited',
