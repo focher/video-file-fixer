@@ -34,6 +34,57 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.0',
+    headline:
+      'Arrivals stops asking: it identifies what it can, fixes everything it is allowed to, and tells you what is actually left.',
+    changes: [
+      {
+        title: 'Both Radarr and Sonarr are asked about every file',
+        body:
+          'Which service got asked used to depend on a guess made from the file name: something that '
+          + 'looked like a film was never shown to Sonarr, and something that looked like an episode was '
+          + 'never shown to Radarr. But those are the two programs that started the download in the first '
+          + 'place, and they match on the path, not the name. Both are now asked about everything, so a '
+          + 'badly named episode is still recognised by the service that fetched it.'
+      },
+      {
+        title: 'A held file says what each service actually said',
+        body:
+          'The note on a held arrival used to be one fixed sentence claiming both services had been '
+          + 'consulted — written whether or not either had been. Now it reports what came back: a '
+          + 'missing address, a rejected API key, a service that answered but had nothing matching this '
+          + 'path. A refusal from one service is no longer swallowed because a later one replied.'
+      },
+      {
+        title: 'More history is read, and only the parts that name a download',
+        body:
+          'The fallback that identifies a file already imported read one page of two hundred records of '
+          + 'every event type — grabs, imports, renames, deletions — which on a busy instance is a '
+          + 'few hours. It now reads five hundred and keeps only the records that name a download, '
+          + 'including manual imports, which reaches considerably further back.'
+      },
+      {
+        title: 'Preferred final encoding, under Compatibility',
+        body:
+          'A new three-way setting says what you want files to end up as: leave them alone, H.264, or '
+          + 'HEVC. A file that does not match is always reported — but it is only re-encoded on a '
+          + 'machine with a working hardware encoder, because a preference is not worth hours of CPU. '
+          + 'The old “Treat HEVC as compatible” tickbox becomes an H.264 target if you had turned '
+          + 'it off.'
+      },
+      {
+        title: 'A repair never does nothing',
+        body:
+          'A file that needed a video re-encode used to have its entire repair skipped in a lossless '
+          + 'mode, so a wrong container, unnamed tracks and a bad language tag all went unfixed to tell '
+          + 'you one thing was impossible. Now everything else is done, the file is written, and the '
+          + 'result names what is genuinely left. It is never counted as approved — the remaining '
+          + 'fault is still a fault, and the next scan says so. A file that truly cannot play is '
+          + 're-encoded whatever the mode says, because that is a defect rather than a preference.'
+      }
+    ]
+  },
+  {
     version: '0.7.11',
     headline: 'Transcribing and translating are jobs in the Queue, so starting one no longer costs you the last.',
     changes: [
