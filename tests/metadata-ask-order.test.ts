@@ -135,3 +135,53 @@ describe('a file neither service knows', () => {
     expect(answer.problem).toContain('Sonarr found nothing.')
   })
 })
+
+describe('a service switched on but not finished being set up', () => {
+  it('is reported, by name, without any request being sent to it', async () => {
+    const requested: string[] = []
+    const session = metadataSession(
+      {
+        fetch: async (request: HttpRequest): Promise<HttpReply> => {
+          requested.push(request.url)
+          return { status: 200, text: JSON.stringify(request.url.includes('/movie') ? [] : { records: [] }) }
+        }
+      },
+      { ...SETTINGS, radarrUrl: '', radarrApiKey: '' }
+    )
+    const answer = await session.lookUp({ kind: 'movie', filePath: CONTESTED })
+    if (!isProblem(answer)) throw new Error('expected a problem')
+    expect(answer.problem).toContain('No Radarr address.')
+    expect(answer.problem).toContain('Sonarr found nothing.')
+    expect(answer.needsLogin).toBe(false)
+    expect(requested.length).toBeGreaterThan(0)
+    expect(requested.every((url) => url.includes('nas:8989'))).toBe(true)
+  })
+
+  it('still says nothing is set up when no service has what it needs', async () => {
+    const session = metadataSession(net({}), { ...SETTINGS, radarrUrl: '', radarrApiKey: '', sonarrUrl: '', sonarrApiKey: '' })
+    const answer = await session.lookUp({ kind: 'movie', filePath: CONTESTED })
+    if (!isProblem(answer)) throw new Error('expected a problem')
+    expect(answer.problem).toBe('Nothing is set up to look this up.')
+  })
+
+  it('carries an earlier refusal along with a later service that answered', async () => {
+    const session = metadataSession(
+      {
+        fetch: async (request: HttpRequest): Promise<HttpReply> => {
+          if (request.url.includes('nas:7878')) return { status: 401, text: '{}' }
+          if (request.url.includes('api.themoviedb.org'))
+            return {
+              status: 200,
+              text: JSON.stringify({ results: [{ id: 1, title: 'Some Release', release_date: '2011-01-01' }] })
+            }
+          return { status: 200, text: JSON.stringify(request.url.includes('/series') ? [] : { records: [] }) }
+        }
+      },
+      { ...SETTINGS, metadataProviders: ['radarr', 'sonarr', 'tmdb'], tmdbCredential: 'tmdb-key' }
+    )
+    const answer = await session.lookUp({ kind: 'movie', filePath: CONTESTED, title: 'Some Release' })
+    if (isProblem(answer)) throw new Error('expected an answer')
+    expect(answer.matches.length).toBeGreaterThan(0)
+    expect(answer.refusals?.join(' ')).toContain('Radarr rejected the API key')
+  })
+})

@@ -479,10 +479,13 @@ export class IntakeRun {
     const session = metadataSession(net, this.deps.settings)
     const answer = await session.lookUp(this.queryFor(item))
     if (isProblem(answer)) {
-      // One refusal per sentence, as the session joined them.
-      return { refusals: answer.problem.split(/(?<=[.!?])\s+/).filter((one) => one.length > 0) }
+      const said = 'refusals' in answer ? answer.refusals : [answer.problem]
+      return { refusals: said }
     }
-    if (answer.matches.length === 0) return { refusals: [`${answer.provider.name} found nothing.`] }
+    // Refusals from services asked before this one answered are kept: a
+    // rejected key is the one thing a person can act on.
+    const earlier = answer.refusals ?? []
+    if (answer.matches.length === 0) return { refusals: [...earlier, `${answer.provider.name} found nothing.`] }
 
     /*
      * A path match is the service saying "this file is that film". Without
@@ -492,7 +495,9 @@ export class IntakeRun {
      * anything else is held for somebody to look at.
      */
     const exact = answer.matches.find((one) => one.pathMatch)
-    if (!exact) return { refusals: [`${answer.provider.name} found nothing.`] }
+    if (!exact) {
+      return { refusals: [...earlier, `${answer.provider.name} found no match for this path.`] }
+    }
 
     const full = await session.fillIn({ ...exact, filePath: item.sourcePath })
     return { match: isProblem(full) ? exact : full }

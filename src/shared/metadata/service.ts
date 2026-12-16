@@ -46,6 +46,16 @@ export interface MetadataNet {
 export interface Answer {
   provider: MetadataProvider
   matches: MetadataMatch[]
+  /**
+   * What the services asked before this one refused, one entry each, named.
+   * A service that answered does not erase the ones that could not.
+   */
+  refusals?: string[]
+}
+
+/** A refusal that keeps each service's say apart instead of as one sentence. */
+export interface Refused extends ProviderProblem {
+  refusals: string[]
 }
 
 /**
@@ -73,7 +83,10 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
  *
  * A service is asked when it is switched on *and* it has what it needs. The
  * second half matters: a Radarr left switched on with its address cleared
- * would otherwise be asked and refuse, once per file, for nothing.
+ * would otherwise be asked and refuse, once per file, for nothing. `lookUp`
+ * still reports the unfinished ones ("No Radarr address."), so that a file
+ * nobody can name is told apart from a setting left half done, but it never
+ * sends a request to them.
  */
 export function askable(settings: AppSettings): string[] {
   return METADATA_PROVIDERS.filter((provider) => {
@@ -111,6 +124,11 @@ function named(name: string, id: string, problem: string): string {
     : `${name}: ${problem}`
 }
 
+/** Each thing a service refused, named, from a refusal that may hold several. */
+function refusalsOf(provider: MetadataProvider, answer: ProviderProblem & { refusals?: string[] }): string[] {
+  return (answer.refusals ?? [answer.problem]).map((one) => named(provider.name, provider.id, one))
+}
+
 /** What was told to whom, for the one line a job's log gets. */
 export interface Announced {
   service: RescanService
@@ -121,7 +139,7 @@ export interface Announced {
 }
 
 export interface MetadataSession {
-  lookUp: (query: MetadataQuery) => Promise<Answer | ProviderProblem>
+  lookUp: (query: MetadataQuery) => Promise<Answer | Refused | ProviderProblem>
   fillIn: (match: MetadataMatch) => Promise<MetadataMatch | ProviderProblem>
   /** See `tellTheLibrary` on the returned object. */
   tellTheLibrary: (
@@ -191,7 +209,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
    * library's honest answer is "no", and for as long as "no" ended the
    * conversation there was nothing to identify an arrival with.
    */
-  async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | ProviderProblem> {
+  async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | Refused> {
     const credential = credentialFor(provider, settings)
     const refusals: string[] = []
 
@@ -223,10 +241,10 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     // Nothing anywhere, and nothing refused: the service simply has not heard
     // of this, which is an ordinary answer and the caller's to report.
     if (refusals.length === 0) return { provider, matches: [] }
-    return { problem: refusals.join(' ') }
+    return { problem: refusals.join(' '), refusals }
   }
 
-  async function lookUp(query: MetadataQuery): Promise<Answer | ProviderProblem> {
+  async function lookUp(query: MetadataQuery): Promise<Answer | Refused | ProviderProblem> {
     const asking = askOrder(query.kind, askable(settings))
     if (asking.length === 0) {
       return {
@@ -240,10 +258,10 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     for (const provider of asking) {
       const answer = await ask(provider, query)
       if (isProblem(answer)) {
-        refusals.push(named(provider.name, provider.id, answer.problem))
+        refusals.push(...refusalsOf(provider, answer))
         continue
       }
-      if (answer.matches.length > 0) return answer
+      if (answer.matches.length > 0) return { ...answer, refusals }
       refusals.push(`${provider.name} found nothing.`)
     }
 
@@ -258,7 +276,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     const unfinished = settings.metadataProviders.filter((id) => !asked.has(id))
     for (const provider of askOrder(query.kind, unfinished)) {
       const answer = await ask(provider, query)
-      if (isProblem(answer)) refusals.push(named(provider.name, provider.id, answer.problem))
+      if (isProblem(answer)) refusals.push(...refusalsOf(provider, answer))
     }
 
     /*
@@ -269,6 +287,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      */
     return {
       problem: refusals.join(' '),
+      refusals,
       // Only worth offering when every service that could have answered said
       // it was not set up properly, rather than that it had not heard of this.
       needsLogin: false

@@ -107,4 +107,28 @@ describe('what a held arrival says the services answered', () => {
     expect(item.note).toContain('Nothing could say what this file is')
     expect(item.heldFor!.join(' ')).toContain('found nothing')
   })
+
+  it('keeps a rejected key when a later service returned names but no path match', async () => {
+    const item = await runToHold(
+      settings({
+        radarrUrl: 'http://radarr.test',
+        radarrApiKey: 'bad',
+        tmdbCredential: 'tmdb-key',
+        metadataProviders: ['radarr', 'tmdb']
+      }),
+      async (request) =>
+        request.url.includes('radarr.test')
+          ? { status: 401, text: '{}' }
+          : {
+              status: 200,
+              text: JSON.stringify({
+                results: [{ id: 11, title: 'Some Unclaimed Release', release_date: '2011-04-01', overview: '' }]
+              })
+            }
+    )
+    const said = item.heldFor!.join(' ')
+    expect(said).toContain('Radarr rejected the API key')
+    expect(said).toContain('found no match for this path')
+    expect(said).not.toContain('found nothing')
+  })
 })
