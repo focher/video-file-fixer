@@ -304,7 +304,7 @@ git commit -am "Let a rule see which encoders the machine actually has"
 - Produces: `AppSettings.preferredVideoEncoding: 'as-is' | 'h264' | 'hevc'`, default `'as-is'`.
 - Produces: `export const videoTargetEncoding: CheckModule` with `id: 'check.video-target-encoding'`, `raises: ['video-encoding-off-target']`.
 
-**Migration:** in the settings merge in `defaults.ts` (beside the existing `compatibilityAudio` migration at ~line 201), a stored `allowHevc === false` with no `preferredVideoEncoding` becomes `preferredVideoEncoding: 'h264'`, so anyone who turned HEVC off on purpose keeps converting.
+**Migration:** inside `withDefaults(partial)` in `defaults.ts` (beside the existing `compatibilityAudio` migration at ~line 201), a stored `allowHevc === false` with no `preferredVideoEncoding` becomes `preferredVideoEncoding: 'h264'`, so anyone who turned HEVC off on purpose keeps converting. `FileVerdict` is `'ok' | 'warn' | 'fail'` — there is no `'pass'`.
 
 **The rule:** when `preferredVideoEncoding` is not `'as-is'` and the video stream's codec does not match it, raise `video-encoding-off-target` (severity `warning`, remedy `transcode`). It signals `{ needsTranscode: true, transcodeReason: 'preference' }` **only when `hasHardwareEncoder(capabilities)`** — otherwise the finding is raised with no signal.
 
@@ -335,15 +335,15 @@ it('still reports off-target when capabilities are unknown', () => {
 
 it('does not let the file pass merely because this machine cannot fix it', () => {
   const result = analyzeFile(H264_FILE, settings({ preferredVideoEncoding: 'hevc' }), undefined, CPU_ONLY)
-  expect(result.verdict).not.toBe('pass')
+  expect(result.verdict).not.toBe('ok')
 })
 
 it('turns a stored allowHevc:false into an H.264 target', () => {
-  expect(mergeSettings({ allowHevc: false }).preferredVideoEncoding).toBe('h264')
+  expect(withDefaults({ allowHevc: false }).preferredVideoEncoding).toBe('h264')
 })
 
 it('leaves an explicit target alone when allowHevc is also false', () => {
-  expect(mergeSettings({ allowHevc: false, preferredVideoEncoding: 'hevc' }).preferredVideoEncoding).toBe('hevc')
+  expect(withDefaults({ allowHevc: false, preferredVideoEncoding: 'hevc' }).preferredVideoEncoding).toBe('hevc')
 })
 ```
 
@@ -449,10 +449,14 @@ it('skips rather than rewrite a file with nothing else to do', async () => {
   expect(job.outcome).toBe('needs-transcode')
 })
 
-it('does not let a partly repaired file read as approved', async () => {
-  const job = await run(OFF_TARGET_BUT_ALSO_WRONG_CONTAINER, 'safe-remux')
-  const after = analyzeFile(await probe(job.outputPath), SETTINGS, undefined, CPU_ONLY)
-  expect(after.verdict).not.toBe('pass')
+it('does not let a partly repaired file read as approved', () => {
+  // Runner tests run with `ffmpegPath: '/bin/false'` and never produce a real
+  // file, so the written result is modelled rather than probed: take the
+  // source MediaFile, apply what the partial repair was allowed to change,
+  // and analyse that.
+  const after = analyzeFile(AS_WRITTEN, SETTINGS, undefined, CPU_ONLY)
+  expect(after.verdict).not.toBe('ok')
+  expect(codes(after)).toContain('video-encoding-off-target')
 })
 
 it('re-encodes an unplayable file even in a lossless-only mode', async () => {
