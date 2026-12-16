@@ -44,13 +44,26 @@ export const transcodeVideo: RepairModule = {
 
     const convertDolbyVision = state.convertDolbyVision
 
+    // One answer to "what comes out", used everywhere below. Dolby Vision
+    // names its own codec (a deliberate exception: a user who prefers H.264
+    // and converts a Dolby Vision file gets HEVC). Otherwise a stated
+    // preference wins, so a re-encode done for the preference ends on it
+    // rather than on a different codec that is still off-target; with no
+    // preference the transcode setting decides, as it always has.
+    const outputCodec: 'h264' | 'hevc' = convertDolbyVision
+      ? 'hevc'
+      : settings.preferredVideoEncoding !== 'as-is'
+        ? settings.preferredVideoEncoding
+        : settings.transcodeVideoCodec
+    const outputName = outputCodec === 'hevc' ? 'HEVC Main 10' : 'H.264 High @ 8-bit'
+
     // HDR10 is 10-bit BT.2020 PQ, which H.264 cannot carry: converting Dolby
     // Vision to it and then flattening the result to 8-bit would throw away the
     // very thing the conversion is for. So the conversion names its own codec
     // and keeps the depth, whatever the transcode setting says.
     const videoTranscode: VideoTranscodeSpec = {
       sourceStreamIndex: source.index,
-      codec: convertDolbyVision ? 'hevc' : settings.transcodeVideoCodec,
+      codec: outputCodec,
       deinterlace: state.needsDeinterlace,
       scaleHeight: state.scaleHeight,
       // HEVC Main 10 can carry 10-bit; H.264 cannot, so anything above
@@ -58,7 +71,7 @@ export const transcodeVideo: RepairModule = {
       forceYuv420p:
         !convertDolbyVision &&
         (state.needsPixelFormatChange ||
-          settings.transcodeVideoCodec === 'h264' ||
+          outputCodec === 'h264' ||
           (source.bitDepth ?? 8) > 10),
       dolbyVisionToHdr10: convertDolbyVision || undefined,
       quality: settings.videoQuality
@@ -73,9 +86,9 @@ export const transcodeVideo: RepairModule = {
             'every client, where profile 5 only looks right on a Dolby Vision one.'
         }
       : {
-          label: `Re-encode video to ${settings.transcodeVideoCodec === 'hevc' ? 'HEVC Main 10' : 'H.264 High @ 8-bit'}`,
+          label: `Re-encode video to ${outputName}`,
           detail:
-            `The current video stream cannot be direct played. Re-encoding to ${settings.transcodeVideoCodec === 'hevc' ? 'HEVC Main 10' : 'H.264 High @ 8-bit'} makes it play natively on ` +
+            `The current video stream cannot be direct played. Re-encoding to ${outputName} makes it play natively on ` +
             'every client, at the cost of one encode now.'
         }
 

@@ -71,3 +71,44 @@ describe('preferred video encoding', () => {
     expect(withDefaults({ allowHevc: false, preferredVideoEncoding: 'hevc' }).preferredVideoEncoding).toBe('hevc')
   })
 })
+
+describe('the re-encode honours the preferred encoding', () => {
+  // An interlaced file asks for a re-encode whatever the preference is.
+  const interlaced = () =>
+    mp4([video({ language: 'eng', isInterlaced: true }), mainAudio({ index: 1, language: 'eng' })])
+  const dv = () =>
+    mp4([
+      video({ codec: 'hevc', codecTag: 'dvh1', profile: 'Main 10', bitDepth: 10, pixFmt: 'yuv420p10le', isHdr: true, dolbyVisionProfile: 5 }),
+      mainAudio({ index: 1, codec: 'aac' })
+    ])
+  const action = (r: ReturnType<typeof analyzeFile>) => r.plan.actions.find((a) => /Re-encode|Dolby/.test(a.label))
+
+  it('targets the preference when it differs from the transcode setting', () => {
+    const r = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'h264', transcodeVideoCodec: 'hevc' }))
+    expect(r.plan.videoTranscode?.codec).toBe('h264')
+    expect(r.plan.videoTranscode?.forceYuv420p).toBe(true)
+  })
+
+  it('falls back to the transcode setting when the preference is as-is', () => {
+    const hevc = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'as-is', transcodeVideoCodec: 'hevc' }))
+    const h264 = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'as-is', transcodeVideoCodec: 'h264' }))
+    expect(hevc.plan.videoTranscode?.codec).toBe('hevc')
+    expect(h264.plan.videoTranscode?.codec).toBe('h264')
+  })
+
+  it('keeps Dolby Vision conversion on HEVC even when H.264 is preferred', () => {
+    const r = analyzeFile(dv(), settings({ dolbyVision5: 'hdr10', preferredVideoEncoding: 'h264', transcodeVideoCodec: 'h264' }))
+    expect(r.plan.videoTranscode?.codec).toBe('hevc')
+    expect(r.plan.videoTranscode?.forceYuv420p).toBeFalsy()
+  })
+
+  it('names the codec actually produced in the label and description', () => {
+    const toH264 = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'h264', transcodeVideoCodec: 'hevc' }))
+    expect(action(toH264)?.label).toContain('H.264')
+    expect(action(toH264)?.detail).toContain('H.264')
+    expect(action(toH264)?.label).not.toContain('HEVC')
+    const toHevc = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'hevc', transcodeVideoCodec: 'h264' }))
+    expect(action(toHevc)?.label).toContain('HEVC')
+    expect(action(toHevc)?.detail).not.toContain('H.264')
+  })
+})
