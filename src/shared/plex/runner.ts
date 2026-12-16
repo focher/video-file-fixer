@@ -1852,6 +1852,53 @@ export class RepairRunner {
             )
             if (written.changed) this.log(id, 'info', 'Finished the header ffmpeg could not', written.note)
             headerUndo = written.undo
+
+            /*
+             * And where is the index now?
+             *
+             * ffmpeg's `+faststart` leaves no `free` padding beside the
+             * header it has just moved to the front, so there is nowhere for
+             * these three tags to go: `writeHeader` takes its other path and
+             * puts the new header at the end of the file. Measured, not
+             * assumed — a one-second test film written with `+faststart` and
+             * given nothing but a rating comes back with its index at the
+             * back.
+             *
+             * So every MP4 this app wrote carrying a rating, a cast or a
+             * series description came out with its index at the end: the
+             * exact fault `check.mp4-faststart` exists to catch, caused by
+             * the repair that was meant to fix it. An episode showed it
+             * every time, because the series description is a tag only an
+             * episode has.
+             *
+             * The same answer the in-place path already gives, and for the
+             * same reason: put it back here, in the job that moved it,
+             * rather than leave the next scan to report a blocker this
+             * repair caused and pay for a second pass over the whole film.
+             */
+            if (written.changed && !written.inPlace) {
+              this.log(
+                id,
+                'info',
+                'The tags would not fit beside the index, so they were written past the end of the film',
+                'Moving the index back to the front now, in this job, so the file this repair produces is one ' +
+                  'a remote client can start playing without fetching all of it.'
+              )
+              if (await this.putIndexBack(id, temporaryPath)) {
+                // The file has been rewritten, so the offsets this recorded
+                // point into a file that no longer exists. There is nothing
+                // left to undo and nothing that could safely be undone.
+                headerUndo = undefined
+              } else {
+                this.log(
+                  id,
+                  'warn',
+                  'The index could not be moved back, so it is at the end of this file',
+                  'The film itself is correct and plays. A remote client will stall on it, and the next scan ' +
+                    'will report the index position so it can be fixed on its own.'
+                )
+              }
+            }
           } catch (error) {
             // Not fatal: the film is correct and one tag is missing, which is
             // a better outcome than throwing the repair away over it.
