@@ -197,6 +197,23 @@ describe('what the history says a file is', () => {
     expect(matches).toHaveLength(1)
   })
 
+  it('reads a download that was imported by hand, from either service', () => {
+    const radarr = readHistory(ok({ records: [{ ...GRABBED, eventType: 'movieFolderImported' }] }), 'radarr', movieQuery)
+    if (isProblem(radarr)) throw new Error(radarr.problem)
+    expect(radarr).toHaveLength(1)
+
+    const episode = {
+      eventType: 'seriesFolderImported',
+      sourceTitle: 'Dune.2021.1080p.BluRay.x264-GROUP',
+      data: { droppedPath: '/data/downloads/Dune.2021.1080p.BluRay.x264-GROUP/dune.mkv' },
+      series: { id: 7, title: 'Dune Prophecy', year: 2024 },
+      episode: { seasonNumber: 1, episodeNumber: 1 }
+    }
+    const sonarr = readHistory(ok({ records: [episode] }), 'sonarr', movieQuery)
+    if (isProblem(sonarr)) throw new Error(sonarr.problem)
+    expect(sonarr).toHaveLength(1)
+  })
+
   it('asks Sonarr for five hundred records too', () => {
     const request = historyRequest('sonarr', { url: 'http://sonarr.test', apiKey: 'key' })
     if (isProblem(request)) throw new Error(request.problem)

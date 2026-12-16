@@ -94,9 +94,12 @@ describe('which services are worth asking', () => {
     const nothing = { ...DEFAULT_SETTINGS, metadataProviders: [], tmdbCredential: '' }
     expect(anythingAskable(nothing, 'movie')).toBe(false)
     expect(anythingAskable(EVERYTHING, 'movie')).toBe(true)
-    // Radarr knows nothing about episodes, and Sonarr nothing about films.
-    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['radarr'] }, 'tv')).toBe(false)
-    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['sonarr'] }, 'movie')).toBe(false)
+    // Radarr and Sonarr identify a file by where it is, not by what its name
+    // looks like, so either is worth asking whichever way the name reads.
+    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['radarr'] }, 'tv')).toBe(true)
+    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['sonarr'] }, 'movie')).toBe(true)
+    // A service that is not set up still does not count.
+    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['sonarr'], sonarrApiKey: '' }, 'movie')).toBe(false)
   })
 })
 

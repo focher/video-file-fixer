@@ -98,9 +98,15 @@ export function askable(settings: AppSettings): string[] {
   }).map((provider) => provider.id)
 }
 
-/** Whether anything at all could answer about this kind of thing. */
+/**
+ * Whether anything at all could answer about this kind of thing.
+ *
+ * The same order `lookUp` asks in, so the gate and the lookup never disagree:
+ * Radarr and Sonarr identify a file by where it is, not by what its name looks
+ * like, so a film-named file is still worth asking Sonarr about.
+ */
 export function anythingAskable(settings: AppSettings, kind: MetadataQuery['kind']): boolean {
-  return preferred(kind, askable(settings)).length > 0
+  return askOrder(kind, askable(settings)).length > 0
 }
 
 /**

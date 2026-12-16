@@ -104,7 +104,14 @@ export function readQueueMatches(
  * integer enum whose values are not recorded here; guessing them would
  * silently return nothing.
  */
-const DOWNLOAD_EVENTS = new Set(['grabbed', 'downloadFolderImported'])
+const DOWNLOAD_EVENTS = new Set([
+  'grabbed',
+  'downloadFolderImported',
+  // A download imported by hand arrives as a folder import, under a name that
+  // belongs to each service.
+  'movieFolderImported',
+  'seriesFolderImported'
+])
 
 /**
  * The recent history, newest first.
