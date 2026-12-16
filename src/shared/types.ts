@@ -615,7 +615,7 @@ export interface AppSettings {
    * as unresolved, because they are.
    */
   compatibilityAudio: 'add' | 'replace' | 'off'
-  /** Treat HEVC as compatible (modern client fleet only). */
+  /** Do not warn about HEVC (modern client fleet only). It warns; it never forces a re-encode. */
   allowHevc: boolean
   /**
    * What the final encoding should be: a deliberate preference, not a verdict.

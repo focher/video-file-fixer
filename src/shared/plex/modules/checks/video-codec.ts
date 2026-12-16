@@ -17,7 +17,7 @@ export const videoCodec: CheckModule = {
   howItWorks:
     'Each codec sits in one of three groups: decoded everywhere (H.264), decoded by recent hardware (HEVC, ' +
     'VP9, AV1), or decoded by essentially nothing (MPEG-2, VC-1, DivX and the rest). HEVC is treated as fine ' +
-    'when "Treat HEVC as compatible" is on under Compatibility, which it is by default.',
+    'when "Do not warn about HEVC" is on under Compatibility, which it is by default.',
   ifDisabled:
     'Nothing is said about the codec, so a library full of MPEG-2 or VC-1 will look healthy while the server ' +
     'transcodes every play.',
@@ -50,7 +50,7 @@ export const videoCodec: CheckModule = {
 
     if (tier === 'limited' && !(codec === 'hevc' && settings.allowHevc)) {
       const isHevc = codec === 'hevc' || codec === 'h265'
-      // HEVC alone is demoted: with "Treat HEVC as compatible" off it was only
+      // HEVC alone is demoted: with "Do not warn about HEVC" off it was only
       // ever a preference, and the target-encoding check owns that now. VP9,
       // AV1 and the old MPEG families are not a preference — a remote client
       // may not play them at all — so they still hold the file for a re-encode.
@@ -65,7 +65,7 @@ export const videoCodec: CheckModule = {
             title: `Video codec ${stream.codec.toUpperCase()} only direct plays on recent devices`,
             detail: isHevc
               ? 'HEVC direct plays on recent TVs, Apple devices and phones, but not in most browsers or on older ' +
-                'streaming boxes. Enable "Treat HEVC as compatible" in Settings if your clients all support it.'
+                'streaming boxes. Tick "Do not warn about HEVC" in Settings if your clients all support it.'
               : `${stream.codec.toUpperCase()} has patchy hardware decoder coverage; a meaningful share of clients ` +
                 'will transcode it.',
             streamIndexes: [stream.index]

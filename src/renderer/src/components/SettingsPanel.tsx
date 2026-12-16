@@ -1253,13 +1253,31 @@ function CompatibilitySection(props: SettingsPanelProps): React.JSX.Element {
         <span className="muted">Rewrap to MP4 when the streams allow it</span>
       </Field>
 
-      <Field label="HEVC / H.265" inline hint="Turn this off if any client is a browser or a streaming box older than about 2017.">
+      <Field
+        label="HEVC / H.265"
+        inline
+        hint="Untick this to be warned about HEVC files, which only direct play on recent devices. It only warns: it does not re-encode anything. To convert, set Preferred final encoding below."
+      >
         <input
           type="checkbox"
           checked={settings.allowHevc}
           onChange={(event) => set({ allowHevc: event.target.checked })}
         />
-        <span className="muted">Treat HEVC as compatible</span>
+        <span className="muted">Do not warn about HEVC</span>
+      </Field>
+
+      <Field
+        label="Preferred final encoding"
+        hint="The video codec a finished file should have. A file that does not match is always reported, but it is only re-encoded on a machine with a hardware encoder."
+      >
+        <select
+          value={settings.preferredVideoEncoding}
+          onChange={(event) => set({ preferredVideoEncoding: event.target.value as AppSettings['preferredVideoEncoding'] })}
+        >
+          <option value="as-is">Leave as it is</option>
+          <option value="h264">H.264</option>
+          <option value="hevc">HEVC</option>
+        </select>
       </Field>
 
       <Field

@@ -126,8 +126,16 @@ describe('buildFileReport', () => {
     expect(text).toContain('audio')
     // And the settings behind the verdict.
     expect(text).toContain('HEVC compatible   true')
+    expect(text).toContain('final encoding    as-is')
     expect(text).toContain('target container  mp4')
     expect(text).toContain('(none)')
+  })
+
+  it('prints the preferred final encoding beside allowHevc, so a migrated user sees their real target', () => {
+    const migrated = { ...DEFAULT_SETTINGS, allowHevc: false, preferredVideoEncoding: 'h264' as const }
+    const text = buildFileReport({ result, settings: migrated })
+    expect(text).toContain('HEVC compatible   false')
+    expect(text).toContain('final encoding    h264')
   })
 
   it('lists the findings and the mode for a file that did not pass', () => {
