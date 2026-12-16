@@ -21,7 +21,7 @@
  */
 
 import type { RepairHost } from '../host.js'
-import type { AnalysisResult, AppSettings, Job, MetadataEdit, RepairMode } from '../types.js'
+import type { AnalysisResult, AppSettings, EncoderCapabilities, Job, MetadataEdit, RepairMode } from '../types.js'
 import { adviseProblem, explainProblem, nameFor } from '../plex/naming.js'
 import type { HttpReply, HttpRequest, MetadataMatch, MetadataQuery } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
@@ -69,6 +69,14 @@ export interface IntakeDeps {
   settings: AppSettings
   host: RepairHost
   ffprobePath: string
+  /**
+   * What the machine doing the work can encode, as of now.
+   *
+   * A getter rather than a value: this run is built once and kept, while the
+   * host it works on can change, so it is asked afresh each time a file is
+   * analysed. Absent, or answering nothing, means unknown.
+   */
+  capabilities?: () => EncoderCapabilities | undefined
   /** The network, for the download queues and for a lookup. */
   fetch: (request: HttpRequest) => Promise<HttpReply>
   /**
@@ -571,7 +579,7 @@ export class IntakeRun {
      */
     const template = isEpisode ? settings.episodeTemplate : settings.movieTemplate
     const convertWith = conversionSettings(settings, staging, template)
-    const result = analyzeFile(probed, convertWith, withHd)
+    const result = analyzeFile(probed, convertWith, withHd, this.deps.capabilities?.())
 
     /*
      * A file that arrives already right needs no conversion, only a name and a
@@ -710,7 +718,7 @@ export class IntakeRun {
     }
 
     const probed = await probeFile(written, { ffprobePath: this.deps.ffprobePath, host })
-    const result = analyzeFile(probed, settings)
+    const result = analyzeFile(probed, settings, undefined, this.deps.capabilities?.())
     const verdict = complianceOf(result)
 
     const seen = { ...item, converted: probed, findings: result.findings }

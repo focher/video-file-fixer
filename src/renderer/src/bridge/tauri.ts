@@ -414,6 +414,7 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
       settings,
       host: ready.host,
       ffprobePath: ready.ffprobePath,
+      capabilities: () => latestCapabilities,
       fetch: (request) => fetchThroughRust(request),
       convert: (result, convertSettings, mode) => {
         // The runner is reached synchronously here on purpose: `convert` is
@@ -459,6 +460,17 @@ async function settingsFrom(promise: Promise<unknown>): Promise<AppSettings> {
   return withDefaults((await promise) as Partial<AppSettings>)
 }
 
+/**
+ * What the host's encoders were found to be the last time the toolchain was
+ * read, and nothing before the first time.
+ *
+ * Kept for the watch-folder run, which is built once and cannot await a probe
+ * in the middle of a round. It follows the host because it is overwritten by
+ * every `toolchain()` — which Settings, scans and repairs all go through — and
+ * `environmentFor` answers for the remote host when there is one.
+ */
+let latestCapabilities: EncoderCapabilities | undefined
+
 /** The toolchain and a host to read through, or a reason there is neither. */
 async function toolchain(): Promise<
   {
@@ -475,6 +487,7 @@ async function toolchain(): Promise<
   if (!environment.ready || !environment.ffprobePath) {
     return { problem: environment.problem ?? 'FFmpeg is not available.' }
   }
+  latestCapabilities = environment.capabilities
   const local = tauriHost(await localPlatform())
   const target = remoteTargetFor(settings)
   return {
