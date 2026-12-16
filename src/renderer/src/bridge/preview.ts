@@ -194,7 +194,7 @@ function library(settings: AppSettings): AnalysisResult[] {
   )
 
   return [clean, anime, bluray, interlaced, episode, tagged].map((media) => ({
-    ...analyzeFile(media, settings),
+    ...analyzeFile(media, settings, undefined, ENVIRONMENT.capabilities),
     scannedAt: Date.now(),
     scanRoot: root
   }))

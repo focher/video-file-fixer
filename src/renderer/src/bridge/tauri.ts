@@ -45,6 +45,7 @@ import type {
   AboutInfo,
   AnalysisResult,
   AppSettings,
+  EncoderCapabilities,
   EnvironmentInfo,
   HostKeyFingerprint,
   Job,
@@ -460,7 +461,14 @@ async function settingsFrom(promise: Promise<unknown>): Promise<AppSettings> {
 
 /** The toolchain and a host to read through, or a reason there is neither. */
 async function toolchain(): Promise<
-  { settings: AppSettings; host: ReturnType<typeof tauriHost>; ffprobePath: string } | { problem: string }
+  {
+      settings: AppSettings
+      host: ReturnType<typeof tauriHost>
+      ffprobePath: string
+      /** What the machine doing the work can encode: the remote host's, in remote mode. */
+      capabilities?: EncoderCapabilities
+    }
+  | { problem: string }
 > {
   const settings = await settingsFrom(invoke('settings_get'))
   const environment = await environmentFor(settings, false)
@@ -472,7 +480,8 @@ async function toolchain(): Promise<
   return {
     settings,
     host: target ? remoteHost(target, local) : local,
-    ffprobePath: environment.ffprobePath
+    ffprobePath: environment.ffprobePath,
+    capabilities: environment.capabilities
   }
 }
 
@@ -1390,6 +1399,7 @@ function buildApi() {
           settings: ready.settings,
           host: ready.host,
           ffprobePath: ready.ffprobePath,
+          capabilities: ready.capabilities,
           // Called on the host, not taken off it: a remote host's `findMedia`
           // reaches for the rest of the host to do its work, and a bare
           // reference arrives with nothing to reach for. This is why a scan in
@@ -1422,7 +1432,7 @@ function buildApi() {
         if (!(await ready.host.stat(path))) return { missing: true }
         try {
           const probed = await probeFile(path, { ffprobePath: ready.ffprobePath, host: ready.host })
-          return { result: { ...analyzeFile(probed, ready.settings), scannedAt: Date.now() } }
+          return { result: { ...analyzeFile(probed, ready.settings, undefined, ready.capabilities), scannedAt: Date.now() } }
         } catch (error) {
           return {
             error:
@@ -1537,7 +1547,7 @@ function buildApi() {
               let analysed =
                 request.editsOnly && request.edits
                   ? analyzeEditOnly(probed, settings, request.edits)
-                  : analyzeFile(probed, settings, request.edits)
+                  : analyzeFile(probed, settings, request.edits, environment.capabilities)
 
               /*
                * The lookup, and then the analysis again on top of it.
@@ -1574,7 +1584,7 @@ function buildApi() {
                   )
                   if (wasFound(outcome)) {
                     lookupNote = { found: true, label: outcome.label, why: outcome.why, asked: probed.fileName }
-                    analysed = analyzeFile(probed, settings, { tags: outcome.tags })
+                    analysed = analyzeFile(probed, settings, { tags: outcome.tags }, environment.capabilities)
                   } else {
                     lookupNote = { found: false, problem: outcome.problem, asked: outcome.asked }
                   }

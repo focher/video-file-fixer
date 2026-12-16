@@ -30,6 +30,7 @@ import type {
   AudioStream,
   CompatibilityAudioSpec,
   DolbyVision7Spec,
+  EncoderCapabilities,
   Finding,
   FindingCode,
   FirstTracks,
@@ -260,6 +261,14 @@ export interface MediaContext {
    * edit rather than describing a file as found.
    */
   readonly edits?: MetadataEdit
+  /**
+   * What the machine that will do the work can encode, when that is known.
+   *
+   * Absent means unknown, not none: a rule must not read it as "this machine
+   * has no hardware encoder" — `hasHardwareEncoder` does that reading, and
+   * answers false for it.
+   */
+  readonly capabilities?: EncoderCapabilities
   /** Real video tracks — embedded cover art is filtered out. */
   readonly video: readonly VideoStream[]
   readonly audio: readonly AudioStream[]

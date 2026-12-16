@@ -30,6 +30,19 @@ const HARDWARE_ENCODERS = [
 ]
 
 /**
+ * Whether the machine that will do the work has a hardware video encoder that
+ * was proven to run.
+ *
+ * `libplacebo` is not counted: it is a filter, not an encoder, and having it
+ * says nothing about whether a video can be encoded off the CPU. Absent
+ * capabilities read as no encoder, because nothing has shown there is one.
+ */
+export function hasHardwareEncoder(capabilities: EncoderCapabilities | undefined): boolean {
+  if (!capabilities) return false
+  return capabilities.nvenc || capabilities.videotoolbox || capabilities.qsv || capabilities.amf
+}
+
+/**
  * Ask ffmpeg which encoders it was built with.
  *
  * Being listed is necessary but not sufficient — a build can advertise

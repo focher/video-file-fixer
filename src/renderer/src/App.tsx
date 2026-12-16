@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AboutInfo,
   AnalysisResult,
+  EncoderCapabilities,
   AppSettings,
   EnvironmentInfo,
   Job,
@@ -91,17 +92,24 @@ type Tab = 'library' | 'jobs' | 'intake' | 'settings'
  * object changes. Re-analysing a few thousand files on every row refresh would
  * be noticeable; a settings change re-analyses everything, which is the point.
  */
-const analysisCache = new WeakMap<LibraryEntry, { settings: AppSettings; result: AnalysisResult }>()
+const analysisCache = new WeakMap<
+  LibraryEntry,
+  { settings: AppSettings; capabilities?: EncoderCapabilities; result: AnalysisResult }
+>()
 
-function analyzeEntry(entry: LibraryEntry, settings: AppSettings): AnalysisResult {
+function analyzeEntry(
+  entry: LibraryEntry,
+  settings: AppSettings,
+  capabilities?: EncoderCapabilities
+): AnalysisResult {
   const cached = analysisCache.get(entry)
-  if (cached && cached.settings === settings) return cached.result
+  if (cached && cached.settings === settings && cached.capabilities === capabilities) return cached.result
   const result: AnalysisResult = {
-    ...analyzeFile(entry.file, settings),
+    ...analyzeFile(entry.file, settings, undefined, capabilities),
     scannedAt: entry.scannedAt,
     scanRoot: entry.scanRoot
   }
-  analysisCache.set(entry, { settings, result })
+  analysisCache.set(entry, { settings, capabilities, result })
   return result
 }
 
@@ -1119,8 +1127,8 @@ export default function App(): React.JSX.Element {
     if (!settings) return []
     return [...library.values()]
       .sort((a, b) => compareNames(a.path, b.path))
-      .map((entry) => analyzeEntry(entry, settings))
-  }, [library, settings])
+      .map((entry) => analyzeEntry(entry, settings, environment?.capabilities))
+  }, [library, settings, environment?.capabilities])
 
   const counts = useMemo(() => countStatuses(results), [results])
 
@@ -2186,6 +2194,7 @@ export default function App(): React.JSX.Element {
         <MetadataDialog
           result={arrivalEdit.result}
           settings={settings}
+          capabilities={environment?.capabilities}
           intent={{
             label: 'Use these details',
             note:

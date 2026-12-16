@@ -277,7 +277,7 @@ describe('where the lookup sits in the sequence', () => {
 
   it('looks the file up before it is queued, and analyses it again after', () => {
     const lookup = bridge.indexOf('lookUpForRepair(probed, session, kind)')
-    const again = bridge.indexOf('analyzeFile(probed, settings, { tags: outcome.tags })')
+    const again = bridge.indexOf('analyzeFile(probed, settings, { tags: outcome.tags }, environment.capabilities)')
     const queued = bridge.indexOf('active.enqueue({')
     expect(lookup).toBeGreaterThan(0)
     expect(again).toBeGreaterThan(lookup)

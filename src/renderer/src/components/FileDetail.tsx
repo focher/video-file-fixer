@@ -355,6 +355,7 @@ export default function FileDetail({
         <MetadataDialog
           result={result}
           settings={settings}
+          capabilities={environment?.capabilities}
           onClose={() => setEditingMetadata(false)}
           onApply={(edit, onlyThis) => {
             setEditingMetadata(false)

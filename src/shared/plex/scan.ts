@@ -14,6 +14,7 @@
 import type {
   AnalysisResult,
   AppSettings,
+  EncoderCapabilities,
   ScanCompleteEvent,
   ScanError,
   ScanProgressEvent
@@ -30,6 +31,8 @@ export interface ScanRequest {
   settings: AppSettings
   host: ProbeHost
   ffprobePath: string
+  /** What the machine behind `host` can encode, handed to the rules. */
+  capabilities?: EncoderCapabilities
   /** Every media file under these roots, as absolute paths. */
   findMedia: (roots: string[], extensions: string[], recursive: boolean) => Promise<string[]>
   /**
@@ -175,7 +178,7 @@ export async function runScan(request: ScanRequest): Promise<ScanCompleteEvent> 
 
         const probed = await probeFile(filePath, { ffprobePath: request.ffprobePath, host })
         result = {
-          ...analyzeFile(probed, settings),
+          ...analyzeFile(probed, settings, undefined, request.capabilities),
           scannedAt: Date.now(),
           scanRoot: scanRootOf(roots, filePath, sep)
         }

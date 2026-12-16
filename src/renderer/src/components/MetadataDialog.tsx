@@ -14,7 +14,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import type { AnalysisResult, AppSettings, MetadataEdit, TrackEdit } from '@shared/types.js'
+import type { AnalysisResult, AppSettings, EncoderCapabilities, MetadataEdit, TrackEdit } from '@shared/types.js'
 import {
   EDITABLE_TAGS,
   changesAnything,
@@ -59,12 +59,15 @@ export interface MetadataIntent {
 export default function MetadataDialog({
   result,
   settings,
+  capabilities,
   intent,
   onApply,
   onClose
 }: {
   result: AnalysisResult
   settings: AppSettings
+  /** What the machine doing the work can encode, so the preview plans as the repair will. */
+  capabilities?: EncoderCapabilities
   intent?: MetadataIntent
   /**
    * `onlyThis` writes the edit and leaves the rest of the file alone — which
@@ -138,7 +141,7 @@ export default function MetadataDialog({
   const edit: MetadataEdit = useMemo(() => ({ tags, tracks }), [tags, tracks])
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
-  const preview = useMemo(() => analyzeFile(file, settings, edit), [file, settings, edit])
+  const preview = useMemo(() => analyzeFile(file, settings, edit, capabilities), [file, settings, edit, capabilities])
   // The same edit on its own, which is the other thing this screen can do.
   const alone = useMemo(() => analyzeEditOnly(file, settings, edit), [file, settings, edit])
   const aloneCost = useMemo(() => writeCost(alone, settings), [alone, settings])

@@ -20,6 +20,7 @@
 import type {
   AnalysisResult,
   AppSettings,
+  EncoderCapabilities,
   FileVerdict,
   Finding,
   FindingCode,
@@ -52,11 +53,17 @@ export interface ModuleRun {
   plan: RepairPlan
 }
 
-function mediaContext(file: MediaFile, settings: AppSettings, edits?: MetadataEdit): MediaContext {
+export function mediaContext(
+  file: MediaFile,
+  settings: AppSettings,
+  edits?: MetadataEdit,
+  capabilities?: EncoderCapabilities
+): MediaContext {
   return {
     file,
     settings,
     edits,
+    capabilities,
     video: videoStreams(file),
     audio: audioStreams(file),
     subtitles: subtitleStreams(file),
@@ -91,9 +98,10 @@ function runChecks(media: MediaContext): { findings: Finding[]; state: ScanState
 export function analyzeWithModules(
   file: MediaFile,
   settings: AppSettings,
-  edits?: MetadataEdit
+  edits?: MetadataEdit,
+  capabilities?: EncoderCapabilities
 ): AnalysisResult {
-  const media = mediaContext(file, settings, edits)
+  const media = mediaContext(file, settings, edits, capabilities)
   const { findings: rawFindings, state } = runChecks(media)
 
   /* --- repairs ------------------------------------------------------- */

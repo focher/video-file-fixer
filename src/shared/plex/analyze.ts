@@ -12,7 +12,7 @@
  * everything calling into the analysis carries on calling one function.
  */
 
-import type { AnalysisResult, AppSettings, MediaFile } from '../types.js'
+import type { AnalysisResult, AppSettings, EncoderCapabilities, MediaFile } from '../types.js'
 import type { MetadataEdit } from './metadata.js'
 import { analyzeWithModules } from './modules/engine.js'
 
@@ -20,7 +20,16 @@ import { analyzeWithModules } from './modules/engine.js'
  * `edits` is what a person asked for by hand, when there is any. Passing it
  * produces the plan for that edit — the same preview every other repair gets,
  * before anything is written.
+ *
+ * `capabilities` is what the machine that will do the work can encode — the
+ * remote host's, when the work is going there. Left out, a rule knows nothing
+ * about the machine.
  */
-export function analyzeFile(file: MediaFile, settings: AppSettings, edits?: MetadataEdit): AnalysisResult {
-  return analyzeWithModules(file, settings, edits)
+export function analyzeFile(
+  file: MediaFile,
+  settings: AppSettings,
+  edits?: MetadataEdit,
+  capabilities?: EncoderCapabilities
+): AnalysisResult {
+  return analyzeWithModules(file, settings, edits, capabilities)
 }
