@@ -18,9 +18,25 @@ describe('where the bridge gets the capabilities from', () => {
   })
 
   it('writes them only from what environmentFor answered, and clears them for an unusable host', () => {
-    expect(bridge).toContain('latestCapabilities = info.ready ? info.capabilities : undefined')
+    expect(bridge).toContain('latestCapabilities = info?.ready ? info.capabilities : undefined')
     expect(bridge.match(/latestCapabilities =/g)).toHaveLength(1)
-    expect(bridge).toContain('const info = await resolveEnvironment(settings, force)')
+    expect(bridge).toContain('info = await resolveEnvironment(settings, force)')
+  })
+
+  it('clears them when the probe throws, rather than keeping the last host\'s', () => {
+    const body = bridge.slice(bridge.indexOf('async function environmentFor'), bridge.indexOf('async function resolveEnvironment'))
+    expect(body).toContain('try {')
+    expect(body).toContain('} finally {')
+    // The write sits in the finally block, so a rejection still reaches it.
+    expect(body.indexOf('} finally {')).toBeLessThan(body.indexOf('latestCapabilities ='))
+    expect(body).toContain('if (ticket > capabilitiesWritten)')
+  })
+
+  it('hands the runner the capabilities, so a re-encode started for a hardware encoder uses it', () => {
+    const construction = bridge.slice(bridge.indexOf('new IntakeRun({'), bridge.indexOf('run.remember('))
+    const convert = construction.slice(construction.indexOf('convert:'), construction.indexOf('onItems:'))
+    expect(convert).toContain('runner.enqueue(')
+    expect(convert).toContain('caps: latestCapabilities')
   })
 
   it('does not let a slow answer overwrite a newer one', () => {

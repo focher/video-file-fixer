@@ -421,7 +421,9 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
         // called in the middle of a round, and awaiting a rebuild of the
         // toolchain inside it would let a second round start.
         if (!runner) return undefined
-        return runner.enqueue({ result, settings: convertSettings, mode, edits })
+        // `caps` is what the encoder choice is made from: without it a re-encode
+        // that was started because a hardware encoder exists runs on the CPU.
+        return runner.enqueue({ result, settings: convertSettings, mode, edits, caps: latestCapabilities })
       },
       onItems: (items) => {
         intakeItems = [...items]
@@ -661,12 +663,18 @@ async function environment(force: boolean): Promise<EnvironmentInfo> {
 
 async function environmentFor(settings: AppSettings, force: boolean): Promise<EnvironmentInfo> {
   const ticket = ++capabilitiesAsked
-  const info = await resolveEnvironment(settings, force)
-  if (ticket > capabilitiesWritten) {
-    capabilitiesWritten = ticket
-    latestCapabilities = info.ready ? info.capabilities : undefined
+  let info: EnvironmentInfo | undefined
+  try {
+    info = await resolveEnvironment(settings, force)
+    return info
+  } finally {
+    // A probe that threw is an answer too: the host is unknown, and unknown
+    // reads as "no hardware encoder", never as the last host's GPU.
+    if (ticket > capabilitiesWritten) {
+      capabilitiesWritten = ticket
+      latestCapabilities = info?.ready ? info.capabilities : undefined
+    }
   }
-  return info
 }
 
 async function resolveEnvironment(settings: AppSettings, force: boolean): Promise<EnvironmentInfo> {
