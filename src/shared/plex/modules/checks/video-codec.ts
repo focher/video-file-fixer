@@ -65,7 +65,10 @@ export const videoCodec: CheckModule = {
           {
             code: 'video-codec-limited',
             severity: 'warning',
-            remedy: 'transcode',
+            // Advisory for HEVC: nothing re-encodes it for this finding (the
+            // target-encoding check owns that), so it must not claim to need
+            // one. The others do signal a re-encode above.
+            remedy: merelyLimited ? 'none' : 'transcode',
             title: `Video codec ${stream.codec.toUpperCase()} only direct plays on recent devices`,
             detail: isHevc
               ? 'HEVC direct plays on recent TVs, Apple devices and phones, but not in most browsers or on older ' +
