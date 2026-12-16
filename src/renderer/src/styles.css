@@ -3042,11 +3042,24 @@ button.expander:hover:not(:disabled) {
   opacity: 0.7;
 }
 
-/* The toolbar sits at the right edge, so the menu opens leftwards. */
+/*
+ * Drawn into the body, so nothing can clip it, and placed from JavaScript
+ * against the trigger it belongs to — see `MenuButton`. `fixed` because the
+ * numbers it is given are viewport coordinates; `absolute` would read them
+ * against the document and send the menu wherever the page happens to be
+ * scrolled to.
+ *
+ * Above a dialog's overlay, which is what it is usually opened on top of, and
+ * below a toast, which has something to say that should not be covered up.
+ */
 .menu-button-popover {
-  right: 0;
+  position: fixed;
+  z-index: 30;
   width: 280px;
   gap: 2px;
+  /* Only ever reached by a menu too tall for any room on screen: `placeFor`
+     caps the height, and this is what the cap does when it bites. */
+  overflow-y: auto;
 }
 
 .menu-button-popover .menu-button-item,
@@ -3916,17 +3929,6 @@ select.bulk-metadata-found {
   padding: 0 4px;
   font-size: 14px;
   line-height: 1;
-}
-
-/* A menu inside a dialog opens to the right of its trigger, not to the left.
-
-   The toolbar menus this component was built for sit at the right-hand edge of
-   the window, so the popover hangs leftwards from its trigger. A dialog scrolls
-   its own body, which clips anything reaching past its edge — and the sources
-   menu sits at the dialog's left margin, so half of it was cut off. */
-.subtitle-dialog .menu-button-popover {
-  right: auto;
-  left: 0;
 }
 
 /* The bar and the clock on one line, the clock not shrinking as it ticks. */
