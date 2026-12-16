@@ -27,6 +27,7 @@ export const transcodeVideo: RepairModule = {
   answers: [
     'video-codec-unsupported',
     'video-codec-limited',
+    'video-encoding-off-target',
     'video-high10-profile',
     'video-chroma-unsupported',
     'video-interlaced',

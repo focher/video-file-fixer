@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // not have. Turn it off for a fleet that includes browsers or an older
   // streaming box.
   allowHevc: true,
+  preferredVideoEncoding: 'as-is',
   maxH264Level: 41,
   maxHeight: 2160,
 
@@ -200,6 +201,14 @@ export function withDefaults(partial: Partial<AppSettings> | undefined | null): 
   const wasABoolean = (partial as { ensureAacStereo?: unknown }).ensureAacStereo
   if (typeof wasABoolean === 'boolean' && partial.compatibilityAudio === undefined) {
     merged.compatibilityAudio = wasABoolean ? 'add' : 'off'
+  }
+
+  // "Treat HEVC as compatible" turned off was the only way to say "I want
+  // H.264", and it forced a re-encode. That intent is carried over as an
+  // explicit target, so anyone who turned HEVC off on purpose keeps converting.
+  // A target somebody has already chosen outranks it.
+  if (partial.allowHevc === false && partial.preferredVideoEncoding === undefined) {
+    merged.preferredVideoEncoding = 'h264'
   }
 
   // 0.2.8 had one naming pattern for everything. A single pattern was a film

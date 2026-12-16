@@ -158,6 +158,7 @@ export type FindingCode =
   // video
   | 'video-codec-unsupported'
   | 'video-codec-limited'
+  | 'video-encoding-off-target'
   | 'video-high10-profile'
   | 'video-level-too-high'
   | 'video-chroma-unsupported'
@@ -608,6 +609,14 @@ export interface AppSettings {
   compatibilityAudio: 'add' | 'replace' | 'off'
   /** Treat HEVC as compatible (modern client fleet only). */
   allowHevc: boolean
+  /**
+   * What the final encoding should be: a deliberate preference, not a verdict.
+   *
+   * A file in some other encoding still plays, so this never makes it fail; it
+   * is only acted on (a re-encode is started) when the machine has a hardware
+   * encoder to do it well. `as-is` has no preference.
+   */
+  preferredVideoEncoding: 'as-is' | 'h264' | 'hevc'
   /** Highest H.264 level to accept without flagging, e.g. 41 for Level 4.1. */
   maxH264Level: number
   /** Flag resolutions above this height. */

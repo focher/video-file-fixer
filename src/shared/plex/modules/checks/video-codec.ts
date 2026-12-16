@@ -50,8 +50,13 @@ export const videoCodec: CheckModule = {
 
     if (tier === 'limited' && !(codec === 'hevc' && settings.allowHevc)) {
       const isHevc = codec === 'hevc' || codec === 'h265'
+      // HEVC, VP9 and AV1 play; they are only not preferred, and wanting a
+      // different encoding is the target-encoding check's business. The older
+      // MPEG families are not a preference — they are what the tier was for
+      // before — so they still ask for the re-encode.
+      const merelyLimited = isHevc || codec === 'vp9' || codec === 'av1'
       return {
-        signals: { needsTranscode: true },
+        signals: merelyLimited ? undefined : { needsTranscode: true },
         findings: [
           {
             code: 'video-codec-limited',

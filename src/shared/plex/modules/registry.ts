@@ -17,6 +17,7 @@ import type { CheckModule, RepairModule } from './framework.js'
 import { drmProtected } from './checks/drm.js'
 import { videoTrackCount } from './checks/video-track-count.js'
 import { videoCodec } from './checks/video-codec.js'
+import { videoTargetEncoding } from './checks/video-target-encoding.js'
 import { videoProfile } from './checks/video-profile.js'
 import { videoH264Level } from './checks/video-h264-level.js'
 import { videoChroma } from './checks/video-chroma.js'
@@ -83,6 +84,7 @@ export const CHECK_MODULES: readonly CheckModule[] = [
   drmProtected,
   videoTrackCount,
   videoCodec,
+  videoTargetEncoding,
   videoProfile,
   videoH264Level,
   videoChroma,
