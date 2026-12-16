@@ -602,12 +602,15 @@ export class RepairRunner {
   private withLeftover(job: Job): Job {
     const left = this.leftovers.get(job.id)
     if (!left || job.state !== 'done') return job
-    if (job.outcome !== 'repaired' && job.outcome !== 'renamed') return job
-    return {
-      ...job,
-      outcome: 'partly-repaired',
-      message: job.message ? `${job.message}; ${left}` : left
+    const message = job.message ? `${job.message}; ${left}` : left
+    // Whatever a finished partial job reports, the leftover is said. A job that
+    // wrote nothing ('already-right') or did a rename is still not approved.
+    // An outcome that already says something is wrong keeps its own word and
+    // gains the sentence.
+    if (job.outcome === 'blocked' || job.outcome === 'needs-transcode' || job.outcome === 'report-only') {
+      return { ...job, message }
     }
+    return { ...job, outcome: 'partly-repaired', message }
   }
 
   private update(job: Job): void {
@@ -3213,7 +3216,7 @@ function describeWhatRemains(
   if (needsEncode.length > 0) {
     parts.push(
       `still needs a video re-encode, which this mode will not do (${name(needsEncode)}) — ` +
-        'set this file or folder to Force transcode'
+        'set this file, folder or watch folder to Force transcode'
     )
   } else {
     // The plan asked for an encode without a finding to name it, which is what
@@ -3221,7 +3224,7 @@ function describeWhatRemains(
     parts.push(
       `still needs a video re-encode (${
         reason === 'requested' ? 'a rule of yours asks for it' : 'the video is not in the preferred encoding'
-      }), which this mode will not do — set this file or folder to Force transcode`
+      }), which this mode will not do — set this file, folder or watch folder to Force transcode`
     )
   }
   if (other.length > 0) parts.push(`also still needs attention: ${name(other)}`)

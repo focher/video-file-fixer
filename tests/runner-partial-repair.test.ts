@@ -193,6 +193,25 @@ describe('a partly repaired job, finished', () => {
     expect(job.message).toContain('not the preferred HEVC')
   })
 
+  it('never lets a partial job finish as already-right, or lose its note on any outcome', () => {
+    const runner = new RepairRunner({ ffmpegPath: '/bin/false', ffprobePath: '/bin/false' }, 1, () => undefined, localHost())
+    const internals = runner as unknown as { leftovers: Map<string, string>; withLeftover(job: Job): Job }
+    internals.leftovers.set('j', 'still needs a video re-encode')
+    const done = (outcome: Job['outcome'], message?: string): Job =>
+      ({ id: 'j', state: 'done', outcome, message }) as Job
+
+    const same = internals.withLeftover(done('already-right', 'Already Plex-ready'))
+    expect(same.outcome).toBe('partly-repaired')
+    expect(same.message).toContain('still needs a video re-encode')
+    expect(internals.withLeftover(done(undefined)).outcome).toBe('partly-repaired')
+    // Outcomes that already say something is wrong keep their word and gain the note.
+    const blocked = internals.withLeftover(done('blocked', 'Nothing fixes this'))
+    expect(blocked.outcome).toBe('blocked')
+    expect(blocked.message).toContain('still needs a video re-encode')
+    // A job that did not finish is left alone.
+    expect(internals.withLeftover({ id: 'j', state: 'failed' } as Job).outcome).toBeUndefined()
+  })
+
   it('does not keep a note about a job once it has stopped', async () => {
     const runner = new RepairRunner({ ffmpegPath: '/bin/false', ffprobePath: '/bin/false' }, 1, () => undefined, localHost())
     runner.enqueue({ result: analyzeFile(OFF_TARGET_BUT_ALSO_WRONG_CONTAINER, SETTINGS, undefined, NVENC), settings: SETTINGS, mode: 'safe-remux', caps: NVENC })

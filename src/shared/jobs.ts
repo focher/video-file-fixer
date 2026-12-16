@@ -125,7 +125,7 @@ export function summarizeOutcomes(jobs: readonly Job[]): OutcomeGroup[] {
     {
       key: 'partly-repaired',
       label: 'partly repaired',
-      hint: 'Everything this mode allows was fixed, and a video re-encode is still wanted. Set them to Force transcode to finish.',
+      hint: 'Everything this mode allows was fixed, and a video re-encode is still wanted. Set them to Force transcode (on the job, or under Watch folders in Settings for arrivals) to finish.',
       tone: 'warn',
       count: 0,
       matches: is('partly-repaired')

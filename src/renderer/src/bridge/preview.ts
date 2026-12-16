@@ -264,7 +264,9 @@ function arrivals(): IntakeItem[] {
       since: now - 1000 * 60 * 40,
       note: 'Nothing could say what this file is.',
       heldFor: [
-        'Nothing could say what this file is. Radarr and Sonarr have no download at this path, and no lookup matched the name it arrived under.'
+        'Nothing could say what this file is.',
+        'Radarr found nothing.',
+        'Sonarr found nothing.'
       ],
       log: [
         note('Found in /downloads/complete', 1000 * 60 * 41),
