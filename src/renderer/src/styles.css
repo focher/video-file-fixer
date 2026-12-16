@@ -3057,7 +3057,7 @@ button.expander:hover:not(:disabled) {
   z-index: 30;
   width: 280px;
   gap: 2px;
-  /* Only ever reached by a menu too tall for any room on screen: `placeFor`
+  /* Only ever reached by a menu too tall for any room on screen: `placeMenu`
      caps the height, and this is what the cap does when it bites. */
   overflow-y: auto;
 }

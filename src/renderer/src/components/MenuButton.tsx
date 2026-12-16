@@ -39,7 +39,7 @@ export interface MenuButtonProps {
  * past the edge of that box is cut off by it. The subtitle dialog is 337px
  * tall and this menu is 363px, so opening it put two of the five sources out
  * of sight and gave the dialog a scrollbar to go and find them with. Drawn
- * into the body it is clipped by nothing, and `placeFor` keeps it against its
+ * into the body it is clipped by nothing, and `placeMenu` keeps it against its
  * trigger and inside the window.
  */
 export default function MenuButton(props: MenuButtonProps): React.JSX.Element {
