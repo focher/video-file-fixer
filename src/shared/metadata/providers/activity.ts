@@ -94,9 +94,22 @@ export function readQueueMatches(
  * ------------------------------------------------------------------ */
 
 /**
+ * The events that mean a download has arrived as a file: the release was
+ * fetched, or the client's folder was imported. Every other kind of record
+ * (grabs that never fetched, renames, deletions, failures) says something
+ * about the library but not about where this file came from.
+ *
+ * The filter is client-side on the `eventType` string each record carries.
+ * Radarr and Sonarr also take an `eventType` query parameter, but as an
+ * integer enum whose values are not recorded here; guessing them would
+ * silently return nothing.
+ */
+const DOWNLOAD_EVENTS = new Set(['grabbed', 'downloadFolderImported'])
+
+/**
  * The recent history, newest first.
  *
- * Two hundred records rather than the default ten, for the same reason the
+ * Five hundred records rather than the default ten, for the same reason the
  * queue is asked for two hundred: a busy library turns over more than ten
  * records between two glances at a watch folder, and the ones that fell off
  * the end are exactly the downloads that have just finished — which is to say
@@ -121,8 +134,8 @@ export function historyRequest(
 
   const query =
     service === 'radarr'
-      ? 'page=1&pageSize=200&sortKey=date&sortDirection=descending&includeMovie=true'
-      : 'page=1&pageSize=200&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true'
+      ? 'page=1&pageSize=500&sortKey=date&sortDirection=descending&includeMovie=true'
+      : 'page=1&pageSize=500&sortKey=date&sortDirection=descending&includeSeries=true&includeEpisode=true'
 
   return {
     url: `${base}/api/v3/history?${query}`,
@@ -179,6 +192,10 @@ export function readHistory(
   for (const row of rows) {
     const record = asRecord(row)
     if (!record) continue
+    // A record with no eventType is still read: an older or proxied install
+    // may not send one, and dropping it would lose a real answer.
+    const event = asText(record.eventType)
+    if (event !== undefined && !DOWNLOAD_EVENTS.has(event)) continue
     if (!matchesByName(query.filePath, namesInRecord(record))) continue
 
     const match = service === 'radarr' ? movieMatch(record) : episodeMatch(record)

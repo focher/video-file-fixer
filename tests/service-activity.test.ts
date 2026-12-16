@@ -175,8 +175,32 @@ describe('what the history says a file is', () => {
     expect(request.url).toContain('includeMovie=true')
     // Ten records is the default and is nowhere near a glance at a busy
     // library; the ones that fell off the end are the recent downloads.
-    expect(request.url).toContain('pageSize=200')
+    expect(request.url).toContain('pageSize=500')
     expect(request.headers?.['X-Api-Key']).toBe('key')
+  })
+
+  it('ignores history records that are not a download', () => {
+    const matches = readHistory(ok({ records: [{ ...GRABBED, eventType: 'movieFileRenamed' }] }), 'radarr', movieQuery)
+    if (isProblem(matches)) throw new Error(matches.problem)
+    expect(matches).toEqual([])
+  })
+
+  /*
+   * An older or proxied install may not say what kind of event a record was.
+   * Dropping such a record would throw away a real answer.
+   */
+  it('still reads a record that does not say what kind of event it was', () => {
+    const { eventType, ...noType } = GRABBED
+    expect(eventType).toBeDefined()
+    const matches = readHistory(ok({ records: [noType] }), 'radarr', movieQuery)
+    if (isProblem(matches)) throw new Error(matches.problem)
+    expect(matches).toHaveLength(1)
+  })
+
+  it('asks Sonarr for five hundred records too', () => {
+    const request = historyRequest('sonarr', { url: 'http://sonarr.test', apiKey: 'key' })
+    if (isProblem(request)) throw new Error(request.problem)
+    expect(request.url).toContain('pageSize=500')
   })
 
   it('names the film from a record about this release', () => {
