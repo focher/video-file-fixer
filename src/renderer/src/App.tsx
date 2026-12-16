@@ -481,7 +481,8 @@ export default function App(): React.JSX.Element {
    */
   const announceRepair = useCallback(async (job: Job): Promise<void> => {
     if (job.state !== 'done') return
-    if (job.outcome !== 'repaired' && job.outcome !== 'renamed') return
+    // A partly repaired file was still written, so the library manager's record of it is just as stale.
+    if (job.outcome !== 'repaired' && job.outcome !== 'renamed' && job.outcome !== 'partly-repaired') return
     if (announcedRef.current.has(job.id)) return
 
     const settings = settingsRef.current

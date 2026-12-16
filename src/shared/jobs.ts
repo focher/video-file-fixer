@@ -123,6 +123,14 @@ export function summarizeOutcomes(jobs: readonly Job[]): OutcomeGroup[] {
       matches: is('repaired', 'renamed')
     },
     {
+      key: 'partly-repaired',
+      label: 'partly repaired',
+      hint: 'Everything this mode allows was fixed, and a video re-encode is still wanted. Set them to Force transcode to finish.',
+      tone: 'warn',
+      count: 0,
+      matches: is('partly-repaired')
+    },
+    {
       key: 'already-right',
       label: 'already fine',
       hint: 'Nothing needed changing.',

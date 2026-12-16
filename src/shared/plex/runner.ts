@@ -20,6 +20,7 @@ import type {
   JobPhase,
   JobStage,
   MediaFile,
+  MetadataEdit,
   RepairMode,
   TrackPlanChange
 } from '../types.js'
@@ -65,6 +66,9 @@ import { REFUSAL_REASON, inPlaceVerdict } from './inplace.js'
 import { matroskaPatchesFor, readMatroskaTracks } from './mkv-patch.js'
 import { explainProblem } from './naming.js'
 import { tagsOf } from './metadata.js'
+import { analyzeFile } from './analyze.js'
+import { withModuleEnabled } from './modules/framework.js'
+import { transcodeVideo } from './modules/repairs/transcode-video.js'
 import { blockingFindings } from './blocked.js'
 import { isStaleTemporary } from '../temporary.js'
 import type { BackupRecord } from '../backups.js'
@@ -103,6 +107,13 @@ export interface EnqueueOptions {
   scanRoot?: string
   /** Set when the plan asked to be identified first. See `LookupNote`. */
   lookup?: LookupNote
+  /**
+   * What the plan was built with besides the file and the settings: a hand
+   * edit, or the tags a lookup found. Needed only so the plan can be built
+   * again without its video re-encode (see `enqueue`) and come out the same
+   * in every other respect.
+   */
+  edits?: MetadataEdit
 }
 
 /**
@@ -583,6 +594,24 @@ export class RepairRunner {
     })
   }
 
+  /**
+   * What a partial repair still owes, kept by job so that every way a job can
+   * finish says it — a copy, an edit in place, a tag write, a bare rename —
+   * rather than each of them having to remember.
+   */
+  private readonly leftovers = new Map<string, string>()
+
+  private withLeftover(job: Job): Job {
+    const left = this.leftovers.get(job.id)
+    if (!left || job.state !== 'done') return job
+    if (job.outcome !== 'repaired' && job.outcome !== 'renamed') return job
+    return {
+      ...job,
+      outcome: 'partly-repaired',
+      message: job.message ? `${job.message}; ${left}` : left
+    }
+  }
+
   private update(job: Job): void {
     // A job removed from the list stays removed. A task that was already
     // off the queue when it was dropped still reports its abort, and this
@@ -591,7 +620,7 @@ export class RepairRunner {
     if (!this.jobs.has(job.id)) return
     // Every update is also a sign of life: the queue uses this to tell a job
     // that is working from one whose link has gone quiet.
-    const stamped = { ...job, updatedAt: Date.now() }
+    const stamped = this.withLeftover({ ...job, updatedAt: Date.now() })
     this.jobs.set(stamped.id, stamped)
     this.onUpdate(stamped)
   }
@@ -772,8 +801,57 @@ export class RepairRunner {
   }
 
   enqueue(options: EnqueueOptions): Job {
-    const { result, settings, mode, scanRoot, lookup } = options
+    const { settings, mode, scanRoot, lookup } = options
+    let result = options.result
     const id = newId()
+
+    /*
+     * A repair does everything it is allowed to do.
+     *
+     * A plan that wants a video re-encode in a mode that will not run one used
+     * to skip the whole job, so a file with a wrong container, unnamed tracks
+     * and a bad language tag got none of it fixed and was told only "Needs a
+     * video re-encode". Now the plan is built again without the re-encode and
+     * that is run, and the job says what is left.
+     *
+     * Two things do not take this path. A file that cannot be direct played
+     * (`unplayable`) is a defect rather than a preference, so the mode does
+     * not get a say and the re-encode runs. And report mode writes nothing,
+     * whatever the reason — it is handled below, before any of this matters.
+     * A reason of `requested` or `preference`, or none at all, takes the
+     * partial path: absence is never read as permission to override the mode.
+     *
+     * The written file is never an approval. It keeps the finding the
+     * re-encode would have answered, so its verdict is not `ok`, the next scan
+     * says the same thing, and Arrivals' compliance check still holds it.
+     */
+    let leftover: string | undefined
+    let skipForReencode = false
+    if (
+      result.plan.requiresTranscode &&
+      mode !== 'report' &&
+      mode !== 'force-transcode' &&
+      result.plan.transcodeReason !== 'unplayable'
+    ) {
+      const without = analyzeFile(
+        result.file,
+        {
+          ...settings,
+          ...withModuleEnabled(transcodeVideo, false, settings)
+        },
+        options.edits,
+        options.caps
+      )
+      if (without.plan.strategy === 'none' && !without.plan.rename) {
+        // Rewriting a 40 GB film to change nothing is not an improvement.
+        skipForReencode = true
+      } else {
+        leftover = stillNeedsReencode(result.plan.transcodeReason)
+        result = without
+      }
+    }
+    const effective: EnqueueOptions = { ...options, result }
+    if (leftover) this.leftovers.set(id, leftover)
     // What the file will say about itself once this job is done: its own tags
     // with whatever the plan is about to write over the top. A naming pattern
     // then sees the title a lookup set in this very job, not the one it is
@@ -978,7 +1056,7 @@ export class RepairRunner {
       return base
     }
 
-    if (result.plan.requiresTranscode && mode !== 'force-transcode') {
+    if (skipForReencode) {
       const job: Job = {
         ...base,
         stage: 'finished',
@@ -1007,7 +1085,7 @@ export class RepairRunner {
       id,
       run: async (signal) => {
         try {
-          await this.execute(id, options, outputPath, signal)
+          await this.execute(id, effective, outputPath, signal)
         } catch (error) {
           this.reportUnexpected(id, error, signal)
         }
@@ -3115,6 +3193,18 @@ function nothingToDo(result: AnalysisResult): {
   }
 
   return { outcome: 'already-right', message: 'Already Plex-ready — nothing to change', text: 'already Plex-ready' }
+}
+
+/** What a partial repair says is left, by why the re-encode was wanted. */
+function stillNeedsReencode(reason: AnalysisResult['plan']['transcodeReason']): string {
+  const why =
+    reason === 'requested'
+      ? 'a rule of yours asks for it'
+      : 'the video plays, but is not in the preferred encoding'
+  return (
+    `the video still needs a re-encode (${why}), which this mode will not do — ` +
+    'set this file or folder to Force transcode'
+  )
 }
 
 /** Whether a job has reached a state it will not move out of. */

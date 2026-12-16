@@ -1593,6 +1593,9 @@ function buildApi() {
                * given, and searching again would be second-guessing it.
                */
               let lookupNote: LookupNote | undefined
+              // What the plan was built with, kept so a repair that may not
+              // re-encode can build it again without the re-encode.
+              let planEdits = request.edits
               if (analysed.plan.lookup && !request.edits) {
                 const kind = kindOf(probed)
                 if (!anythingAskable(settings, kind)) {
@@ -1611,7 +1614,8 @@ function buildApi() {
                   )
                   if (wasFound(outcome)) {
                     lookupNote = { found: true, label: outcome.label, why: outcome.why, asked: probed.fileName }
-                    analysed = analyzeFile(probed, settings, { tags: outcome.tags }, environment.capabilities)
+                    planEdits = { tags: outcome.tags }
+                    analysed = analyzeFile(probed, settings, planEdits, environment.capabilities)
                   } else {
                     lookupNote = { found: false, problem: outcome.problem, asked: outcome.asked }
                   }
@@ -1626,7 +1630,8 @@ function buildApi() {
                   mode: repairModeFor(probed.path, overrides, settings.defaultMode, mode),
                   caps: environment.capabilities,
                   scanRoot: request.scanRoot,
-                  lookup: lookupNote
+                  lookup: lookupNote,
+                  edits: planEdits
                 })
               )
             } catch (error) {

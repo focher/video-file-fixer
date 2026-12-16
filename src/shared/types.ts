@@ -1137,6 +1137,11 @@ export type JobOutcome =
   | 'blocked'
   /** A repair exists, but this file's mode will not run it. */
   | 'needs-transcode'
+  /**
+   * Everything the mode allowed was done, and a video re-encode it did not
+   * allow is still wanted. Never an approval: the finding is still on the file.
+   */
+  | 'partly-repaired'
   /** The mode forbade writing anything. */
   | 'report-only'
 
