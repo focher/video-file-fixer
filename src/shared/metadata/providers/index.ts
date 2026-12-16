@@ -44,5 +44,28 @@ export function preferred(kind: MetadataKind, enabled: readonly string[]): Metad
   ).sort((a, b) => Number(b.matchesByPath) - Number(a.matchesByPath))
 }
 
+/**
+ * Every provider worth asking about a file, whatever the name was read as.
+ *
+ * `guess` comes from the file name and is only a guess. Radarr and Sonarr
+ * identify a file by where it is, and their queue and history lookups never
+ * read the season or episode, so both are asked either way: the one whose
+ * kind matches the guess first, the other after it. A library search that
+ * finds nothing is an ordinary answer and falls through to the next lookup.
+ * The database is different: it can only be asked for a kind, so it is asked
+ * once, for the guessed one.
+ */
+export function askOrder(guess: MetadataKind, enabled: readonly string[]): MetadataProvider[] {
+  const asked = METADATA_PROVIDERS.filter(
+    (provider) =>
+      enabled.includes(provider.id) && (provider.matchesByPath || provider.kinds.includes(guess))
+  )
+  return asked.sort(
+    (a, b) =>
+      Number(b.matchesByPath) - Number(a.matchesByPath) ||
+      Number(b.kinds.includes(guess)) - Number(a.kinds.includes(guess))
+  )
+}
+
 export { radarr, RADARR_ID, sonarr, SONARR_ID, tmdb, TMDB_ID }
 export * from './types.js'

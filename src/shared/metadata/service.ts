@@ -24,7 +24,7 @@
  */
 
 import type { AppSettings } from '../types.js'
-import { METADATA_PROVIDERS, preferred } from './providers/index.js'
+import { askOrder, METADATA_PROVIDERS, preferred } from './providers/index.js'
 import type {
   HttpReply,
   HttpRequest,
@@ -222,7 +222,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
   }
 
   async function lookUp(query: MetadataQuery): Promise<Answer | ProviderProblem> {
-    const asking = preferred(query.kind, askable(settings))
+    const asking = askOrder(query.kind, askable(settings))
     if (asking.length === 0) {
       return {
         problem: 'Nothing is set up to look this up.',
