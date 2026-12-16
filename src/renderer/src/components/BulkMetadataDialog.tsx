@@ -20,10 +20,29 @@ import {
   type AskedFor,
   type Proposal
 } from '@shared/plex/bulk-metadata.js'
-import { proposalFor } from '@shared/plex/auto-metadata.js'
+import { kindOf, proposalFor } from '@shared/plex/auto-metadata.js'
 import type { TmdbKind } from '@shared/tmdb.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { isProblem, type MetadataMatch } from '@shared/metadata/providers/types.js'
+
+/**
+ * What this screen searches for, which is not quite what a file is.
+ *
+ * `auto` is the default and means "ask each file as it looks", which is the
+ * only answer that can be right for a mixed selection — and a library
+ * selection is almost always mixed. The two fixed values stay because the
+ * guess is read off a file name and a file name can be wrong: a person who
+ * can see that these are episodes needs a way to say so.
+ */
+type SearchKind = TmdbKind | 'auto'
+
+/** The kinds a run will actually ask about, with no duplicates. */
+function kindsIn(files: readonly MediaFile[], chosen: SearchKind): TmdbKind[] {
+  if (chosen !== 'auto') return [chosen]
+  const seen = new Set<TmdbKind>()
+  for (const file of files) seen.add(kindOf(file))
+  return [...seen]
+}
 
 type Phase =
   | { state: 'searching'; done: number; total: number }
@@ -70,7 +89,7 @@ export default function BulkMetadataDialog({
   onApply: (edits: { path: string; edit: MetadataEdit }[]) => void
   onClose: () => void
 }): React.JSX.Element {
-  const [kind, setKind] = useState<TmdbKind>('movie')
+  const [kind, setKind] = useState<SearchKind>('auto')
   const [phase, setPhase] = useState<Phase>({ state: 'searching', done: 0, total: files.length })
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [busyRows, setBusyRows] = useState<ReadonlySet<string>>(new Set())
@@ -168,15 +187,34 @@ export default function BulkMetadataDialog({
     return proposalFor(file, asked, session, seriesFor)
   }
 
-  /** Search for every file, then show what came back. */
-  async function lookEverythingUp(searchKind: TmdbKind): Promise<void> {
-    if (!anythingAskable(settings, searchKind)) {
+  /**
+   * Search for every file, then show what came back.
+   *
+   * Each file is asked about as the kind *it* is, not as the kind the screen
+   * happens to be set to. Asking an episode as a film is not a near miss: the
+   * question becomes the whole file name, Sonarr's series list is never
+   * searched at all — a service is only asked about the kind it keeps — and
+   * the only thing left to answer is a database being handed
+   * `Severance - S1E01` and asked which film that is. It answers nothing, the
+   * row arrives with no proposal and unticked, and Apply writes nothing. Both
+   * halves of "the lookup fails in bulk, and one at a time it looks up but
+   * saves nothing" were that one wrong word in the question.
+   */
+  async function lookEverythingUp(searchKind: SearchKind): Promise<void> {
+    const kinds = kindsIn(files, searchKind)
+    // Only a dead end when nothing could answer about *any* of them. Where one
+    // kind is set up and the other is not, the rows of the unset kind say so
+    // themselves, each in its own words, which is more use than one sentence
+    // standing in front of the whole list.
+    if (!kinds.some((one) => anythingAskable(settings, one))) {
       setPhase({
         state: 'failed',
         message:
-          searchKind === 'tv'
+          kinds.length === 1 && kinds[0] === 'tv'
             ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata, or switch on Sonarr under Settings → Services.'
-            : 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr under Settings → Services.'
+            : kinds.length === 1
+              ? 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr under Settings → Services.'
+              : 'Nothing is set up to look anything up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr or Sonarr under Settings → Services.'
       })
       return
     }
@@ -186,7 +224,7 @@ export default function BulkMetadataDialog({
     try {
       const found = await eachInTurn(
         files,
-        (file) => lookUp(file, askFor(file, searchKind)),
+        (file) => lookUp(file, askFor(file, searchKind === 'auto' ? kindOf(file) : searchKind)),
         (done) => setPhase({ state: 'searching', done, total: files.length }),
         () => cancelled.current
       )
@@ -293,17 +331,21 @@ export default function BulkMetadataDialog({
         <div className="metadata-search">
           <select
             value={kind}
-            aria-label="Films or episodes"
+            aria-label="What to search for"
             disabled={working}
-            onChange={(event) => setKind(event.target.value as TmdbKind)}
+            onChange={(event) => setKind(event.target.value as SearchKind)}
           >
-            <option value="movie">Films</option>
-            <option value="tv">Episodes</option>
+            <option value="auto">As each file looks</option>
+            <option value="movie">All films</option>
+            <option value="tv">All episodes</option>
           </select>
           <span className="block-note">
             {kind === 'tv'
               ? 'Sonarr, where it knows the file; otherwise by series, season and number — never by the episode’s title.'
-              : 'Radarr, where it knows the file; otherwise by title and year.'}
+              : kind === 'movie'
+                ? 'Radarr, where it knows the file; otherwise by title and year.'
+                : 'Sonarr for anything named like an episode, Radarr for the rest — where either knows the file. ' +
+                  'Then themoviedb.org, by what the name says.'}
           </span>
           <span className="spacer" />
           {phase.state === 'reviewing' && answered.length > 0 ? (
