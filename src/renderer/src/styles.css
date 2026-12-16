@@ -857,10 +857,22 @@ button.stat[aria-pressed='true']:hover:not(:disabled) {
   display: grid;
   /* Each track reads its own custom property, so a column somebody dragged is
      one value set on the list and every other column keeps the width this
-     rule gives it — including the narrower set below. */
+     rule gives it — including the narrower set below.
+
+     The floor on each flexible track is what stops a narrow window from
+     squeezing the list into nonsense. `minmax(0, …fr)` lets a track shrink to
+     nothing, and it did: at 760px the Proposed action column was 96px holding
+     a 129px label, so the heading ran out of its own cell and across the one
+     beside it. With a floor the tracks stop shrinking, the row grows past the
+     panel instead, and `min-width: min-content` below makes the row itself
+     that wide — so the scrollbar the list already had finally has something
+     to scroll, and every row's background paints the whole way across. */
   grid-template-columns:
-    var(--col-0, 24px) var(--col-1, 88px) var(--col-2, 84px) var(--col-3, minmax(0, 1.1fr))
-    var(--col-4, minmax(0, 1.15fr)) var(--col-5, minmax(0, 1fr)) var(--col-6, 156px);
+    var(--col-0, 24px) var(--col-1, 88px) var(--col-2, 84px) var(--col-3, minmax(130px, 1.1fr))
+    var(--col-4, minmax(170px, 1.15fr)) var(--col-5, minmax(140px, 1fr)) var(--col-6, 156px);
+  /* Reads the tracks' own floors, so a column dragged wider is taken into
+     account without a total written down anywhere to be kept in step. */
+  min-width: min-content;
   gap: 10px;
   align-items: center;
   padding: 5px 12px;
@@ -871,8 +883,8 @@ button.stat[aria-pressed='true']:hover:not(:disabled) {
 @media (max-width: 1120px) {
   .row {
     grid-template-columns:
-      var(--col-0, 22px) var(--col-1, 80px) var(--col-2, 72px) var(--col-3, minmax(0, 1fr))
-      var(--col-4, minmax(0, 1.1fr)) var(--col-5, minmax(0, 0.9fr)) var(--col-6, 150px);
+      var(--col-0, 22px) var(--col-1, 80px) var(--col-2, 72px) var(--col-3, minmax(130px, 1fr))
+      var(--col-4, minmax(170px, 1.1fr)) var(--col-5, minmax(140px, 0.9fr)) var(--col-6, 150px);
     gap: 8px;
   }
 }
@@ -2559,8 +2571,10 @@ button.expander:hover:not(:disabled) {
      holds up to two 28px icons: a waiting repair can be dragged elsewhere, or
      stopped. */
   grid-template-columns:
-    var(--col-0, 24px) var(--col-1, 84px) var(--col-2, minmax(0, 1fr)) var(--col-3, 225px)
+    var(--col-0, 24px) var(--col-1, 84px) var(--col-2, minmax(170px, 1fr)) var(--col-3, 225px)
     var(--col-4, 62px);
+  /* As the library list: stop shrinking, overflow, and scroll. */
+  min-width: min-content;
   gap: 12px;
   align-items: center;
   padding: 6px 12px;
@@ -3484,7 +3498,14 @@ button.expander:hover:not(:disabled) {
 
 @media (max-width: 1120px) {
   .job {
-    grid-template-columns: 22px 84px 1fr 170px 62px;
+    /* The same `var(--col-N, …)` shape as the wide rule, which this used to
+       drop: written as bare widths, a queue column dragged wider snapped back
+       the moment the window went under 1120px and could not be dragged at all
+       while it stayed there. The floor on the flexible track is what the
+       library and arrivals lists have, for the same reason. */
+    grid-template-columns:
+      var(--col-0, 22px) var(--col-1, 84px) var(--col-2, minmax(170px, 1fr)) var(--col-3, 170px)
+      var(--col-4, 62px);
   }
 }
 
@@ -4233,6 +4254,26 @@ select.bulk-metadata-found {
   min-width: 0;
 }
 
+/*
+ * A heading that has run out of room ends in an ellipsis, not on top of the
+ * heading beside it.
+ *
+ * The floors on the flexible tracks keep every column wide enough for its own
+ * label at any window size, so this is for the other way a column gets too
+ * narrow: somebody dragged it there. Clipped on the label rather than on
+ * `.head`, because the drag handle is positioned outside its cell — hiding
+ * the cell's overflow would take the handle with it, and the column could
+ * never be dragged back.
+ */
+.head > .sortable,
+.head > span:not(.col-grip),
+.head > .sortable > button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .col-grip {
   position: absolute;
   top: -5px;
@@ -4413,8 +4454,8 @@ body.resizing-columns * {
 
 .arrivals .row {
   grid-template-columns:
-    var(--col-0, 24px) var(--col-1, 96px) var(--col-2, minmax(0, 1.2fr))
-    var(--col-3, minmax(0, 1.5fr)) var(--col-4, 92px) var(--col-5, 72px) var(--col-6, 236px);
+    var(--col-0, 24px) var(--col-1, 96px) var(--col-2, minmax(150px, 1.2fr))
+    var(--col-3, minmax(190px, 1.5fr)) var(--col-4, 92px) var(--col-5, 72px) var(--col-6, 236px);
   cursor: pointer;
 }
 
@@ -4425,8 +4466,8 @@ body.resizing-columns * {
 @media (max-width: 1120px) {
   .arrivals .row {
     grid-template-columns:
-      var(--col-0, 22px) var(--col-1, 88px) var(--col-2, minmax(0, 1.1fr))
-      var(--col-3, minmax(0, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px) var(--col-6, 236px);
+      var(--col-0, 22px) var(--col-1, 88px) var(--col-2, minmax(150px, 1.1fr))
+      var(--col-3, minmax(190px, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px) var(--col-6, 236px);
   }
 }
 
