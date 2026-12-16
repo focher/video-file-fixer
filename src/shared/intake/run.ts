@@ -674,7 +674,18 @@ export class IntakeRun {
       return
     }
     if (job.state === 'done') {
-      this.put(moveTo({ ...item, writtenTo: job.outputPath }, 'checking', 'Converted; reading it back.'))
+      /*
+       * A partly repaired file was written, and that is a conversion that
+       * happened. It goes to be read back like any other, and compliance judges
+       * what is on disk: the finding the repair was not allowed to answer is
+       * still there, so it holds the file on that, with the real reason. It is
+       * never filed on the strength of the job having finished.
+       */
+      const note =
+        job.outcome === 'partly-repaired'
+          ? `Converted, with work left over (${job.message ?? 'see the queue'}); reading it back.`
+          : 'Converted; reading it back.'
+      this.put(moveTo({ ...item, writtenTo: job.outputPath }, 'checking', note))
       return
     }
     if (job.state === 'skipped') {
@@ -682,7 +693,10 @@ export class IntakeRun {
         this.hold(item, [
           `The conversion was skipped: ${job.message ?? 'no reason given'}`,
           this.deps.settings.intakeMode === 'safe-remux'
-            ? 'Watch folders are set to lossless conversions only. Change that under Watch folders if you want arrivals re-encoded.'
+            ? 'Watch folders are set to lossless conversions only, and nothing else about this file needs doing. ' +
+              'The only thing left to do is a video re-encode — a preference or a rule of yours, never a repair for a ' +
+              'file that cannot be played — and this mode does not run one. ' +
+              'Change that under Watch folders if you want arrivals re-encoded.'
             : 'Open the queue for what the job said.'
         ])
       )

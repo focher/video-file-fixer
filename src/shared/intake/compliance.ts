@@ -71,6 +71,18 @@ export function complianceOf(result: AnalysisResult): Compliance {
       `The rules still want ${stillWants(result.plan.strategy)} done to it. ` +
         'The conversion did not leave it in a state the library would accept.'
     )
+    /*
+     * And say which finding the work would answer. "Wants a re-encode" alone
+     * reads as a fault in the conversion; the finding says it is the file —
+     * off the preferred encoding, say — which is what somebody has to decide.
+     */
+    if (result.plan.strategy === 'transcode-video') {
+      const already = new Set(blockingFindings(result))
+      for (const finding of result.findings) {
+        if (finding.remedy !== 'transcode' || finding.severity === 'info' || already.has(finding)) continue
+        reasons.push(`${finding.title} — ${finding.detail}`)
+      }
+    }
   }
 
   return { ok: reasons.length === 0, reasons }
