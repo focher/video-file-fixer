@@ -53,7 +53,7 @@ export interface ModuleRun {
   plan: RepairPlan
 }
 
-export function mediaContext(
+function mediaContext(
   file: MediaFile,
   settings: AppSettings,
   edits?: MetadataEdit,

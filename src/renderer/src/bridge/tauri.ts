@@ -461,15 +461,20 @@ async function settingsFrom(promise: Promise<unknown>): Promise<AppSettings> {
 }
 
 /**
- * What the host's encoders were found to be the last time the toolchain was
- * read, and nothing before the first time.
+ * What the host's encoders were found to be the last time anyone asked, and
+ * nothing before the first time.
  *
  * Kept for the watch-folder run, which is built once and cannot await a probe
- * in the middle of a round. It follows the host because it is overwritten by
- * every `toolchain()` — which Settings, scans and repairs all go through — and
- * `environmentFor` answers for the remote host when there is one.
+ * in the middle of a round. It is written in one place, `environmentFor`, which
+ * every answer about the environment goes through — `toolchain()`, and the
+ * window's own `environment.get()/refresh()` too, which is how a change of host
+ * in Settings reaches it. An answer that says the host is not usable clears it:
+ * unknown reads as "no hardware encoder", never as the last host's GPU.
  */
 let latestCapabilities: EncoderCapabilities | undefined
+/** Which `environmentFor` call wrote last, so a slow answer cannot overwrite a newer one. */
+let capabilitiesAsked = 0
+let capabilitiesWritten = 0
 
 /** The toolchain and a host to read through, or a reason there is neither. */
 async function toolchain(): Promise<
@@ -487,7 +492,6 @@ async function toolchain(): Promise<
   if (!environment.ready || !environment.ffprobePath) {
     return { problem: environment.problem ?? 'FFmpeg is not available.' }
   }
-  latestCapabilities = environment.capabilities
   const local = tauriHost(await localPlatform())
   const target = remoteTargetFor(settings)
   return {
@@ -656,6 +660,16 @@ async function environment(force: boolean): Promise<EnvironmentInfo> {
 }
 
 async function environmentFor(settings: AppSettings, force: boolean): Promise<EnvironmentInfo> {
+  const ticket = ++capabilitiesAsked
+  const info = await resolveEnvironment(settings, force)
+  if (ticket > capabilitiesWritten) {
+    capabilitiesWritten = ticket
+    latestCapabilities = info.ready ? info.capabilities : undefined
+  }
+  return info
+}
+
+async function resolveEnvironment(settings: AppSettings, force: boolean): Promise<EnvironmentInfo> {
   // Remote mode asks the far end instead: the binaries that matter are the
   // ones on the machine that will do the work, and so are the encoders.
   const target = remoteTargetFor(settings)

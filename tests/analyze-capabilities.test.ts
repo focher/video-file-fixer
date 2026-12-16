@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EncoderCapabilities } from '@shared/types.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { hasHardwareEncoder } from '@shared/plex/encoders.js'
-import { mediaContext } from '@shared/plex/modules/engine.js'
-import type { CheckContext, CheckModule } from '@shared/plex/modules/framework.js'
-import { mainAudio, mp4, video } from './fixtures.js'
+import { videoCodec } from '@shared/plex/modules/checks/video-codec.js'
+import { rewrapContainer } from '@shared/plex/modules/repairs/rewrap-container.js'
+import { mainAudio, mkv, mp4, video } from './fixtures.js'
 
 /** A machine that can encode nothing in hardware. */
 const NONE: EncoderCapabilities = {
@@ -21,21 +21,27 @@ const NONE: EncoderCapabilities = {
 const file = () => mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
 
 describe('capabilities in the rules context', () => {
-  it('reaches a rule through the context', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('reaches a check and a repair through analyzeFile', () => {
     const caps: EncoderCapabilities = { ...NONE, videotoolbox: true }
-    const context = mediaContext(file(), DEFAULT_SETTINGS, undefined, caps)
+    const check = vi.spyOn(videoCodec, 'run')
+    const repair = vi.spyOn(rewrapContainer, 'run')
 
-    let seen: EncoderCapabilities | undefined
-    const stub: Pick<CheckModule, 'run'> = {
-      run: (ctx: CheckContext) => {
-        seen = ctx.capabilities
-        return {}
-      }
-    }
-    stub.run({ ...context, state: {} as CheckContext['state'] })
+    // An MKV, so that the rewrap repair has something to say about it.
+    analyzeFile(mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })]), DEFAULT_SETTINGS, undefined, caps)
 
-    expect(seen).toBe(caps)
-    expect(mediaContext(file(), DEFAULT_SETTINGS).capabilities).toBeUndefined()
+    expect(check).toHaveBeenCalled()
+    expect(repair).toHaveBeenCalled()
+    for (const call of check.mock.calls) expect(call[0].capabilities).toBe(caps)
+    for (const call of repair.mock.calls) expect(call[0].capabilities).toBe(caps)
+  })
+
+  it('leaves a rule with nothing when none were given', () => {
+    const check = vi.spyOn(videoCodec, 'run')
+    analyzeFile(file(), DEFAULT_SETTINGS)
+    expect(check).toHaveBeenCalled()
+    for (const call of check.mock.calls) expect(call[0].capabilities).toBeUndefined()
   })
 
   it('leaves the analysis itself unchanged', () => {
