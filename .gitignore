@@ -29,3 +29,6 @@ stats.html
 
 # Screenshots taken for a UI review; not part of the build.
 ui-review/
+
+# Brainstorming mockups (superpowers visual companion)
+.superpowers/
