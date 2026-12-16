@@ -37,7 +37,7 @@ export const transcodeVideo: RepairModule = {
     'video-dolby-vision-profile'
   ],
 
-  run({ video, settings, state }) {
+  run({ video, settings, state, findings }) {
     if (!state.needsTranscode) return {}
     const source = video[0]
     if (!source) return {}
@@ -77,6 +77,14 @@ export const transcodeVideo: RepairModule = {
       quality: settings.videoQuality
     }
 
+    // Demanded only by the preferred encoding: that finding is there and no
+    // other finding asks for a re-encode. The file plays; it is just not in
+    // the encoding that was asked for.
+    const onlyByPreference =
+      !convertDolbyVision &&
+      findings.some((f) => f.code === 'video-encoding-off-target') &&
+      !findings.some((f) => f.remedy === 'transcode' && f.code !== 'video-encoding-off-target')
+
     const action = convertDolbyVision
       ? {
           label: 'Convert Dolby Vision profile 5 to HDR10',
@@ -88,8 +96,11 @@ export const transcodeVideo: RepairModule = {
       : {
           label: `Re-encode video to ${outputName}`,
           detail:
-            `The current video stream cannot be direct played. Re-encoding to ${outputName} makes it play natively on ` +
-            'every client, at the cost of one encode now.'
+            (onlyByPreference
+              ? `The video plays as it is, but it is not in the preferred encoding. Re-encoding to ${outputName} ` +
+                'brings it into line, at the cost of one encode now.'
+              : `The current video stream cannot be direct played. Re-encoding to ${outputName} makes it play natively on ` +
+                'every client, at the cost of one encode now.')
         }
 
     return { strategy: 'transcode-video', actions: [action], plan: { videoTranscode } }

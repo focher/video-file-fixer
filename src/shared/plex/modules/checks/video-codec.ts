@@ -50,11 +50,11 @@ export const videoCodec: CheckModule = {
 
     if (tier === 'limited' && !(codec === 'hevc' && settings.allowHevc)) {
       const isHevc = codec === 'hevc' || codec === 'h265'
-      // HEVC, VP9 and AV1 play; they are only not preferred, and wanting a
-      // different encoding is the target-encoding check's business. The older
-      // MPEG families are not a preference — they are what the tier was for
-      // before — so they still ask for the re-encode.
-      const merelyLimited = isHevc || codec === 'vp9' || codec === 'av1'
+      // HEVC alone is demoted: with "Treat HEVC as compatible" off it was only
+      // ever a preference, and the target-encoding check owns that now. VP9,
+      // AV1 and the old MPEG families are not a preference — a remote client
+      // may not play them at all — so they still hold the file for a re-encode.
+      const merelyLimited = isHevc
       return {
         signals: merelyLimited ? undefined : { needsTranscode: true },
         findings: [

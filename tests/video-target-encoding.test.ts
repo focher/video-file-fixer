@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AppSettings, EncoderCapabilities } from '@shared/types.js'
 import { DEFAULT_SETTINGS, withDefaults } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
+import { complianceOf } from '@shared/intake/compliance.js'
 import { mainAudio, mp4, video } from './fixtures.js'
 
 const CPU_ONLY: EncoderCapabilities = {
@@ -55,8 +56,8 @@ describe('preferred video encoding', () => {
     expect(result.verdict).not.toBe('ok')
   })
 
-  it('no longer re-encodes HEVC, VP9 or AV1 merely because they are limited', () => {
-    for (const codec of ['hevc', 'vp9', 'av1']) {
+  it('no longer re-encodes HEVC merely because allowHevc is off', () => {
+    for (const codec of ['hevc']) {
       const result = analyzeFile(fileOf(codec, 'Main'), settings({ allowHevc: false }), undefined, NVENC)
       expect(codes(result)).toContain('video-codec-limited')
       expect(result.plan.requiresTranscode).toBe(false)
@@ -110,5 +111,48 @@ describe('the re-encode honours the preferred encoding', () => {
     const toHevc = analyzeFile(interlaced(), settings({ preferredVideoEncoding: 'hevc', transcodeVideoCodec: 'h264' }))
     expect(action(toHevc)?.label).toContain('HEVC')
     expect(action(toHevc)?.detail).not.toContain('H.264')
+  })
+})
+
+describe('what the limited tier still holds back', () => {
+  const only = (codec: string) =>
+    mp4([video({ language: 'eng', codec, profile: 'Main' }), mainAudio({ index: 1, language: 'eng' })])
+
+  it.each(['vp9', 'av1'])('does not let a %s arrival into the library', (codec) => {
+    const result = analyzeFile(only(codec), DEFAULT_SETTINGS, undefined, CPU_ONLY)
+    expect(complianceOf(result).ok).toBe(false)
+    expect(result.plan.requiresTranscode).toBe(true)
+  })
+
+  it.each(['mpeg4', 'mpeg2video'])('still signals a re-encode for %s', (codec) => {
+    expect(analyzeFile(only(codec), DEFAULT_SETTINGS).plan.requiresTranscode).toBe(true)
+  })
+
+  it('does not hold HEVC merely because it is not the preferred encoding', () => {
+    const result = analyzeFile(only('hevc'), settings({ allowHevc: false }), undefined, NVENC)
+    expect(result.plan.requiresTranscode).toBe(false)
+  })
+
+  it('says a preference-only re-encode is not for an unplayable stream', () => {
+    const r = analyzeFile(H264_FILE, settings({ preferredVideoEncoding: 'hevc' }), undefined, NVENC)
+    const detail = r.plan.actions.find((a) => /Re-encode/.test(a.label))?.detail ?? ''
+    expect(detail).not.toContain('cannot be direct played')
+    expect(detail).toContain('preferred encoding')
+  })
+
+  it('keeps the unplayable wording when something else demands the re-encode', () => {
+    const r = analyzeFile(only('vp9'), settings({ preferredVideoEncoding: 'h264' }), undefined, NVENC)
+    const detail = r.plan.actions.find((a) => /Re-encode/.test(a.label))?.detail ?? ''
+    expect(detail).toContain('cannot be direct played')
+  })
+})
+
+describe('settings defaults', () => {
+  it('leaves a fresh install on as-is', () => {
+    expect(withDefaults({}).preferredVideoEncoding).toBe('as-is')
+  })
+
+  it('keeps an explicit as-is when allowHevc is also false', () => {
+    expect(withDefaults({ allowHevc: false, preferredVideoEncoding: 'as-is' }).preferredVideoEncoding).toBe('as-is')
   })
 })
