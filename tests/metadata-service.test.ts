@@ -433,3 +433,76 @@ describe('when the transport itself fails', () => {
     expect(isProblem(full)).toBe(true)
   })
 })
+
+/*
+ * The report that prompted this: a Russian film in a folder named (1981)
+ * that themoviedb.org has under 2012. The year goes into the search as a
+ * filter, so the search came back empty and the log said "The Movie Database
+ * found nothing" — which reads as "that film is not in the database" when
+ * what happened was that the question had the wrong year in it.
+ */
+describe('a year the file name got wrong', () => {
+  const RUSSIAN = 'Со мною вот что происходит'
+
+  /** TMDB's own behaviour: a year that does not match filters everything out. */
+  function narrowing(found: unknown[]): MetadataNet & { asked: string[] } {
+    const asked: string[] = []
+    return {
+      asked,
+      fetch: async (request: HttpRequest): Promise<HttpReply> => {
+        asked.push(request.url)
+        const results = /[?&]year=/.test(request.url) ? [] : found
+        return { status: 200, text: JSON.stringify({ results }) }
+      }
+    }
+  }
+
+  const ONLY_TMDB: AppSettings = { ...EVERYTHING, metadataProviders: ['tmdb'] }
+  const FOUND = [{ id: 42, title: RUSSIAN, release_date: '2012-10-18', overview: 'Thirty-first of December.' }]
+
+  it('asks again without the year when the year found nothing', async () => {
+    const net = narrowing(FOUND)
+    const session = metadataSession(net, ONLY_TMDB)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: FILM, title: RUSSIAN, year: '1981' })
+    if (isProblem(answer)) throw new Error(answer.problem)
+
+    expect(answer.matches[0].id).toBe('42')
+    expect(net.asked).toHaveLength(2)
+    expect(net.asked.filter((url) => /[?&]year=/.test(url))).toHaveLength(1)
+  })
+
+  it('leaves the narrow search alone when it answered', async () => {
+    const net: MetadataNet & { asked: string[] } = {
+      asked: [],
+      fetch: async (request: HttpRequest): Promise<HttpReply> => {
+        net.asked.push(request.url)
+        return { status: 200, text: JSON.stringify(TMDB_SEARCH) }
+      }
+    }
+    const session = metadataSession(net, ONLY_TMDB)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: FILM, title: 'Solaris', year: '1972' })
+    if (isProblem(answer)) throw new Error(answer.problem)
+    expect(net.asked).toHaveLength(1)
+  })
+
+  it('does not ask twice when there was no year to drop', async () => {
+    // The second search is the first one over again, and the session serves
+    // it from the reply it already has rather than fetching it twice.
+    const net = narrowing([])
+    const session = metadataSession(net, ONLY_TMDB)
+
+    await session.lookUp({ kind: 'movie', filePath: FILM, title: RUSSIAN })
+    expect(net.asked).toHaveLength(1)
+  })
+
+  it('still says nothing was found when neither search found anything', async () => {
+    const net = narrowing([])
+    const session = metadataSession(net, ONLY_TMDB)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: FILM, title: RUSSIAN, year: '1981' })
+    expect(isProblem(answer)).toBe(true)
+    if (isProblem(answer)) expect(answer.problem).toContain('found nothing')
+  })
+})

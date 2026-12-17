@@ -84,8 +84,10 @@ export const metadataMissing: CheckModule = {
           // every file teaches people to stop reading the banner.
           remedy: 'none',
           title: 'This file does not say what it is',
+          // "It is missing", not "It has no": every phrase in the list carries
+          // its own article, so the other reading gave "It has no a year."
           detail:
-            `It has no ${list}. Plex keeps its own metadata, so nothing about playback changes — but ` +
+            `It is missing ${list}. Plex keeps its own metadata, so nothing about playback changes — but ` +
             'nothing else that opens this file has anything to go on. Edit metadata will look it up on ' +
             'themoviedb.org and write it in.'
         }

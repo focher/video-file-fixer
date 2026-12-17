@@ -64,6 +64,17 @@ describe('the metadata rule', () => {
     expect(codes(file({ title: 'Heat', date: '1995' }))).not.toContain('metadata-missing')
   })
 
+  it('reads as a sentence: every phrase in the list carries its own article', () => {
+    // It said "It has no a year." on a file whose only want was the year.
+    const named = file({ title: 'Heat', description: 'A crew, a detective, and a city.' })
+    const one = analyzeFile(named, on).findings.find((f) => f.code === 'metadata-missing')
+    expect(one?.detail).toContain('It is missing a year.')
+    expect(one?.detail).not.toMatch(/\bno a\b/)
+
+    const several = analyzeFile(file({}), on).findings.find((f) => f.code === 'metadata-missing')
+    expect(several?.detail).toContain('It is missing a title of its own, a year or a summary.')
+  })
+
   it('mentions the summary when something else is missing too', () => {
     const found = analyzeFile(file({ title: 'Heat' }), on).findings.find((f) => f.code === 'metadata-missing')
     expect(found?.detail).toContain('a summary')

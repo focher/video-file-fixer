@@ -13,7 +13,14 @@
  * the only one of these that works for somebody who runs no library manager.
  */
 
-import type { MetadataMatch, MetadataProvider, MetadataQuery, ServiceCredential } from './types.js'
+import type {
+  HttpRequest,
+  MetadataMatch,
+  MetadataProvider,
+  MetadataQuery,
+  ProviderProblem,
+  ServiceCredential
+} from './types.js'
 import { isProblem } from './types.js'
 import {
   detailsUrl,
@@ -54,6 +61,21 @@ function asMatch(match: TmdbMatch, kind: MetadataQuery['kind']): MetadataMatch {
   }
 }
 
+/** One search, with or without the year that narrows it. */
+function searchFor(
+  query: MetadataQuery,
+  credential: ServiceCredential,
+  year: string | undefined
+): HttpRequest | ProviderProblem {
+  const key = readCredential(credential.apiKey ?? '')
+  if (!key) return { problem: 'No TMDB key.', hint: 'Paste one under Metadata in Settings.', needsLogin: true }
+  if (!query.title) return { problem: 'Nothing to search TMDB for — no title could be read from the file name.' }
+  return {
+    url: searchUrl(key, query.kind, query.title, year),
+    headers: authHeader(key) ? { Authorization: authHeader(key)! } : undefined
+  }
+}
+
 export const tmdb: MetadataProvider = {
   id: TMDB_ID,
   name: 'The Movie Database',
@@ -64,14 +86,35 @@ export const tmdb: MetadataProvider = {
   matchesByPath: false,
 
   search(query, credential) {
-    const key = readCredential(credential.apiKey ?? '')
-    if (!key) return { problem: 'No TMDB key.', hint: 'Paste one under Metadata in Settings.', needsLogin: true }
-    if (!query.title) return { problem: 'Nothing to search TMDB for — no title could be read from the file name.' }
-    return {
-      url: searchUrl(key, query.kind, query.title, query.year),
-      headers: authHeader(key) ? { Authorization: authHeader(key)! } : undefined
-    }
+    return searchFor(query, credential, query.year)
   },
+
+  /**
+   * The same search again, without the year.
+   *
+   * The year narrows a TMDB search hard: asked for a title in a year that
+   * film was not released in, it answers with nothing at all, which arrives
+   * as "The Movie Database found nothing" — the one answer that reads as
+   * "this film is not in the database". A year read out of a folder name is
+   * exactly the thing that is wrong, so when the narrow search finds nothing
+   * the wide one is worth asking.
+   *
+   * Nothing is loosened by it. The year a search came back with is still
+   * weighed against the name's: a film found this way whose year disagrees is
+   * `check`, and is shown to somebody rather than written. The difference is
+   * between "nothing matched" and "this one matched but the year is wrong",
+   * and only the second one can be acted on.
+   *
+   * Asked when there was no year to drop, this is the first search again,
+   * byte for byte — the session serves it from what it already fetched.
+   */
+  also: [
+    {
+      id: 'tmdb-any-year',
+      request: (query, credential) => searchFor(query, credential, undefined),
+      read: (reply, query) => tmdb.readSearch(reply, query)
+    }
+  ],
 
   readSearch(reply, query) {
     if (reply.status === 401) {
