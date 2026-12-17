@@ -222,6 +222,88 @@ export function cleanCueText(raw: string): string {
 }
 
 /* ------------------------------------------------------------------ *
+ * Fitting text onto the screen
+ * ------------------------------------------------------------------ */
+
+/** The most lines a cue may show: a third line starts covering the picture. */
+export const MAX_LINES = 2
+/** Characters a line may hold before a viewer has to hunt along it for the end. */
+export const LINE_LIMIT = 42
+/**
+ * The same budget for full-width scripts, whose characters are about twice as
+ * wide as a Latin letter and so fill the screen in about half as many.
+ */
+export const WIDE_LINE_LIMIT = 16
+
+/** CJK ideographs, kana, Hangul and Thai: the scripts drawn a full cell wide. */
+const FULL_WIDTH = /[฀-๿ᄀ-ᇿ぀-ヿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ]/u
+/** A letter in any script; spaces, digits and punctuation say nothing about language. */
+const LETTER = /\p{L}/u
+/** Any tag at all: none of them occupy a pixel, so none of them count. */
+const TAG = /<[^>]*>/g
+
+/** How many characters of the text land on screen, with the markup left out. */
+function visibleLength(text: string): number {
+  return [...text.replace(TAG, '')].length
+}
+
+/**
+ * The line budget for a piece of text.
+ *
+ * Decided by the majority of the letters rather than by all of them, because
+ * real dialogue mixes scripts: a Japanese line that names Michael in katakana,
+ * or quotes a brand in Latin letters, is still a Japanese line and still needs
+ * the short budget. Counting only letters keeps the spaces, digits and
+ * punctuation — which every script shares — from tipping the vote.
+ */
+export function lineLimitFor(text: string): number {
+  let wide = 0
+  let letters = 0
+  for (const char of text.replace(TAG, '')) {
+    if (!LETTER.test(char)) continue
+    letters++
+    if (FULL_WIDTH.test(char)) wide++
+  }
+  return wide * 2 > letters ? WIDE_LINE_LIMIT : LINE_LIMIT
+}
+
+/**
+ * Lay text onto at most two lines of at most `limit` characters, or say it
+ * cannot be done.
+ *
+ * Text that already fits is left exactly as the author wrote it, hard breaks
+ * and the two-speaker dashes included — re-flowing a line someone broke on
+ * purpose would only be changing it. Anything else is flattened and broken at
+ * the space that leaves the two lines most nearly even, because a short line
+ * stacked on a long one reads as a stutter, where two similar ones read as one
+ * thought. It breaks only at a space: a word split down the middle is worse
+ * than a cue that is refused and handed to something that can cut it in time.
+ */
+export function wrapCueText(text: string, limit: number): string | undefined {
+  const lines = text.split('\n')
+  if (lines.length <= MAX_LINES && lines.every((line) => visibleLength(line) <= limit)) return text
+
+  const flat = lines.join(' ').replace(/ {2,}/g, ' ').trim()
+  if (visibleLength(flat) <= limit) return flat
+
+  let best: string | undefined
+  let bestGap = Infinity
+  for (let at = flat.indexOf(' '); at >= 0; at = flat.indexOf(' ', at + 1)) {
+    const first = flat.slice(0, at)
+    const second = flat.slice(at + 1)
+    const firstLength = visibleLength(first)
+    const secondLength = visibleLength(second)
+    if (firstLength > limit || secondLength > limit) continue
+    const gap = Math.abs(firstLength - secondLength)
+    if (gap < bestGap) {
+      bestGap = gap
+      best = `${first}\n${second}`
+    }
+  }
+  return best
+}
+
+/* ------------------------------------------------------------------ *
  * Parsing
  * ------------------------------------------------------------------ */
 
