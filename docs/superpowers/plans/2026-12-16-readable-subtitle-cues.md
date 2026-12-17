@@ -392,9 +392,8 @@ git commit -m "Divide a split cue's span across its pieces by how much there is 
 ### Task 4: Running it where cues are produced
 
 **Files:**
-- Modify: `src/shared/subtitles/service.ts` — `fetchSubtitle` return (`:341`), `transcribe` returns (both branches, around `:870`), `translate` return (`:1193`)
-- Modify: `src/shared/subtitles/cues.ts` — nothing; import only
-- Test: `tests/subtitle-readability.test.ts`
+- Modify: `src/shared/subtitles/service.ts` — the `./cues.js` import (`:46`), `fetchSubtitle` return (`:341`), `transcribe` returns (both branches, around `:870`), `translate` return (`:1193`)
+- Test: `tests/subtitle-readability.test.ts` (append a `describe` block)
 
 **Interfaces:**
 - Consumes: `splitLongCues` (Task 3).
