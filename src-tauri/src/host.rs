@@ -81,10 +81,12 @@ pub struct Entry {
 
 /// The most `host_read_range` will read in one call.
 ///
-/// The box walk asks for sixteen bytes at a time and a header for a few
-/// kilobytes; the length is a number from the caller, and a buffer is
-/// allocated for it before anything is read.
-const LONGEST_READ: u32 = 64 * 1024 * 1024;
+/// The length is a number from the caller and a buffer is allocated for it
+/// before anything is read, so there has to be a ceiling. It is not a budget
+/// for headers: a long film's `moov` carries a sample table per track and
+/// real ones have been seen past a hundred megabytes, which the old
+/// sixty-four was refusing on files that were nothing but large.
+const LONGEST_READ: u32 = 256 * 1024 * 1024;
 
 /// Whether `command` is one of the binaries this app runs.
 ///
@@ -366,8 +368,17 @@ pub async fn host_list(directory: String) -> Result<Vec<Entry>, String> {
 }
 
 /// Bytes `[offset, offset + length)`, for walking an MP4's box chain.
+///
+/// Answered as raw bytes rather than as JSON. Serialised, every byte becomes
+/// a decimal number and a comma, so a header of any size arrived as a string
+/// several times its length that the webview then had to parse a number at a
+/// time. `Response` hands the same bytes over as an `ArrayBuffer`.
 #[tauri::command]
-pub async fn host_read_range(path: String, offset: u64, length: u32) -> Result<Vec<u8>, String> {
+pub async fn host_read_range(
+    path: String,
+    offset: u64,
+    length: u32,
+) -> Result<tauri::ipc::Response, String> {
     use tokio::io::AsyncSeekExt;
 
     if length > LONGEST_READ {
@@ -391,7 +402,7 @@ pub async fn host_read_range(path: String, offset: u64, length: u32) -> Result<V
         }
     }
     buffer.truncate(filled);
-    Ok(buffer)
+    Ok(tauri::ipc::Response::new(buffer))
 }
 
 fn is_media(path: &Path, extensions: &[String]) -> bool {

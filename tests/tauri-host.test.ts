@@ -59,8 +59,12 @@ beforeEach(() => {
 })
 
 describe('reading through Rust', () => {
-  it('asks for a byte range and hands back bytes, not numbers', async () => {
-    invokeResult = [0, 0, 0, 24, 109, 111, 111, 118]
+  it('asks for a byte range and hands back the raw bytes Rust answered with', async () => {
+    // Rust answers this one as a raw body, which arrives as an `ArrayBuffer`.
+    // It used to come back as JSON — a decimal number and a comma per byte —
+    // which was fine for a sixteen-byte box header and ruinous for an MP4
+    // header, the one read here that is measured in megabytes.
+    invokeResult = Uint8Array.from([0, 0, 0, 24, 109, 111, 111, 118]).buffer
     const bytes = await tauriHost('darwin').readRange('/m/Alien.mp4', 0, 8)
 
     expect(invoked[0]).toEqual({
@@ -68,6 +72,12 @@ describe('reading through Rust', () => {
       args: { path: '/m/Alien.mp4', offset: 0, length: 8 }
     })
     expect(bytes).toBeInstanceOf(Uint8Array)
+    expect([...bytes]).toEqual([0, 0, 0, 24, 109, 111, 111, 118])
+  })
+
+  it('still reads an older Rust side that answers the same command as numbers', async () => {
+    invokeResult = [0, 0, 0, 24, 109, 111, 111, 118]
+    const bytes = await tauriHost('darwin').readRange('/m/Alien.mp4', 0, 8)
     expect([...bytes]).toEqual([0, 0, 0, 24, 109, 111, 111, 118])
   })
 

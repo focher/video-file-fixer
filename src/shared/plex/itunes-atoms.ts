@@ -303,17 +303,31 @@ function nameOfEntry(bytes: Uint8Array, entry: Box): string | undefined {
 
 /** The three tags a header already carries. */
 export function readTagsFromMoov(moov: Uint8Array): FreeformTags {
-  const found: FreeformTags = {}
   const udta = find(moov, moov.length > 8 ? 8 : 0, moov.length, 'udta')
-  if (!udta) return found
-  const meta = find(moov, childrenOf(moov, udta), udta.start + udta.size, 'meta')
+  if (!udta) return {}
+  return readTagsFromUdta(moov.subarray(udta.start, udta.start + udta.size))
+}
+
+/**
+ * The same three, from `udta` alone.
+ *
+ * Separate because everything these tags live in is inside `udta`, and the
+ * rest of `moov` is the sample tables — tens of megabytes on a long film,
+ * none of it saying anything about the cast. A caller that can read one box
+ * out of a file reads that one.
+ */
+export function readTagsFromUdta(udta: Uint8Array): FreeformTags {
+  const found: FreeformTags = {}
+  const outer = boxesIn(udta, 0, udta.length)[0]
+  if (!outer || outer.type !== 'udta') return found
+  const meta = find(udta, childrenOf(udta, outer), outer.start + outer.size, 'meta')
   if (!meta) return found
-  const ilst = find(moov, childrenOf(moov, meta), meta.start + meta.size, 'ilst')
+  const ilst = find(udta, childrenOf(udta, meta), meta.start + meta.size, 'ilst')
   if (!ilst) return found
 
-  for (const entry of boxesIn(moov, childrenOf(moov, ilst), ilst.start + ilst.size)) {
-    const name = nameOfEntry(moov, entry)
-    const value = readDataBox(moov, entry.start + entry.header, entry.start + entry.size)
+  for (const entry of boxesIn(udta, childrenOf(udta, ilst), ilst.start + ilst.size)) {
+    const name = nameOfEntry(udta, entry)
+    const value = readDataBox(udta, entry.start + entry.header, entry.start + entry.size)
     if (value === undefined) continue
     if (name === ATOMS.seriesDescription.type) found.seriesDescription = value
     else if (name === ATOMS.rating.type) found.rating = value
@@ -494,42 +508,59 @@ function rebuildAround(
  * Getting it into the file
  * ------------------------------------------------------------------ */
 
-interface TopLevelBox {
+interface FileBox {
   type: string
   start: number
   size: number
+  /** Eight bytes, or sixteen where the size needed a 64-bit field. */
+  header: number
 }
 
 /**
- * Walk the top level of the file, reading only each box's header.
+ * Walk one level of boxes in the file, reading only each box's header.
  *
  * A box says how long it is, so finding `moov` costs one sixteen-byte read
  * per box rather than a read of the file. It matters because `moov` is at the
  * front of a file this app wrote and at the back of one `mp4tags` has
  * touched, and the walk has to be as cheap in the second case as the first.
+ *
+ * `start` and `end` bound the level: the whole file for the top level, a
+ * container's children for anything inside it.
  */
+async function boxesBetween(
+  path: string,
+  host: Pick<RepairHost, 'readRange'>,
+  start: number,
+  end: number
+): Promise<FileBox[]> {
+  const found: FileBox[] = []
+  let at = start
+  while (at + 8 <= end && found.length < 64) {
+    const header = await host.readRange(path, at, 16)
+    if (header.length < 8) break
+    let size = u32(header, 0)
+    let headerSize = 8
+    if (size === 1) {
+      if (header.length < 16 || u32(header, 8) !== 0) break
+      size = u32(header, 12)
+      headerSize = 16
+    } else if (size === 0) {
+      size = end - at
+    }
+    if (size < headerSize || at + size > end) break
+    found.push({ type: fromBytes.decode(header.subarray(4, 8)), start: at, size, header: headerSize })
+    at += size
+  }
+  return found
+}
+
+/** The top level of the file, which is where `moov` sits. */
 async function topLevelBoxes(
   path: string,
   host: Pick<RepairHost, 'readRange'>,
   fileSize: number
-): Promise<TopLevelBox[]> {
-  const found: TopLevelBox[] = []
-  let at = 0
-  while (at + 8 <= fileSize && found.length < 64) {
-    const header = await host.readRange(path, at, 16)
-    if (header.length < 8) break
-    let size = u32(header, 0)
-    if (size === 1) {
-      if (header.length < 16 || u32(header, 8) !== 0) break
-      size = u32(header, 12)
-    } else if (size === 0) {
-      size = fileSize - at
-    }
-    if (size < 8 || at + size > fileSize) break
-    found.push({ type: fromBytes.decode(header.subarray(4, 8)), start: at, size })
-    at += size
-  }
-  return found
+): Promise<FileBox[]> {
+  return boxesBetween(path, host, 0, fileSize)
 }
 
 export interface TagWrite {
@@ -689,7 +720,15 @@ export async function writeFreeformTags(
   return writeHeader(path, { tags }, host)
 }
 
-/** The three tags this file already carries, for showing what is there. */
+/**
+ * The three tags this file already carries, for showing what is there.
+ *
+ * `udta` is read, never the whole header. Every scan of the library runs this
+ * on every MP4 it finds, and a two-hour film's `moov` is mostly sample
+ * tables: real ones run past a hundred megabytes, which is a refusal from the
+ * other side of the bridge and was a file the editor showed as untagged.
+ * Walking `moov`'s children costs one sixteen-byte read each instead.
+ */
 export async function readFreeformTags(
   path: string,
   host: Pick<RepairHost, 'stat' | 'readRange'>
@@ -699,8 +738,11 @@ export async function readFreeformTags(
   const boxes = await topLevelBoxes(path, host, stat.sizeBytes)
   const moovBox = boxes.find((one) => one.type === 'moov')
   if (!moovBox) return {}
-  const moov = await host.readRange(path, moovBox.start, moovBox.size)
-  return moov.length === moovBox.size ? readTagsFromMoov(moov) : {}
+  const children = await boxesBetween(path, host, moovBox.start + moovBox.header, moovBox.start + moovBox.size)
+  const udtaBox = children.find((one) => one.type === 'udta')
+  if (!udtaBox) return {}
+  const udta = await host.readRange(path, udtaBox.start, udtaBox.size)
+  return udta.length === udtaBox.size ? readTagsFromUdta(udta) : {}
 }
 
 /* ------------------------------------------------------------------ *

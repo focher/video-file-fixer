@@ -61,6 +61,17 @@ function startRouting(): Promise<void> {
 }
 
 /**
+ * A read's answer, whichever shape it arrives in.
+ *
+ * A raw command body comes over as an `ArrayBuffer`. An older Rust side
+ * answering the same command as JSON gives an array of numbers, and a
+ * mismatched pair of halves is worth a byte array rather than a crash.
+ */
+function asBytes(body: ArrayBuffer | number[]): Uint8Array {
+  return body instanceof ArrayBuffer ? new Uint8Array(body) : Uint8Array.from(body)
+}
+
+/**
  * This machine, reached through Rust.
  *
  * Which binaries may be run is decided on the other side, from the settings it
@@ -144,9 +155,12 @@ export function tauriHost(platform: string): RepairHost {
     list: (directory: string): Promise<HostEntry[]> => invoke('host_list', { directory }),
 
     readRange: async (path: string, offset: number, length: number): Promise<Uint8Array> =>
-      // Tauri hands a byte array back as numbers; the box walk reads sixteen
-      // bytes at a time, so there is nothing here worth a faster encoding.
-      Uint8Array.from(await invoke<number[]>('host_read_range', { path, offset, length })),
+      // Rust answers this one as raw bytes, which arrive as an `ArrayBuffer`.
+      // Most reads here are a sixteen-byte box header, but an MP4 header is
+      // read whole, and a long film's runs to tens of megabytes: as JSON that
+      // is a string of decimal numbers several times the size of the bytes
+      // themselves, parsed one number at a time.
+      asBytes(await invoke<ArrayBuffer | number[]>('host_read_range', { path, offset, length })),
 
     writeFile: (path: string, bytes: Uint8Array): Promise<void> =>
       invoke('host_write_file', { path, bytes: [...bytes] }),

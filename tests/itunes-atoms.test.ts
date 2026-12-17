@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { RepairHost } from '@shared/host.js'
 import { localHost } from './node-host.js'
 import {
   boxesIn,
@@ -29,6 +30,7 @@ import {
   moovWithTags,
   readFreeformTags,
   readTagsFromMoov,
+  readTagsFromUdta,
   undoHeaderWrite,
   writeFreeformTags,
   writeHeader
@@ -456,5 +458,95 @@ describe.skipIf(!hasFfmpeg)('undoing a header write', () => {
   it('offers nothing to undo when it wrote nothing', async () => {
     const path = await film()
     expect((await writeHeader(path, { tags: {} }, localHost())).undo).toBeUndefined()
+  })
+})
+
+/*
+ * A long film's `moov` is mostly sample tables, and nothing in a sample table
+ * says anything about the cast. Three real files in a library had headers of
+ * eighty to a hundred and fifteen megabytes — past what the bridge carries in
+ * one call — and the scan reported every one of them as carrying no tags at
+ * all, because the read that was supposed to find them was refused.
+ */
+describe('reading the tags out of a header too big to read at once', () => {
+  /** The cap the Rust side applies, which is what the old read ran into. */
+  const LONGEST_READ = 256 * 1024 * 1024
+  /** A sample table far larger than anything worth carrying over the bridge. */
+  const TRAK = 300_000_000
+
+  /** A box header: eight bytes saying how long it is and what it is. */
+  function header(type: string, size: number): Uint8Array {
+    const bytes = new Uint8Array(8)
+    new DataView(bytes.buffer).setUint32(0, size)
+    bytes.set(new TextEncoder().encode(type), 4)
+    return bytes
+  }
+
+  /**
+   * A file far too big to hold, with only its box headers and `udta` real.
+   *
+   * Everything between them reads as zeros and is never asked for, which is
+   * the whole claim: a reader that walks the chain never touches the film.
+   */
+  function sparseHost(
+    blobs: { at: number; bytes: Uint8Array }[],
+    sizeBytes: number,
+    reads: number[]
+  ): Pick<RepairHost, 'stat' | 'readRange'> {
+    return {
+      stat: async () => ({ sizeBytes, isDirectory: false }),
+      readRange: async (_path: string, offset: number, length: number) => {
+        reads.push(length)
+        if (length > LONGEST_READ) {
+          throw new Error(`${length} bytes is more than Video File Fixer reads from a file at once`)
+        }
+        const out = new Uint8Array(Math.max(0, Math.min(length, sizeBytes - offset)))
+        for (const blob of blobs) {
+          for (let i = 0; i < out.length; i += 1) {
+            const at = offset + i - blob.at
+            if (at >= 0 && at < blob.bytes.length) out[i] = blob.bytes[at]
+          }
+        }
+        return out
+      }
+    } as Pick<RepairHost, 'stat' | 'readRange'>
+  }
+
+  const tags = { seriesDescription: 'A quiet year', rating: 'mpaa|PG-13|300|' }
+  const moov = moovWithTags(header('moov', 8), tags)!
+  const udtaBox = boxesIn(moov, 8, moov.length).find((one) => one.type === 'udta')!
+  const udta = moov.subarray(udtaBox.start, udtaBox.start + udtaBox.size)
+
+  const MOOV_AT = 16
+  const TRAK_AT = MOOV_AT + 8
+  const UDTA_AT = TRAK_AT + TRAK
+  const SIZE = UDTA_AT + udta.length
+  const blobs = [
+    { at: 0, bytes: header('ftyp', 16) },
+    { at: MOOV_AT, bytes: header('moov', 8 + TRAK + udta.length) },
+    { at: TRAK_AT, bytes: header('trak', TRAK) },
+    { at: UDTA_AT, bytes: udta }
+  ]
+
+  it('finds them without reading the sample tables', async () => {
+    const reads: number[] = []
+    expect(await readFreeformTags('/m/long.m4v', sparseHost(blobs, SIZE, reads))).toEqual(tags)
+    // Sixteen-byte headers down to `udta`, then `udta` itself — and the
+    // largest of those is still smaller than a single still from the film.
+    expect(Math.max(...reads)).toBe(udta.length)
+    expect(udta.length).toBeLessThan(64 * 1024)
+  })
+
+  it('says a file has no tags rather than throwing when the header is unreadable', async () => {
+    // Only `moov`'s own header is real here, so the walk inside it finds
+    // nothing it can use.
+    const reads: number[] = []
+    const headerOnly = [blobs[0], { at: MOOV_AT, bytes: header('moov', 8 + TRAK) }]
+    expect(await readFreeformTags('/m/long.m4v', sparseHost(headerOnly, MOOV_AT + 8 + TRAK, reads))).toEqual({})
+  })
+
+  it('reads the same tags from `udta` alone as from the header around it', () => {
+    expect(readTagsFromUdta(udta)).toEqual(readTagsFromMoov(moov))
+    expect(readTagsFromUdta(udta)).toEqual(tags)
   })
 })
