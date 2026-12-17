@@ -34,6 +34,35 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.3',
+    headline: 'Generated subtitles arrive two readable lines at a time.',
+    changes: [
+      {
+        title: 'Long subtitles are broken into cues you can read',
+        body:
+          'Whisper transcribes in windows of up to thirty seconds and writes one subtitle per window, so a run ' +
+          'of dialogue could arrive as a single wall of four or five sentences. Every subtitle this app produces ' +
+          'is now cut into pieces of at most two lines, broken at sentence ends first and clause boundaries ' +
+          'second, never in the middle of a word. The time the engine gave the whole is shared out across the ' +
+          'pieces by how much there is to read, and each piece stays on screen long enough to read it.'
+      },
+      {
+        title: 'Downloaded and translated subtitles get the same treatment',
+        body:
+          'The same pass runs on a subtitle fetched from a service and on one a model translated, because a long ' +
+          'cue reads the same way whoever wrote it. A subtitle that already fits is left exactly as it is, down ' +
+          'to the line breaks its author chose, so a well-made download is never rewritten.'
+      },
+      {
+        title: 'Japanese, Chinese and Korean subtitles are laid out properly',
+        body:
+          'Full-width scripts get a shorter line, because their characters are about twice as wide, and they are ' +
+          'broken between characters rather than at spaces they do not use. Punctuation is never left stranded ' +
+          'at the start of a line.'
+      }
+    ]
+  },
+  {
     version: '0.8.2',
     headline:
       'Writing a subtitle into an HEVC film works, and no longer moves the index to the back of the file.',
