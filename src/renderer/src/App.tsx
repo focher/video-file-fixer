@@ -569,6 +569,11 @@ export default function App(): React.JSX.Element {
   const clearLibrary = useCallback(async () => {
     setLibrary(new Map())
     setSelected(new Set())
+    // The panel is the one piece of this screen that outlives its row on
+    // purpose — `openResult` holds a `lastOpen` ref so a refresh does not
+    // flicker it shut. Emptying the list is not that case, and without this
+    // the panel stayed open against a file the app had just forgotten.
+    setOpenPath(undefined)
     setStatus(undefined)
     setFacets(new Set())
     setQuery('')
@@ -1194,7 +1199,11 @@ export default function App(): React.JSX.Element {
    */
   const lastOpen = useRef<AnalysisResult>(undefined)
   const openResult = useMemo(() => {
-    if (!openPath) {
+    // No files at all is the one case the `lastOpen` ref below must not
+    // survive: a filter that hides the open row still has a real file behind
+    // it to show, an empty library does not. Keyed on the library rather than
+    // on the filtered results for exactly that reason.
+    if (!openPath || library.size === 0) {
       lastOpen.current = undefined
       return undefined
     }
@@ -1202,7 +1211,7 @@ export default function App(): React.JSX.Element {
     if (found) lastOpen.current = found
     else if (lastOpen.current?.file.path !== openPath) lastOpen.current = undefined
     return found ?? lastOpen.current
-  }, [openPath, resultsByPath])
+  }, [openPath, resultsByPath, library])
 
   // The search narrows first, so the chips count what the search left.
   const searched = useMemo(
