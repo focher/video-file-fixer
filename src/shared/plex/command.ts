@@ -803,6 +803,27 @@ export function buildSubtitleMuxCommand(options: SubtitleMuxOptions): string[] {
     ordinal++
   }
 
+  /*
+   * The same two the repair command learned, and for the same reasons.
+   *
+   * `-f`, because ffmpeg otherwise picks the muxer from the extension and
+   * `.m4v` selects `ipod` — "iPod H.264 MP4" — which has no codec tag for
+   * HEVC and refuses to write the header at all:
+   *
+   *   [ipod] Could not find tag for codec hevc in stream #0
+   *
+   * That is most of a modern library, and every one of those films could be
+   * transcribed and then not written. `.m4v` is an ordinary MP4 container, so
+   * naming the mp4 muxer is both correct and what the file already was.
+   *
+   * `+faststart`, because a copy into MP4 writes the index at the end by
+   * default — so adding a subtitle to a film whose index was at the front
+   * moved it to the back, and a track written to help a remote client came at
+   * the cost of the thing that lets a remote client start playing at all.
+   */
+  if (container === 'mp4') args.push('-movflags', '+faststart')
+  args.push('-f', container === 'mp4' ? 'mp4' : 'matroska')
+
   args.push(options.outputPath)
   return args
 }

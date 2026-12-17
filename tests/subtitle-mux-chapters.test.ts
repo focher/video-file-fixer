@@ -16,8 +16,19 @@
  * written, so the output is an empty file and the film is left alone — which
  * is the one good thing about it.
  *
- * Real binaries, because the whole claim is about what ffmpeg does with a
- * real chapter track. A stub would have agreed with whatever this file said.
+ * The same function went on to be reported twice more, and the other two are
+ * here too because they are the same mistake: it was written without the
+ * lessons the repair command had already paid for.
+ *
+ *  - ffmpeg picks its muxer from the extension unless told otherwise, and
+ *    `.m4v` selects `ipod`, which has no codec tag for HEVC. Every HEVC film
+ *    could be transcribed and then not written.
+ *  - a copy into MP4 writes the index at the end by default, so adding a
+ *    subtitle to a faststart film moved its index to the back — a track added
+ *    to help a remote client, at the cost of what lets one start playing.
+ *
+ * Real binaries throughout, because every claim here is about what ffmpeg
+ * actually does. A stub would have agreed with whatever this file said.
  */
 
 import { execFile } from 'node:child_process'
@@ -28,6 +39,8 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildSubtitleMuxCommand } from '@shared/plex/command.js'
+import { probeFile } from '@shared/plex/probe.js'
+import { localHost } from './node-host.js'
 
 const run = promisify(execFile)
 
@@ -159,5 +172,84 @@ describe.runIf(enabled)('a film with chapters', () => {
     })
     await run(FFMPEG!, ['-hide_banner', '-loglevel', 'error', '-y', ...args])
     expect((await streams(output)).filter((one) => one.codec_type === 'subtitle')).toHaveLength(1)
+  })
+})
+
+describe.runIf(enabled)('a film the ipod muxer will not take', () => {
+  /** HEVC in an `.m4v`, which is most of a modern library. */
+  async function hevc(name: string): Promise<string> {
+    const path = join(dir, name)
+    await run(FFMPEG!, [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=24:duration=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+      '-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1',
+      '-c:a', 'aac', '-movflags', '+faststart', '-f', 'mp4', '-y', path
+    ])
+    return path
+  }
+
+  it('takes a subtitle rather than refusing the codec', async () => {
+    const film = await hevc('hevc.m4v')
+    const output = join(dir, 'hevc-out.m4v')
+    await run(FFMPEG!, [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      ...buildSubtitleMuxCommand({
+        mediaPath: film,
+        outputPath: output,
+        container: 'mp4',
+        subtitleCount: 0,
+        tracks: [{ subtitlePath: await srt('hevc.srt'), language: 'eng' }]
+      })
+    ])
+
+    const written = await streams(output)
+    expect(written.find((one) => one.codec_type === 'video')?.codec_name).toBe('hevc')
+    expect(written.filter((one) => one.codec_type === 'subtitle')).toHaveLength(1)
+  })
+
+  it('names the muxer rather than letting the extension choose it', () => {
+    const args = buildSubtitleMuxCommand({
+      mediaPath: '/films/Heat.m4v',
+      outputPath: '/films/.Heat.working.m4v',
+      container: 'mp4',
+      subtitleCount: 0,
+      tracks: [{ subtitlePath: '/tmp/a.srt', language: 'eng' }]
+    })
+    expect(args[args.indexOf('-f') + 1]).toBe('mp4')
+    expect(args.at(-1)).toBe('/films/.Heat.working.m4v')
+  })
+
+  it('leaves the index where it found it, at the front', async () => {
+    const film = await hevc('keeps-index.m4v')
+    expect((await probeFile(film, { ffprobePath: FFPROBE!, host: localHost() })).faststart).toBe(true)
+
+    const output = join(dir, 'keeps-index-out.m4v')
+    await run(FFMPEG!, [
+      '-hide_banner', '-loglevel', 'error', '-y',
+      ...buildSubtitleMuxCommand({
+        mediaPath: film,
+        outputPath: output,
+        container: 'mp4',
+        subtitleCount: 0,
+        tracks: [{ subtitlePath: await srt('keeps-index.srt'), language: 'eng' }]
+      })
+    ])
+
+    // A subtitle is added to help a remote client. Moving the index to the
+    // back to do it would cost that client more than the subtitle gains it.
+    expect((await probeFile(output, { ffprobePath: FFPROBE!, host: localHost() })).faststart).toBe(true)
+  })
+
+  it('asks for Matroska by name too, and for no faststart there', () => {
+    const args = buildSubtitleMuxCommand({
+      mediaPath: '/films/Heat.mkv',
+      outputPath: '/films/.Heat.working.mkv',
+      container: 'mkv',
+      subtitleCount: 0,
+      tracks: [{ subtitlePath: '/tmp/a.srt', language: 'eng' }]
+    })
+    expect(args[args.indexOf('-f') + 1]).toBe('matroska')
+    expect(args).not.toContain('-movflags')
   })
 })
