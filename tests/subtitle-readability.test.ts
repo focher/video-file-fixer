@@ -179,4 +179,22 @@ describe('cutting a long cue', () => {
     expect(pieces[0].endsWith('</font>')).toBe(true)
     expect(pieces[1].startsWith('<font color="red">')).toBe(true)
   })
+
+  it('emits a word longer than two whole lines as one overflowing piece', () => {
+    const huge = 'a'.repeat(100)
+    expect(cutText(huge, 42)).toEqual([huge])
+  })
+})
+
+describe('a word too long for its line', () => {
+  it('is refused rather than broken down the middle', () => {
+    const word = 'Donaudampfschiffahrtselektrizitaetenhauptbetriebswerkbauunterbeamtengesellschaft'
+    expect(wrapCueText(word, 42)).toBeUndefined()
+    expect(cutText(word, 42)).toEqual([word])
+  })
+
+  it('still breaks a script written without spaces at a character', () => {
+    expect(wrapCueText('彼にもう終わりだと言ったが、彼は信じなかった', 16)).toBeDefined()
+    expect(wrapCueText('a'.repeat(50) + ' bb', 42)).toBeUndefined()
+  })
 })

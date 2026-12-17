@@ -284,13 +284,13 @@ export function lineLimitFor(text: string): number {
  * thought. It breaks only at a space: a word split down the middle is worse
  * than a cue that is refused and handed to something that can cut it in time.
  *
- * The exception is text with no whitespace at all. Japanese, Chinese and Thai
- * are not written with spaces between words, so there is no space to break at
- * and a break between any two characters is where those scripts are subtitled
- * anyway. The condition is the absence of whitespace, not the absence of a
- * usable space: text that has spaces but no space that fits is a spaced script
- * with a word too long for the line, and cutting that word down the middle
- * would be exactly the harm the rule above exists to prevent.
+ * The exception is a script written without spaces. Japanese, Chinese and Thai
+ * have no space to break at, and a break between any two characters is where
+ * those scripts are subtitled anyway. The condition is the script, not merely
+ * the absence of whitespace: a Latin run with no space in it is one word, too
+ * long for the line, and cutting it down the middle would be exactly the harm
+ * the rule above exists to prevent. Likewise text that has spaces but no space
+ * that fits is a spaced script with a word too long for the line.
  */
 export function wrapCueText(text: string, limit: number): string | undefined {
   const lines = text.split('\n')
@@ -299,7 +299,7 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   // Whether the script uses spaces is a fact about what the author wrote, so it
   // is read before the lines are joined: joining with a space would otherwise
   // make every hard-broken Japanese cue look like it had one.
-  const spaceless = !/\s/.test(text.replace(/\n/g, ''))
+  const spaceless = !/\s/.test(text.replace(/\n/g, '')) && lineLimitFor(text) === WIDE_LINE_LIMIT
   const flat = spaceless ? lines.join('') : lines.join(' ').replace(/ {2,}/g, ' ').trim()
   if (visibleLength(flat) <= limit) return flat
 
@@ -362,7 +362,13 @@ const WIDE_MARKS = '。！？、；：'
 const CLOSERS = ')\\]}"”’»」』）'
 const TRAILING_TAGS = /(?:<[^>]*>)+$/
 const TRAILING_CLOSERS = new RegExp(`[${CLOSERS}]+$`)
-/** Words whose full stop is part of the word: a cut after one would strand a title from its name. */
+/**
+ * Words whose full stop is part of the word: a cut after one would strand a
+ * title from its name. A list rather than "any short capitalised word" because
+ * that rule also swallows "No." and "Go.", which are whole sentences, and a cut
+ * missed at an unlisted abbreviation costs far less than a wrong one at a real
+ * sentence end.
+ */
 const ABBREVIATIONS = new Set(['mr.', 'mrs.', 'ms.', 'dr.', 'prof.', 'sr.', 'jr.', 'st.', 'mt.', 'vs.', 'capt.', 'col.', 'gen.', 'gov.', 'lt.', 'sgt.'])
 const STYLE_TAG = /^<(\/?)(i|b|u|font)\b[^>]*>$/i
 
