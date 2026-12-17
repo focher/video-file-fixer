@@ -34,6 +34,28 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.4',
+    headline: 'Two fixes: tracks are named for what they are, and clearing the list closes the panel.',
+    changes: [
+      {
+        title: 'A track this app writes is named for its language, not for this app',
+        body:
+          'A subtitle track added by transcribing or translating was called "English (Video File Fixer)". A track ' +
+          'name is read by somebody choosing a subtitle in Plex, and what belongs there is what the track is — so ' +
+          'it is now just "English". The same correction was made to the companion audio track a while ago, for ' +
+          'the same reason; the subtitle path was written later and never got it.'
+      },
+      {
+        title: 'Clearing the list closes the details panel',
+        body:
+          'With a file open, clearing the list left the panel on screen showing a file the app had just ' +
+          'forgotten — and because the empty list no longer fills the width, the panel slid across to where the ' +
+          'list had been. The panel now closes with the list. A panel still survives a refresh or a filter that ' +
+          'hides its row, which is what it was built to do.'
+      }
+    ]
+  },
+  {
     version: '0.8.3',
     headline: 'Generated subtitles arrive two readable lines at a time.',
     changes: [
