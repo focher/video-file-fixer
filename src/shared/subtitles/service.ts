@@ -43,7 +43,7 @@ import {
   WHISPER_BINARY_NAMES,
   type UploadRequest
 } from './asr.js'
-import { decodeSubtitleBytes, formatSrt, parseCues, type Cue } from './cues.js'
+import { decodeSubtitleBytes, formatSrt, parseCues, splitLongCues, type Cue } from './cues.js'
 import { movieHash } from './hash.js'
 import { chatRequest, llmEngine, modelsRequest, readChat, readModels, type LlmModel, type LlmTarget } from './llm.js'
 import { BAZARR_ID, providerById, type SubtitleProvider } from './providers/index.js'
@@ -338,7 +338,8 @@ export async function fetchSubtitle(
     }
   }
 
-  return { cues: parsed.cues, text }
+  // The cues are split; the text stays what came off the wire.
+  return { cues: splitLongCues(parsed.cues), text }
 }
 
 /* ------------------------------------------------------------------ *
@@ -865,11 +866,15 @@ export async function transcribe(
   }
 
   try {
-    if (engine === 'whisper-local') {
-      const outcome = await transcribeLocally(shop, result, track.index, produced, options, written, report)
-      return outcome
-    }
-    return await transcribeRemotely(shop, result, track.index, spoken, produced, options, written, report)
+    const outcome =
+      engine === 'whisper-local'
+        ? await transcribeLocally(shop, result, track.index, produced, options, written, report)
+        : await transcribeRemotely(shop, result, track.index, spoken, produced, options, written, report)
+    if ('problem' in outcome) return outcome
+    // Whisper hands back a cue per breath of speech, which can be five
+    // sentences long. The split is here and not in the two engine functions so
+    // the local and the hosted engine cannot come to disagree about it.
+    return { ...outcome, cues: splitLongCues(outcome.cues) }
   } finally {
     await tidy()
   }
@@ -1186,7 +1191,7 @@ export async function translate(
 
   const untranslated = cues.map((_, index) => index).filter((index) => !translated.has(index))
   return {
-    cues: applyTranslation(cues, translated),
+    cues: splitLongCues(applyTranslation(cues, translated)),
     untranslated,
     how: `Translated from ${fromLanguage} to ${toLanguage} by ${target.model}`
   }

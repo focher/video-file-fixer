@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import {
   CUE_GAP_MS,
@@ -343,5 +344,56 @@ describe('splitting long cues', () => {
     expect(out[0]).toBe(short)
     expect(out[out.length - 1]).toBe(after)
     expect(out.length).toBeGreaterThan(3)
+  })
+
+  it('holds a long Japanese cue to the short line, end to end', () => {
+    const text = '彼にもう終わりだと言った。しかし彼は信じてくれなかったし、みんなの前で大声でそう言い張った。それでも私は黙って待ち続けた。'
+    const out = splitLongCues([cue(0, 30_000, text)])
+    expect(out.length).toBeGreaterThan(1)
+    for (const piece of out) {
+      const lines = piece.text.split('\n')
+      expect(lines.length).toBeLessThanOrEqual(2)
+      for (const line of lines) expect(line.length).toBeLessThanOrEqual(WIDE_LINE_LIMIT)
+      // Nothing is left starting with a mark that belongs to the clause before.
+      expect(piece.text).not.toMatch(/^[、。，．！？）」』】]/)
+    }
+    expect(out.map((piece) => piece.text.replace(/\n/g, '')).join('')).toBe(text)
+  })
+})
+
+const service = (): Promise<string> => readFile(new URL('../src/shared/subtitles/service.ts', import.meta.url), 'utf8')
+
+describe('where the split runs', () => {
+  it('imports the transform', async () => {
+    expect(await service()).toMatch(/import \{[^}]*splitLongCues[^}]*\} from '\.\/cues\.js'/s)
+  })
+
+  it('splits what a download produced', async () => {
+    const source = await service()
+    const body = source.slice(source.indexOf('export async function fetchSubtitle'), source.indexOf('* Waiting for a service'))
+    expect(body).toContain('splitLongCues(parsed.cues)')
+  })
+
+  it('splits what either engine transcribed, in one place', async () => {
+    const source = await service()
+    const body = source.slice(source.indexOf('export async function transcribe('), source.indexOf('async function transcribeLocally'))
+    expect(body).toContain('splitLongCues(')
+    // The two engine functions do not each do it for themselves.
+    const local = source.slice(source.indexOf('async function transcribeLocally'), source.indexOf('async function transcribeRemotely'))
+    expect(local).not.toContain('splitLongCues')
+  })
+
+  it('splits what the model translated', async () => {
+    const source = await service()
+    const body = source.slice(source.indexOf('export async function translate('))
+    expect(body).toContain('splitLongCues(applyTranslation(cues, translated))')
+  })
+
+  it('leaves what is read for inspection exactly as it is', async () => {
+    const source = await service()
+    const embedded = source.slice(source.indexOf('export async function readEmbedded'), source.indexOf('export async function readSubtitleFile'))
+    const file = source.slice(source.indexOf('export async function readSubtitleFile'), source.indexOf('export async function checkTiming'))
+    expect(embedded).not.toContain('splitLongCues')
+    expect(file).not.toContain('splitLongCues')
   })
 })
