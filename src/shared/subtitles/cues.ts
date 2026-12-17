@@ -247,10 +247,30 @@ function visibleLength(text: string): number {
   return [...text.replace(TAG, '')].length
 }
 
-/** Whether a cut here would leave a tag open: `<font` on one line, `color=...>` on the next. */
-function insideTag(before: string): boolean {
-  return before.lastIndexOf('<') > before.lastIndexOf('>')
+/**
+ * Where each tag sits in the text, as [start, end) offsets.
+ *
+ * Read from the whole string rather than guessed from what precedes a cut: a
+ * `<` that never closes (`I <3 you`) is just a character, and judging by the
+ * prefix alone would call every position after it "inside a tag" and so rule
+ * out every cut the text has.
+ */
+function tagSpans(text: string): Array<readonly [number, number]> {
+  return [...text.matchAll(TAG)].map((tag) => [tag.index, tag.index + tag[0].length] as const)
 }
+
+/** Whether a cut at this offset would leave a tag open: `<font` on one line, `color=...>` on the next. */
+function insideTag(spans: ReadonlyArray<readonly [number, number]>, at: number): boolean {
+  return spans.some(([start, end]) => start < at && at < end)
+}
+
+/**
+ * Whitespace a line may be broken at. A no-break space is left out because an
+ * author puts one there precisely to forbid a break, and cutting at it would
+ * both defy that and swallow the character.
+ */
+const BREAKABLE_SPACE = /[^\S\u00a0\u202f]/
+const BREAKABLE_GAP = /[^\S\u00a0\u202f]+/g
 
 /**
  * The line budget for a piece of text.
@@ -299,17 +319,22 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   // Whether the script uses spaces is a fact about what the author wrote, so it
   // is read before the lines are joined: joining with a space would otherwise
   // make every hard-broken Japanese cue look like it had one.
-  const spaceless = !/\s/.test(text.replace(/\n/g, '')) && lineLimitFor(text) === WIDE_LINE_LIMIT
+  const spaceless = !BREAKABLE_SPACE.test(text.replace(/\n/g, '')) && lineLimitFor(text) === WIDE_LINE_LIMIT
   const flat = spaceless ? lines.join('') : lines.join(' ').replace(/ {2,}/g, ' ').trim()
   if (visibleLength(flat) <= limit) return flat
 
   if (spaceless) {
     const chars = [...flat]
+    const spans = tagSpans(flat)
     let best: string | undefined
     let bestGap = Infinity
-    for (let at = 1; at < chars.length; at++) {
+    let offset = chars[0].length
+    for (let at = 1; at < chars.length; offset += chars[at].length, at++) {
+      if (insideTag(spans, offset)) continue
+      // Japanese typesetting never starts a line with a stop or a closing
+      // bracket, nor ends one on an opening bracket.
+      if (NO_LINE_START.test(chars[at]) || NO_LINE_END.test(chars[at - 1])) continue
       const first = chars.slice(0, at).join('')
-      if (insideTag(first)) continue
       const second = chars.slice(at).join('')
       const firstLength = visibleLength(first)
       const secondLength = visibleLength(second)
@@ -323,12 +348,13 @@ export function wrapCueText(text: string, limit: number): string | undefined {
     return best
   }
 
+  const spans = tagSpans(flat)
   let best: string | undefined
   let bestGap = Infinity
   for (let at = flat.indexOf(' '); at >= 0; at = flat.indexOf(' ', at + 1)) {
-    const first = flat.slice(0, at)
     // A tag may carry a space of its own, and that one is not a break.
-    if (insideTag(first)) continue
+    if (insideTag(spans, at)) continue
+    const first = flat.slice(0, at)
     const second = flat.slice(at + 1)
     const firstLength = visibleLength(first)
     const secondLength = visibleLength(second)
@@ -354,6 +380,10 @@ const RANK_CLAUSE = 3
 const RANK_CLOSER = 2
 const RANK_SPACE = 1
 const RANK_CHARACTER = 0
+
+/** Characters that may not begin a line, and those that may not end one. */
+const NO_LINE_START = /^[、。，．！？；：）」』】]$/
+const NO_LINE_END = /^[（「『【]$/
 
 const SENTENCE_MARKS = '.!?…。！？'
 const CLAUSE_MARKS = ',;:—、；：'
@@ -398,20 +428,21 @@ function rankEnd(head: string): number {
 /** Every place the text could be cut, each ranked by the pause a reader would expect there. */
 function cutPoints(text: string): CutPoint[] {
   const points = new Map<number, CutPoint>()
+  const spans = tagSpans(text)
   const add = (at: number, restAt: number, rank: number): void => {
-    if (at <= 0 || restAt >= text.length || insideTag(text.slice(0, at))) return
+    if (at <= 0 || restAt >= text.length || insideTag(spans, at)) return
     const known = points.get(at)
     if (!known || known.rank < rank) points.set(at, { at, restAt, rank })
   }
 
-  for (const gap of text.matchAll(/\s+/g)) {
+  for (const gap of text.matchAll(BREAKABLE_GAP)) {
     add(gap.index, gap.index + gap[0].length, rankEnd(text.slice(0, gap.index)))
   }
 
   // A script written without spaces marks its pauses with full-width
   // punctuation and nothing after it, so the boundary is the mark itself, taken
   // together with whatever closes around it.
-  const spaceless = !/\s/.test(text)
+  const spaceless = !BREAKABLE_SPACE.test(text) && lineLimitFor(text) === WIDE_LINE_LIMIT
   let offset = 0
   for (const char of text) {
     offset += char.length
@@ -423,7 +454,7 @@ function cutPoints(text: string): CutPoint[] {
         end += closing[0].length
       }
       if (!/\s/.test(text.charAt(end))) add(end, end, rankEnd(text.slice(0, end)))
-    } else if (spaceless && lineLimitFor(text) === WIDE_LINE_LIMIT) {
+    } else if (spaceless) {
       // Never cut just before a mark or a closing tag: it would begin the next
       // piece with punctuation that belongs to the end of this one.
       const next = text.charAt(offset)

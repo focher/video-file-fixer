@@ -1086,7 +1086,10 @@ async function readWholeFile(shop: Workshop, path: string): Promise<string | und
 
 export interface Translation {
   cues: Cue[]
-  /** Lines that never came back, and so kept their original text. */
+  /**
+   * Lines that never came back, and so kept their original text. Indexed
+   * against the input cues, not `cues`, which may have been split since.
+   */
   untranslated: number[]
   how: string
 }

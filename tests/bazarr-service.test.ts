@@ -272,6 +272,29 @@ describe('a download that is only a promise to download', () => {
     expect(shop.asked).toContain('POST http://nas:6767/api/providers/movies')
   })
 
+  it('splits the cues it hands back but leaves the downloaded text as it came', async () => {
+    // The invariant a read of the source cannot see: inspection and re-saving
+    // use `text`, which must stay the file the service sent.
+    const long = 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.'
+    const raw = ['1', '00:00:01,000 --> 00:00:21,000', long, ''].join('\n')
+    const shop = shopWith(
+      {
+        '/api/movies?start=0': MOVIES,
+        '/api/providers/movies?radarrid=11': OFFERED,
+        '/api/movies?radarrid[]=11': [indexed([]), indexed([english(`${BAZARR_PATH}/Solaris (1972).en.srt`, raw.length)])],
+        '/api/providers/movies': null
+      },
+      { '/Volumes/media/Films/Solaris (1972)/Solaris (1972).en.srt': raw }
+    )
+
+    const got = await fetchWithTheClockRunning(shop, await candidateFrom(shop), FILM_PATH)
+    if (isProblem(got)) throw new Error(got.problem)
+
+    expect(got.cues.length).toBeGreaterThan(1)
+    expect(got.cues.map((cue) => cue.text.replace(/\n/g, ' ')).join(' ')).toBe(long)
+    expect(got.text).toBe(raw)
+  })
+
   it('does not hand back a subtitle that was already there', async () => {
     /*
      * The case that makes this whole dance necessary. The film already has an

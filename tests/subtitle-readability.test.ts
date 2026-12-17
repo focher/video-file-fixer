@@ -114,7 +114,29 @@ describe('cutting a long cue', () => {
       42
     )
     expect(pieces.some((piece) => piece.endsWith('Dr.'))).toBe(false)
-    expect(pieces.some((piece) => piece.endsWith('98.'))).toBe(false)
+    // The decimal needs no assertion of its own: "98.6" has no space after its
+    // stop, and a Latin cut is only ever made at whitespace, so it cannot be cut.
+    expect(pieces.join(' ')).toContain('98.6')
+  })
+
+  it('does not treat a bare angle bracket as the start of a tag', () => {
+    // `<3` never closes, so it is text. Reading it as an open tag used to rule
+    // out every cut after it, leaving a one-letter flash and a line too long.
+    const pieces = cutText('I <3 you so much and I will never forget what you did for me in that awful summer', 42)
+    expect(pieces.join(' ')).toContain('<3 you')
+    expect(pieces[0].length).toBeGreaterThan(10)
+    const wrapped = wrapCueText(pieces[0], 42)
+    expect(wrapped).toBeDefined()
+    expect(wrapCueText('I <3 you so much and I will never forget what you did for me', 42)).toContain('\n')
+  })
+
+  it('never cuts at a no-break space, which an author put there to forbid it', () => {
+    const text = `${'x'.repeat(41)}\u00a0${'y'.repeat(41)} zzz`
+    const pieces = cutText(text, 42)
+    // The two words either side of the no-break space stay together, and the
+    // character itself is neither swallowed nor left at the edge of a piece.
+    expect(pieces[0]).toBe(`${'x'.repeat(41)}\u00a0${'y'.repeat(41)}`)
+    expect(pieces.join(' ')).toBe(text)
   })
 
   it('falls back to a clause boundary when there is no sentence end', () => {
@@ -162,11 +184,15 @@ describe('cutting a long cue', () => {
   })
 
   it('does not leave a two-word runt at the end', () => {
+    // One boundary of each rank would let rank alone decide; this text has only
+    // plain spaces, so the choice among them is the tie-break and nothing else.
+    // Greedy filling gives 80 and 22 characters here, the middle gives 49 and 51.
     const pieces = cutText(
-      'He said he would be back before the others noticed that anything had gone, but he was wrong about that',
+      'He said he would be back before the others noticed that anything at all had gone missing from the house',
       42
     )
-    expect(pieces[pieces.length - 1].split(' ').length).toBeGreaterThan(2)
+    expect(pieces).toHaveLength(2)
+    for (const piece of pieces) expect(piece.length).toBeGreaterThan(40)
   })
 
   it('cuts a long Japanese cue after a full stop, which is not followed by a space', () => {
@@ -353,13 +379,30 @@ describe('splitting long cues', () => {
     for (const piece of out) {
       const lines = piece.text.split('\n')
       expect(lines.length).toBeLessThanOrEqual(2)
-      for (const line of lines) expect(line.length).toBeLessThanOrEqual(WIDE_LINE_LIMIT)
-      // Nothing is left starting with a mark that belongs to the clause before.
-      expect(piece.text).not.toMatch(/^[、。，．！？）」』】]/)
+      for (const line of lines) {
+        expect(line.length).toBeLessThanOrEqual(WIDE_LINE_LIMIT)
+        // Neither a piece nor the second line inside one starts with a mark that
+        // belongs to the clause before it.
+        expect(line).not.toMatch(/^[、。，．！？）」』】]/)
+      }
     }
     expect(out.map((piece) => piece.text.replace(/\n/g, '')).join('')).toBe(text)
   })
 })
+
+/**
+ * The text between two markers. It throws when either is missing, because
+ * slicing from an index of -1 quietly yields an empty string, and every
+ * `not.toContain` over an empty string passes.
+ */
+function region(source: string, from: string, to?: string): string {
+  const start = source.indexOf(from)
+  if (start < 0) throw new Error(`marker not found: ${from}`)
+  if (to === undefined) return source.slice(start)
+  const end = source.indexOf(to, start)
+  if (end < 0) throw new Error(`marker not found: ${to}`)
+  return source.slice(start, end)
+}
 
 const service = (): Promise<string> => readFile(new URL('../src/shared/subtitles/service.ts', import.meta.url), 'utf8')
 
@@ -370,29 +413,29 @@ describe('where the split runs', () => {
 
   it('splits what a download produced', async () => {
     const source = await service()
-    const body = source.slice(source.indexOf('export async function fetchSubtitle'), source.indexOf('* Waiting for a service'))
+    const body = region(source, 'export async function fetchSubtitle', '* Waiting for a service')
     expect(body).toContain('splitLongCues(parsed.cues)')
   })
 
   it('splits what either engine transcribed, in one place', async () => {
     const source = await service()
-    const body = source.slice(source.indexOf('export async function transcribe('), source.indexOf('async function transcribeLocally'))
+    const body = region(source, 'export async function transcribe(', 'async function transcribeLocally')
     expect(body).toContain('splitLongCues(')
     // The two engine functions do not each do it for themselves.
-    const local = source.slice(source.indexOf('async function transcribeLocally'), source.indexOf('async function transcribeRemotely'))
+    const local = region(source, 'async function transcribeLocally', 'async function transcribeRemotely')
     expect(local).not.toContain('splitLongCues')
   })
 
   it('splits what the model translated', async () => {
     const source = await service()
-    const body = source.slice(source.indexOf('export async function translate('))
+    const body = region(source, 'export async function translate(')
     expect(body).toContain('splitLongCues(applyTranslation(cues, translated))')
   })
 
   it('leaves what is read for inspection exactly as it is', async () => {
     const source = await service()
-    const embedded = source.slice(source.indexOf('export async function readEmbedded'), source.indexOf('export async function readSubtitleFile'))
-    const file = source.slice(source.indexOf('export async function readSubtitleFile'), source.indexOf('export async function checkTiming'))
+    const embedded = region(source, 'export async function readEmbedded', 'export async function readSubtitleFile')
+    const file = region(source, 'export async function readSubtitleFile', 'export async function checkTiming')
     expect(embedded).not.toContain('splitLongCues')
     expect(file).not.toContain('splitLongCues')
   })
