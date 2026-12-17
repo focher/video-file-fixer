@@ -342,6 +342,163 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   return best
 }
 
+/** Where a cut would land: the first piece ends at `at`, the rest begins at `restAt`. */
+interface CutPoint {
+  at: number
+  restAt: number
+  rank: number
+}
+
+const RANK_SENTENCE = 4
+const RANK_CLAUSE = 3
+const RANK_CLOSER = 2
+const RANK_SPACE = 1
+const RANK_CHARACTER = 0
+
+const SENTENCE_MARKS = '.!?…。！？'
+const CLAUSE_MARKS = ',;:—、；：'
+/** Marks that end a thought in a script written without spaces, so need no space after them. */
+const WIDE_MARKS = '。！？、；：'
+const CLOSERS = ')\\]}"”’»」』）'
+const TRAILING_TAGS = /(?:<[^>]*>)+$/
+const TRAILING_CLOSERS = new RegExp(`[${CLOSERS}]+$`)
+/** Words whose full stop is part of the word: a cut after one would strand a title from its name. */
+const ABBREVIATIONS = new Set(['mr.', 'mrs.', 'ms.', 'dr.', 'prof.', 'sr.', 'jr.', 'st.', 'mt.', 'vs.', 'capt.', 'col.', 'gen.', 'gov.', 'lt.', 'sgt.'])
+const STYLE_TAG = /^<(\/?)(i|b|u|font)\b[^>]*>$/i
+
+/** Whether the full stop ending this text belongs to an abbreviation, an initial or a list number. */
+function endsInAbbreviation(text: string): boolean {
+  const word = (text.match(/(\S+)$/)?.[1] ?? '').replace(/^[(["“‘]+/, '')
+  return (
+    ABBREVIATIONS.has(word.toLowerCase()) ||
+    // An initial, but not "I": "so did I." is a sentence that happens to end there.
+    /^[A-HJ-Z]\.$/.test(word) ||
+    /^(?:[a-z]\.){2,}$/i.test(word) ||
+    /^\d+\.$/.test(word)
+  )
+}
+
+/** How good a place the end of this text is to cut, by how complete a thought it closes. */
+function rankEnd(head: string): number {
+  const bare = head.replace(TRAILING_TAGS, '')
+  const core = bare.replace(TRAILING_CLOSERS, '')
+  const mark = core.slice(-1)
+  if (SENTENCE_MARKS.includes(mark) && !(mark === '.' && endsInAbbreviation(core))) return RANK_SENTENCE
+  if (CLAUSE_MARKS.includes(mark)) return RANK_CLAUSE
+  return core !== bare ? RANK_CLOSER : RANK_SPACE
+}
+
+/** Every place the text could be cut, each ranked by the pause a reader would expect there. */
+function cutPoints(text: string): CutPoint[] {
+  const points = new Map<number, CutPoint>()
+  const add = (at: number, restAt: number, rank: number): void => {
+    if (at <= 0 || restAt >= text.length || insideTag(text.slice(0, at))) return
+    const known = points.get(at)
+    if (!known || known.rank < rank) points.set(at, { at, restAt, rank })
+  }
+
+  for (const gap of text.matchAll(/\s+/g)) {
+    add(gap.index, gap.index + gap[0].length, rankEnd(text.slice(0, gap.index)))
+  }
+
+  // A script written without spaces marks its pauses with full-width
+  // punctuation and nothing after it, so the boundary is the mark itself, taken
+  // together with whatever closes around it.
+  const spaceless = !/\s/.test(text)
+  let offset = 0
+  for (const char of text) {
+    offset += char.length
+    if (WIDE_MARKS.includes(char) || /[」』）]/.test(char)) {
+      let end = offset
+      for (;;) {
+        const closing = text.slice(end).match(/^(?:<\/[^>]*>|[」』）])/)
+        if (!closing) break
+        end += closing[0].length
+      }
+      if (!/\s/.test(text.charAt(end))) add(end, end, rankEnd(text.slice(0, end)))
+    } else if (spaceless && lineLimitFor(text) === WIDE_LINE_LIMIT) {
+      add(offset, offset, RANK_CHARACTER)
+    }
+  }
+  return [...points.values()]
+}
+
+/**
+ * Close what a cut leaves open and open it again on the far side, so each piece
+ * is styled on its own. A closing tag with nothing to close is dropped rather
+ * than carried: it styled nothing where it was, and at the front of a piece it
+ * would only be stray markup.
+ */
+function balanceStyles(pieces: readonly string[]): string[] {
+  const open: string[] = []
+  return pieces.map((piece) => {
+    const reopened = open.join('')
+    const body = piece.replace(/<[^>]*>/g, (tag) => {
+      const style = STYLE_TAG.exec(tag)
+      if (!style) return tag
+      const name = style[2].toLowerCase()
+      if (!style[1]) {
+        open.push(tag)
+        return tag
+      }
+      const at = open.map((opener) => STYLE_TAG.exec(opener)?.[2].toLowerCase()).lastIndexOf(name)
+      if (at < 0) return ''
+      open.splice(at, 1)
+      return tag
+    })
+    const closers = [...open]
+      .reverse()
+      .map((opener) => `</${STYLE_TAG.exec(opener)?.[2].toLowerCase()}>`)
+      .join('')
+    return reopened + body + closers
+  })
+}
+
+/**
+ * Break text that is too long for one cue into pieces that each are not.
+ *
+ * Each cut goes where a reader would pause anyway: the end of a sentence if
+ * one is within reach, failing that a clause, failing that after a closing
+ * bracket or quote, failing that at any space. A boundary only counts if the
+ * piece before it can be laid out, which is the same test the screen applies,
+ * so no second idea of "fits" can drift from it. Among boundaries of equal
+ * standing the one nearest the middle of what is left wins, which is what keeps
+ * a two-word runt from being stranded at the end.
+ *
+ * It never cuts inside a word. A word too long for any line overflows as a
+ * piece of its own rather than being hyphenated; only a script written without
+ * spaces, which has no words to protect, is ever cut at an arbitrary character.
+ */
+export function cutText(text: string, limit: number): string[] {
+  const pieces: string[] = []
+  let rest = text
+  while (wrapCueText(rest, limit) === undefined) {
+    const points = cutPoints(rest)
+    if (points.length === 0) break
+    const fitting = points.filter(
+      (point) =>
+        visibleLength(rest.slice(0, point.at)) <= limit * MAX_LINES &&
+        wrapCueText(rest.slice(0, point.at), limit) !== undefined
+    )
+    let chosen: CutPoint
+    if (fitting.length > 0) {
+      const gap = (point: CutPoint): number =>
+        Math.abs(visibleLength(rest.slice(0, point.at)) - visibleLength(rest.slice(point.restAt)))
+      chosen = fitting.reduce((best, point) =>
+        point.rank > best.rank || (point.rank === best.rank && gap(point) < gap(best)) ? point : best
+      )
+    } else {
+      // Nothing fits, so a word is longer than the screen: cut straight after it.
+      chosen = points.reduce((best, point) => (point.at < best.at ? point : best))
+    }
+    pieces.push(rest.slice(0, chosen.at))
+    rest = rest.slice(chosen.restAt)
+  }
+  if (pieces.length === 0) return [text]
+  pieces.push(rest)
+  return balanceStyles(pieces)
+}
+
 /* ------------------------------------------------------------------ *
  * Parsing
  * ------------------------------------------------------------------ */

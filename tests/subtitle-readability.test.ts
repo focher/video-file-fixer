@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LINE_LIMIT, WIDE_LINE_LIMIT, lineLimitFor, wrapCueText } from '@shared/subtitles/cues.js'
+import { LINE_LIMIT, WIDE_LINE_LIMIT, cutText, lineLimitFor, wrapCueText } from '@shared/subtitles/cues.js'
 
 describe('the line budget', () => {
   it('gives a wide script a shorter line', () => {
@@ -81,5 +81,102 @@ describe('wrapping a cue onto two lines', () => {
       expect(line.lastIndexOf('<') > line.lastIndexOf('>')).toBe(false)
     }
     expect(wrapped).toContain('<font color="red">')
+  })
+})
+
+describe('cutting a long cue', () => {
+  it('leaves text that already fits as one untouched piece', () => {
+    expect(cutText('I told him it was over.', 42)).toEqual(['I told him it was over.'])
+  })
+
+  it('prefers a sentence end to any other boundary', () => {
+    const pieces = cutText(
+      'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.',
+      42
+    )
+    expect(pieces[0]).toBe('I told him it was over.')
+  })
+
+  it('does not mistake an abbreviation or a decimal for a sentence end', () => {
+    const pieces = cutText(
+      'Dr. Mitchell said the reading was 98.6 degrees, which was not what the chart in his hand said at all.',
+      42
+    )
+    expect(pieces.some((piece) => piece.endsWith('Dr.'))).toBe(false)
+    expect(pieces.some((piece) => piece.endsWith('98.'))).toBe(false)
+  })
+
+  it('falls back to a clause boundary when there is no sentence end', () => {
+    const pieces = cutText(
+      'He did not believe me, and he said so, loudly, in front of everyone who was still standing in that room',
+      42
+    )
+    expect(pieces[0].endsWith(',')).toBe(true)
+  })
+
+  it('never cuts inside a word, and loses nothing', () => {
+    const text = 'He said he would be back before the others noticed that anything at all had gone missing from the house'
+    const pieces = cutText(text, 42)
+    expect(pieces.join(' ')).toBe(text)
+    expect(pieces.length).toBeGreaterThan(1)
+  })
+
+  it('lets a single enormous word overflow rather than hyphenating it', () => {
+    const word = 'Donaudampfschiffahrtselektrizitaetenhauptbetriebswerkbauunterbeamtengesellschaft'
+    expect(cutText(word, 42)).toEqual([word])
+  })
+
+  it('closes a style at the cut and opens it again after', () => {
+    const pieces = cutText(
+      '<i>He did not believe me, and he said so, loudly, in front of everyone who was still standing in that room</i>',
+      42
+    )
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces[0].endsWith('</i>')).toBe(true)
+    expect(pieces[1].startsWith('<i>')).toBe(true)
+    expect(pieces[pieces.length - 1].endsWith('</i>')).toBe(true)
+  })
+
+  it('does not invent a closing tag for one that was never opened', () => {
+    const pieces = cutText(
+      'He did not believe me, and he said so,</i> loudly, in front of everyone who was still standing in that room',
+      42
+    )
+    // The risk is conjuring an opener for it, and stranding a closer at a
+    // piece's front where it styles nothing.
+    expect(pieces.join(' ')).not.toContain('<i>')
+    expect(pieces.some((piece) => piece.startsWith('</'))).toBe(false)
+  })
+
+  it('does not leave a two-word runt at the end', () => {
+    const pieces = cutText(
+      'He said he would be back before the others noticed that anything had gone, but he was wrong about that',
+      42
+    )
+    expect(pieces[pieces.length - 1].split(' ').length).toBeGreaterThan(2)
+  })
+
+  it('cuts a long Japanese cue after a full stop, which is not followed by a space', () => {
+    const text = '彼にもう終わりだと言った。彼は信じなかったし、みんなの前で大声でそう言った。'
+    const pieces = cutText(text, WIDE_LINE_LIMIT)
+    expect(pieces[0]).toBe('彼にもう終わりだと言った。')
+    expect(pieces.join('')).toBe(text)
+  })
+
+  it('cuts an unpunctuated Japanese cue at a character boundary, since it has nothing else', () => {
+    const text = '彼は誰にも何も言わずに夜の間にこっそりと家を出て二度と戻ってはこなかった'
+    const pieces = cutText(text, WIDE_LINE_LIMIT)
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces.join('')).toBe(text)
+    for (const piece of pieces) expect(wrapCueText(piece, WIDE_LINE_LIMIT)).toBeDefined()
+  })
+
+  it('keeps a font tag whole when it reopens it after a cut', () => {
+    const pieces = cutText(
+      '<font color="red">He did not believe me, and he said so, loudly, in front of everyone who was still there</font>',
+      42
+    )
+    expect(pieces[0].endsWith('</font>')).toBe(true)
+    expect(pieces[1].startsWith('<font color="red">')).toBe(true)
   })
 })
