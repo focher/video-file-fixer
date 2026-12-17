@@ -139,13 +139,15 @@ describe('cutting a long cue', () => {
 
   it('does not invent a closing tag for one that was never opened', () => {
     const pieces = cutText(
-      'He did not believe me, and he said so,</i> loudly, in front of everyone who was still standing in that room',
+      'He did not believe me, and he said so, </i>loudly, in front of everyone who was still standing in that room',
       42
     )
-    // The risk is conjuring an opener for it, and stranding a closer at a
-    // piece's front where it styles nothing.
-    expect(pieces.join(' ')).not.toContain('<i>')
-    expect(pieces.some((piece) => piece.startsWith('</'))).toBe(false)
+    // The cut lands before the closer, so it would open the second piece:
+    // stray markup that styles nothing. It is dropped, and no opener is made up.
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces[1].startsWith('</')).toBe(false)
+    expect(pieces.join('')).not.toContain('</i>')
+    expect(pieces.join('')).not.toContain('<i>')
   })
 
   it('does not leave a two-word runt at the end', () => {
@@ -183,6 +185,31 @@ describe('cutting a long cue', () => {
   it('emits a word longer than two whole lines as one overflowing piece', () => {
     const huge = 'a'.repeat(100)
     expect(cutText(huge, 42)).toEqual([huge])
+  })
+
+  it('cuts after a year that ends a sentence', () => {
+    const pieces = cutText(
+      'He was born in 1998. He left the town in the spring and never once wrote back to anyone there.',
+      42
+    )
+    expect(pieces[0]).toBe('He was born in 1998.')
+  })
+
+  it('treats a short sentence such as "No." as a sentence, not an abbreviation', () => {
+    const pieces = cutText(
+      'No. I will not go back there, not for you, not for anyone, and not for all the money in the world.',
+      42
+    )
+    expect(pieces[0]).toBe('No.')
+  })
+
+  it('never starts a Japanese piece with punctuation', () => {
+    // The stop is the 33rd character, one too many for a piece, so the cut that
+    // lies nearest the middle falls just before it and would orphan it.
+    const text = '彼は誰にも何も言わずに夜の間にこっそりと家を出て二度と戻ってはこ。そして誰も彼を探さなかったし探そうともしなかったので町の人々は静'
+    const pieces = cutText(text, WIDE_LINE_LIMIT)
+    expect(pieces.join('')).toBe(text)
+    for (const piece of pieces) expect(/^[。、！？；：」』）]/.test(piece)).toBe(false)
   })
 })
 

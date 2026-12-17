@@ -372,7 +372,7 @@ const TRAILING_CLOSERS = new RegExp(`[${CLOSERS}]+$`)
 const ABBREVIATIONS = new Set(['mr.', 'mrs.', 'ms.', 'dr.', 'prof.', 'sr.', 'jr.', 'st.', 'mt.', 'vs.', 'capt.', 'col.', 'gen.', 'gov.', 'lt.', 'sgt.'])
 const STYLE_TAG = /^<(\/?)(i|b|u|font)\b[^>]*>$/i
 
-/** Whether the full stop ending this text belongs to an abbreviation, an initial or a list number. */
+/** Whether the full stop ending this text belongs to an abbreviation, an initial or a list marker. */
 function endsInAbbreviation(text: string): boolean {
   const word = (text.match(/(\S+)$/)?.[1] ?? '').replace(/^[(["“‘]+/, '')
   return (
@@ -380,7 +380,8 @@ function endsInAbbreviation(text: string): boolean {
     // An initial, but not "I": "so did I." is a sentence that happens to end there.
     /^[A-HJ-Z]\.$/.test(word) ||
     /^(?:[a-z]\.){2,}$/i.test(word) ||
-    /^\d+\.$/.test(word)
+    // A list marker ("1.", "12."), but not a year: "born in 1998." ends a sentence.
+    /^\d{1,2}\.$/.test(word)
   )
 }
 
@@ -423,6 +424,10 @@ function cutPoints(text: string): CutPoint[] {
       }
       if (!/\s/.test(text.charAt(end))) add(end, end, rankEnd(text.slice(0, end)))
     } else if (spaceless && lineLimitFor(text) === WIDE_LINE_LIMIT) {
+      // Never cut just before a mark or a closing tag: it would begin the next
+      // piece with punctuation that belongs to the end of this one.
+      const next = text.charAt(offset)
+      if (WIDE_MARKS.includes(next) || /[」』）]/.test(next) || text.startsWith('</', offset)) continue
       add(offset, offset, RANK_CHARACTER)
     }
   }
