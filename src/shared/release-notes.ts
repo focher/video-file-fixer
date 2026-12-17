@@ -34,6 +34,30 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.2',
+    headline:
+      'Writing a subtitle into an HEVC film works, and no longer moves the index to the back of the file.',
+    changes: [
+      {
+        title: 'An HEVC film can be given a subtitle track',
+        body:
+          'ffmpeg chooses its muxer from the file extension unless told otherwise, and “.m4v” selects '
+          + 'one that has no way to store HEVC at all. So the film was transcribed — tens of minutes of '
+          + 'it — and then refused on the last step, with nothing written. That is most of a modern '
+          + 'library, and every file this app converts to HEVC on purpose. The muxer is now named '
+          + 'rather than guessed at.'
+      },
+      {
+        title: 'Adding a subtitle keeps the index at the front',
+        body:
+          'Writing a subtitle into an MP4 rewrote the file with its index at the end, which is the '
+          + 'fault the rules call a blocker: a remote client stalls on it, or asks the server to '
+          + 'transcode instead. A track added to help a remote client was costing it the thing that '
+          + 'lets it start playing at all. The index now stays where it was found.'
+      }
+    ]
+  },
+  {
     version: '0.8.1',
     headline:
       'Five fixes: episode lookups, the index position of every tagged MP4, subtitles for films with chapters, and two parts of the interface that were being cut off.',
