@@ -247,6 +247,11 @@ function visibleLength(text: string): number {
   return [...text.replace(TAG, '')].length
 }
 
+/** Whether a cut here would leave a tag open: `<font` on one line, `color=...>` on the next. */
+function insideTag(before: string): boolean {
+  return before.lastIndexOf('<') > before.lastIndexOf('>')
+}
+
 /**
  * The line budget for a piece of text.
  *
@@ -291,17 +296,20 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   const lines = text.split('\n')
   if (lines.length <= MAX_LINES && lines.every((line) => visibleLength(line) <= limit)) return text
 
-  const flat = lines.join(' ').replace(/ {2,}/g, ' ').trim()
+  // Whether the script uses spaces is a fact about what the author wrote, so it
+  // is read before the lines are joined: joining with a space would otherwise
+  // make every hard-broken Japanese cue look like it had one.
+  const spaceless = !/\s/.test(text.replace(/\n/g, ''))
+  const flat = spaceless ? lines.join('') : lines.join(' ').replace(/ {2,}/g, ' ').trim()
   if (visibleLength(flat) <= limit) return flat
 
-  if (!/\s/.test(flat)) {
+  if (spaceless) {
     const chars = [...flat]
     let best: string | undefined
     let bestGap = Infinity
     for (let at = 1; at < chars.length; at++) {
       const first = chars.slice(0, at).join('')
-      // Never inside a tag: `<i` on one line and `>` on the next is not markup.
-      if (first.lastIndexOf('<') > first.lastIndexOf('>')) continue
+      if (insideTag(first)) continue
       const second = chars.slice(at).join('')
       const firstLength = visibleLength(first)
       const secondLength = visibleLength(second)
@@ -319,6 +327,8 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   let bestGap = Infinity
   for (let at = flat.indexOf(' '); at >= 0; at = flat.indexOf(' ', at + 1)) {
     const first = flat.slice(0, at)
+    // A tag may carry a space of its own, and that one is not a break.
+    if (insideTag(first)) continue
     const second = flat.slice(at + 1)
     const firstLength = visibleLength(first)
     const secondLength = visibleLength(second)

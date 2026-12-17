@@ -59,4 +59,27 @@ describe('wrapping a cue onto two lines', () => {
   it('still refuses to cut a word in half when there is whitespace to break at', () => {
     expect(wrapCueText('a'.repeat(50) + ' bb', 42)).toBeUndefined()
   })
+
+  it('breaks a hard-broken script without spaces at a character boundary', () => {
+    const lines = ['彼にもう終わりだと言ったが、彼は信じ', 'なかった']
+    const wrapped = wrapCueText(lines.join('\n'), 16)
+    expect(wrapped?.split('\n')).toHaveLength(2)
+    for (const line of wrapped!.split('\n')) expect(line.length).toBeLessThanOrEqual(16)
+    expect(wrapped).not.toMatch(/\s.*\s/s)
+    expect(wrapped?.replace('\n', '')).toBe(lines.join(''))
+  })
+
+  it('joins three short lines of a spaceless script without inventing a space', () => {
+    expect(wrapCueText('はい\nそうです\nわかった', 16)).toBe('はいそうですわかった')
+  })
+
+  it('does not break inside a tag that carries a space', () => {
+    const text = 'He said he would be back <font color="red">before</font> the others'
+    const wrapped = wrapCueText(text, 30)
+    expect(wrapped?.split('\n')).toHaveLength(2)
+    for (const line of wrapped!.split('\n')) {
+      expect(line.lastIndexOf('<') > line.lastIndexOf('>')).toBe(false)
+    }
+    expect(wrapped).toContain('<font color="red">')
+  })
 })
