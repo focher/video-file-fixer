@@ -703,6 +703,70 @@ export function scaleCues(cues: readonly Cue[], factor: number, anchorMs = 0): C
   return scaled
 }
 
+/** The least a reader needs to take in a piece of a split cue, when the span has it to give. */
+export const MIN_CUE_MS = 1000
+/** Dark time between two pieces of one cue, so the change of text registers as a change. */
+export const CUE_GAP_MS = 40
+
+/**
+ * Break every cue too long to read comfortably into several that are not.
+ *
+ * Whisper hands back cues that hold four or five sentences, which no one can
+ * read before they are replaced. A cue that already fits is returned as the
+ * very same object, hard line breaks and all: that is what makes this safe to
+ * run over subtitles someone else wrote, and why the timing rules below apply
+ * only to cues that were actually split.
+ *
+ * The original span is divided by how much each piece has to read, since a
+ * three-word sentence and a thirty-word one do not deserve the same time. A
+ * piece left under a second is given more from whichever sibling can spare it,
+ * never from a neighbouring cue and never by running past the original end. A
+ * span too short for that is divided as it stands rather than made up.
+ */
+export function splitLongCues(cues: readonly Cue[]): Cue[] {
+  const out: Cue[] = []
+  for (const cue of cues) {
+    const limit = lineLimitFor(cue.text)
+    if (cue.text.trim() === '' || wrapCueText(cue.text, limit) === cue.text) {
+      out.push(cue)
+      continue
+    }
+    const pieces = cutText(cue.text, limit)
+    const count = pieces.length
+    // An inverted cue collapses to a point rather than running backwards.
+    const span = Math.max(0, cue.endMs - cue.startMs)
+    // Floored at one so a piece that is only punctuation cannot zero the total.
+    const weights = pieces.map((piece) => Math.max(1, visibleLength(piece)))
+    const total = weights.reduce((sum, weight) => sum + weight, 0)
+    const bounds: number[] = [cue.startMs]
+    let running = 0
+    for (const weight of weights) {
+      running += weight
+      bounds.push(cue.startMs + Math.round((span * running) / total))
+    }
+    // A piece's second is what it shows for, so every piece but the last also
+    // has to cover the gap that is carved off its end.
+    const slot = MIN_CUE_MS + CUE_GAP_MS
+    if (span >= count * MIN_CUE_MS + (count - 1) * CUE_GAP_MS) {
+      // Forward, then back: the first pass can push a late boundary past what
+      // the end allows, and the second pulls it home, so the shortfall comes
+      // from whichever sibling has the most to give.
+      for (let at = 1; at < count; at++) bounds[at] = Math.max(bounds[at], bounds[at - 1] + slot)
+      for (let at = count - 1; at >= 1; at--) {
+        bounds[at] = Math.min(bounds[at], bounds[at + 1] - (at === count - 1 ? MIN_CUE_MS : slot))
+      }
+    }
+    pieces.forEach((piece, at) => {
+      const startMs = bounds[at]
+      const gapped = bounds[at + 1] - CUE_GAP_MS
+      // The gap is dropped for a piece it would reduce to nothing.
+      const endMs = at < count - 1 && gapped > startMs ? gapped : bounds[at + 1]
+      out.push({ ...cue, startMs, endMs, text: wrapCueText(piece, limit) ?? piece })
+    })
+  }
+  return out
+}
+
 /**
  * The frame rate ratios worth testing when a subtitle drifts.
  *

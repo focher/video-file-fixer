@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { LINE_LIMIT, WIDE_LINE_LIMIT, cutText, lineLimitFor, wrapCueText } from '@shared/subtitles/cues.js'
+import {
+  CUE_GAP_MS,
+  LINE_LIMIT,
+  MIN_CUE_MS,
+  WIDE_LINE_LIMIT,
+  cutText,
+  lineLimitFor,
+  splitLongCues,
+  wrapCueText,
+  type Cue
+} from '@shared/subtitles/cues.js'
 
 describe('the line budget', () => {
   it('gives a wide script a shorter line', () => {
@@ -223,5 +233,115 @@ describe('a word too long for its line', () => {
   it('still breaks a script written without spaces at a character', () => {
     expect(wrapCueText('彼にもう終わりだと言ったが、彼は信じなかった', 16)).toBeDefined()
     expect(wrapCueText('a'.repeat(50) + ' bb', 42)).toBeUndefined()
+  })
+})
+
+const cue = (startMs: number, endMs: number, text: string): Cue => ({ startMs, endMs, text })
+
+describe('splitting long cues', () => {
+  it('returns a cue that already fits as the very same object', () => {
+    const fine = cue(0, 2000, '- Where are you going?\n- To the store.')
+    const out = splitLongCues([fine])
+    expect(out).toHaveLength(1)
+    expect(out[0]).toBe(fine)
+  })
+
+  it('keeps the start of the first piece and the end of the last', () => {
+    const out = splitLongCues([
+      cue(10_000, 22_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    expect(out.length).toBeGreaterThan(1)
+    expect(out[0].startMs).toBe(10_000)
+    expect(out[out.length - 1].endMs).toBe(22_000)
+  })
+
+  it('divides the span by how much there is to read', () => {
+    const out = splitLongCues([
+      cue(0, 20_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    // The first sentence is about a quarter of the characters, so about a
+    // quarter of the span — not half of it.
+    expect(out[0].endMs).toBeGreaterThan(2_500)
+    expect(out[0].endMs).toBeLessThan(8_000)
+  })
+
+  it('leaves a gap between pieces so the swap is visible', () => {
+    const out = splitLongCues([
+      cue(0, 20_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    for (let at = 1; at < out.length; at++) {
+      expect(out[at].startMs - out[at - 1].endMs).toBe(CUE_GAP_MS)
+    }
+  })
+
+  it('gives every piece a second on screen when the span allows it', () => {
+    const out = splitLongCues([
+      cue(0, 9_000, 'Yes. He did not believe me, and he said so, loudly, in front of absolutely everyone still in that room.')
+    ])
+    for (const piece of out) expect(piece.endMs - piece.startMs).toBeGreaterThanOrEqual(MIN_CUE_MS)
+  })
+
+  it('takes the time for a short last piece from the sibling before it', () => {
+    const out = splitLongCues([
+      cue(0, 5_000, 'He did not believe me, and he said so, loudly, in front of everyone in that room. Yes.')
+    ])
+    // The lone "Yes." would get about 200 ms in proportion.
+    expect(out.map((piece) => piece.text).pop()).toBe('Yes.')
+    expect(out[1].endMs - out[1].startMs).toBeGreaterThanOrEqual(MIN_CUE_MS)
+    expect(out[1].endMs).toBe(5_000)
+  })
+
+  it('divides a span too short for a second each without inventing time', () => {
+    const out = splitLongCues([
+      cue(0, 900, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    expect(out[0].startMs).toBe(0)
+    expect(out[out.length - 1].endMs).toBe(900)
+    for (const piece of out) expect(piece.endMs).toBeGreaterThan(piece.startMs)
+  })
+
+  it('survives a cue with no span at all', () => {
+    const out = splitLongCues([
+      cue(5_000, 5_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    for (const piece of out) {
+      expect(Number.isFinite(piece.startMs)).toBe(true)
+      expect(Number.isFinite(piece.endMs)).toBe(true)
+      expect(piece.endMs).toBeGreaterThanOrEqual(piece.startMs)
+    }
+    expect(out.map((piece) => piece.startMs)).toEqual([...out.map((piece) => piece.startMs)].sort((a, b) => a - b))
+  })
+
+  it('survives an inverted span', () => {
+    const out = splitLongCues([
+      cue(9_000, 1_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    for (const piece of out) expect(piece.endMs).toBeGreaterThanOrEqual(piece.startMs)
+  })
+
+  it('keeps an empty cue rather than dividing nothing', () => {
+    const blank = cue(0, 2_000, '   ')
+    expect(splitLongCues([blank])).toEqual([blank])
+  })
+
+  it('lays every piece onto at most two lines', () => {
+    const out = splitLongCues([
+      cue(0, 20_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    ])
+    for (const piece of out) {
+      const lines = piece.text.split('\n')
+      expect(lines.length).toBeLessThanOrEqual(2)
+      for (const line of lines) expect(line.replace(/<[^>]+>/g, '').length).toBeLessThanOrEqual(42)
+    }
+  })
+
+  it('leaves the cues it did not split in place, in order', () => {
+    const short = cue(0, 1_000, 'Yes.')
+    const long = cue(2_000, 20_000, 'I told him it was over. He did not believe me, and he said so, loudly, in front of everyone.')
+    const after = cue(21_000, 22_000, 'No.')
+    const out = splitLongCues([short, long, after])
+    expect(out[0]).toBe(short)
+    expect(out[out.length - 1]).toBe(after)
+    expect(out.length).toBeGreaterThan(3)
   })
 })
