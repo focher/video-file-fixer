@@ -454,7 +454,7 @@ export default function FileDetail({
                 // is somebody's and this one is a machine's guess at it.
                 const written = await api.write(opId, file.path, done.cues, language, {
                   streams: file.streams,
-                  title: `${languageName(language)} (Video File Fixer)`
+                  title: languageName(language)
                 })
                 return 'problem' in written ? written.problem : undefined
               })

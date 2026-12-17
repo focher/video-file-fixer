@@ -928,7 +928,7 @@ function buildApi() {
                 {
                   cues: written.cues,
                   language: written.language,
-                  title: `${languageName(written.language)} (Video File Fixer)`
+                  title: languageName(written.language)
                 }
               ],
               { streams: result.file.streams, signal, report }
@@ -1020,7 +1020,7 @@ function buildApi() {
                 {
                   cues: done.cues,
                   language: request.to,
-                  title: `${languageName(request.to)} (Video File Fixer)`
+                  title: languageName(request.to)
                 }
               ],
               { streams: request.result.file.streams, signal, report }

@@ -18,6 +18,7 @@
  * trusted.
  */
 
+import { readFile } from 'node:fs/promises'
 import { describe, expect, it } from 'vitest'
 import { buildSubtitleMuxCommand, buildSubtitleReadCommand } from '@shared/plex/command.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
@@ -184,5 +185,49 @@ describe('what the plan says about retiming', () => {
       resyncSubtitlesOnRepair: true
     }).plan
     expect(plan.resyncSubtitles).toEqual([3])
+  })
+})
+
+/*
+ * The app does not sign the tracks it writes.
+ *
+ * A generated track used to be called "English (Video File Fixer)". The same
+ * mistake was made once already on the companion audio track — see
+ * `command.test.ts`, "does not write a description into the companion track's
+ * name" — and the reason it is a mistake has not changed: a track name is read
+ * by somebody choosing a subtitle in Plex, and what belongs there is what the
+ * track is, not which program produced it.
+ *
+ * The rules settled on plain names — `English`, `English (SDH)`,
+ * `English (Forced)` — matching what Plex and Infuse display and readable back
+ * by the patterns that classify a track. `(Video File Fixer)` is none of those,
+ * and a second English track called "English (Video File Fixer)" tells a viewer
+ * nothing about which one to pick.
+ */
+describe('naming a track the app wrote', () => {
+  const read = (path: string): Promise<string> =>
+    readFile(new URL(`../${path}`, import.meta.url), 'utf8')
+
+  const writeSites = [
+    'src/renderer/src/bridge/tauri.ts',
+    'src/renderer/src/components/FileDetail.tsx'
+  ]
+
+  it('never puts the app’s name in a track title', async () => {
+    for (const path of writeSites) {
+      const source = await read(path)
+      for (const line of source.split('\n')) {
+        if (/^\s*title:/.test(line)) expect(line).not.toContain('Video File Fixer')
+      }
+    }
+  })
+
+  it('names a transcribed or translated track for its language alone', async () => {
+    const bridge = await read('src/renderer/src/bridge/tauri.ts')
+    expect(bridge).toContain('title: languageName(written.language)')
+    expect(bridge).toContain('title: languageName(request.to)')
+
+    const detail = await read('src/renderer/src/components/FileDetail.tsx')
+    expect(detail).toContain('title: languageName(language)')
   })
 })
