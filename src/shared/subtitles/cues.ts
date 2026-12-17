@@ -278,6 +278,14 @@ export function lineLimitFor(text: string): number {
  * stacked on a long one reads as a stutter, where two similar ones read as one
  * thought. It breaks only at a space: a word split down the middle is worse
  * than a cue that is refused and handed to something that can cut it in time.
+ *
+ * The exception is text with no whitespace at all. Japanese, Chinese and Thai
+ * are not written with spaces between words, so there is no space to break at
+ * and a break between any two characters is where those scripts are subtitled
+ * anyway. The condition is the absence of whitespace, not the absence of a
+ * usable space: text that has spaces but no space that fits is a spaced script
+ * with a word too long for the line, and cutting that word down the middle
+ * would be exactly the harm the rule above exists to prevent.
  */
 export function wrapCueText(text: string, limit: number): string | undefined {
   const lines = text.split('\n')
@@ -285,6 +293,27 @@ export function wrapCueText(text: string, limit: number): string | undefined {
 
   const flat = lines.join(' ').replace(/ {2,}/g, ' ').trim()
   if (visibleLength(flat) <= limit) return flat
+
+  if (!/\s/.test(flat)) {
+    const chars = [...flat]
+    let best: string | undefined
+    let bestGap = Infinity
+    for (let at = 1; at < chars.length; at++) {
+      const first = chars.slice(0, at).join('')
+      // Never inside a tag: `<i` on one line and `>` on the next is not markup.
+      if (first.lastIndexOf('<') > first.lastIndexOf('>')) continue
+      const second = chars.slice(at).join('')
+      const firstLength = visibleLength(first)
+      const secondLength = visibleLength(second)
+      if (firstLength > limit || secondLength > limit) continue
+      const gap = Math.abs(firstLength - secondLength)
+      if (gap < bestGap) {
+        bestGap = gap
+        best = `${first}\n${second}`
+      }
+    }
+    return best
+  }
 
   let best: string | undefined
   let bestGap = Infinity

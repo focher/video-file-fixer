@@ -45,4 +45,18 @@ describe('wrapping a cue onto two lines', () => {
   it('measures the words, not the markup', () => {
     expect(wrapCueText('<i>' + 'a'.repeat(40) + '</i>', 42)).toBe('<i>' + 'a'.repeat(40) + '</i>')
   })
+
+  it('breaks a script without spaces at a character boundary', () => {
+    const japanese = '彼にもう終わりだと言ったが、彼は信じなかった'
+    const wrapped = wrapCueText(japanese, 16)
+    expect(wrapped?.split('\n')).toHaveLength(2)
+    for (const line of wrapped!.split('\n')) expect(line.length).toBeLessThanOrEqual(16)
+    // Nothing is lost and nothing is added — a break between characters is
+    // not a space.
+    expect(wrapped?.replace('\n', '')).toBe(japanese)
+  })
+
+  it('still refuses to cut a word in half when there is whitespace to break at', () => {
+    expect(wrapCueText('a'.repeat(50) + ' bb', 42)).toBeUndefined()
+  })
 })
