@@ -34,6 +34,41 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.6',
+    headline: 'The window stays usable while the queue runs, and an episode is filed as an episode.',
+    changes: [
+      {
+        title: 'The watch folder no longer scans itself for every tick of a running repair',
+        body:
+          'A repair reports itself about twice a second for as long as ffmpeg runs, and every one of those ' +
+          'started a whole watch-folder round: both download queues fetched, and every watch folder scanned to ' +
+          'the bottom. With several conversions at once and a watch folder on a network drive, that was the app ' +
+          'spending its life on directory listings — a hundred and seventy rounds and eighty seconds of ' +
+          'scanning across four repairs — and the window was unusable throughout. A round now starts only when ' +
+          'a job has finished, which is the report an arrival can act on. The message on the row still follows ' +
+          'the job as it goes.'
+      },
+      {
+        title: 'Sonarr is asked about an episode it has not imported yet',
+        body:
+          'A file in a download folder is one Sonarr has not imported, so no folder of Sonarr’s holds it — and ' +
+          'the lookup refused on exactly that basis, throwing away the one service that knows the series, the ' +
+          'episode, its title and its air date. Sonarr now offers the series it has under that name, and the ' +
+          'episode is found by its season and number. Nothing is filed automatically on the strength of it: a ' +
+          'watch folder still acts only on a file a service says it put there.'
+      },
+      {
+        title: 'An episode converted by hand is named as an episode',
+        body:
+          'Converting a held arrival read the tags to decide whether it was a film or an episode, and never the ' +
+          'file name. A file plainly called Tulsa.King.S04E10, whose lookup had answered “TV” without saying ' +
+          'which episode, was written as Tulsa King (2022-11-13).m4v into the films folder — the series’ title ' +
+          'and the series’ premiere. The name is now read where the tags do not say, and the show, season and ' +
+          'number from it go into the file as well as the name. Numbers a service gave are never overruled.'
+      }
+    ]
+  },
+  {
     version: '0.8.5',
     headline: 'Films with large headers keep their tags, and a wrong year no longer hides a film.',
     changes: [
