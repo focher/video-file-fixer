@@ -591,16 +591,6 @@ export interface AppSettings {
   targetContainer: 'mp4' | 'mkv'
   /** Convert MKV to MP4 where the streams allow it. */
   remuxMkvToMp4: boolean
-  /**
-   * Measure every text subtitle against the audio during a repair and correct
-   * what is out of step.
-   *
-   * Off by default, because it is the one thing in a repair whose cost is not
-   * proportional to the file: silence detection reads the audio from end to
-   * end, which is twenty seconds to a minute on a feature film, whether or not
-   * anything turns out to be wrong.
-   */
-  resyncSubtitlesOnRepair: boolean
   /** Drop image-based (PGS/VobSub) subtitles when remuxing to MP4. */
   dropImageSubtitlesOnMp4: boolean
   /**

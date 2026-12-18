@@ -23,6 +23,7 @@ import { describe, expect, it } from 'vitest'
 import { buildSubtitleMuxCommand, buildSubtitleReadCommand } from '@shared/plex/command.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { DEFAULT_SETTINGS } from '../src/shared/defaults.js'
+import type { AppSettings } from '@shared/types.js'
 import { mainAudio, mkv, subtitle, video } from './fixtures.js'
 
 /** Every `-map` target in order. */
@@ -155,8 +156,27 @@ describe('the flags a replaced track keeps', () => {
   })
 })
 
+/**
+ * Measuring a subtitle against the audio is asked for, never assumed.
+ *
+ * It used to have a setting that applied it to every repair. The setting
+ * shipped off, but on a library where it had been switched on it was the most
+ * expensive thing a repair did and usually changed nothing: one file carried
+ * forty-three subtitle tracks, all forty-three were extracted and measured
+ * against a full decode of the audio, and none of them needed moving. It is a
+ * cost worth paying on a file somebody has in mind, so that is the only way
+ * to ask for it — the Subtitles panel, or a rule that names the tracks.
+ */
 describe('what the plan says about retiming', () => {
-  it('asks for nothing unless the setting or a rule asked', () => {
+  /** A rule asking for every SubRip track, which is how one gets measured. */
+  const askFor = (codec: string): AppSettings => ({
+    ...DEFAULT_SETTINGS,
+    userModules: [
+      { id: 'user.time-the-subs', script: `name Time the subs\nwhen subtitle.codec is ${codec}\nfix resync-subtitles` }
+    ]
+  })
+
+  it('asks for nothing at all unless a rule or the panel asked', () => {
     const file = mkv([
       video({ language: 'eng' }),
       mainAudio({ index: 1, language: 'eng' }),
@@ -164,12 +184,10 @@ describe('what the plan says about retiming', () => {
     ])
 
     expect(analyzeFile(file, DEFAULT_SETTINGS).plan.resyncSubtitles).toEqual([])
-    expect(
-      analyzeFile(file, { ...DEFAULT_SETTINGS, resyncSubtitlesOnRepair: true }).plan.resyncSubtitles
-    ).toEqual([2])
+    expect(analyzeFile(file, askFor('subrip')).plan.resyncSubtitles).toEqual([2])
   })
 
-  it('never asks to measure a picture subtitle', () => {
+  it('never asks to measure a picture subtitle, whoever asked', () => {
     // There are no cue times in a picture of text to compare against speech.
     const file = mkv([
       video({ language: 'eng' }),
@@ -179,12 +197,11 @@ describe('what the plan says about retiming', () => {
     ])
 
     const plan = analyzeFile(file, {
-      ...DEFAULT_SETTINGS,
+      ...askFor('hdmv_pgs_subtitle'),
       targetContainer: 'mkv',
-      remuxMkvToMp4: false,
-      resyncSubtitlesOnRepair: true
+      remuxMkvToMp4: false
     }).plan
-    expect(plan.resyncSubtitles).toEqual([3])
+    expect(plan.resyncSubtitles).toEqual([])
   })
 })
 

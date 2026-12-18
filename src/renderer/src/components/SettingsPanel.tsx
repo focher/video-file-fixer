@@ -1369,19 +1369,6 @@ function CompatibilitySection(props: SettingsPanelProps): React.JSX.Element {
         ) : null}
       </Field>
 
-      <Field
-        label="Subtitles"
-        inline
-        hint="Finding the speech reads the whole audio track, which adds twenty seconds to a minute to every repair — whether or not anything turns out to be out of step."
-      >
-        <input
-          type="checkbox"
-          checked={settings.resyncSubtitlesOnRepair}
-          onChange={(event) => set({ resyncSubtitlesOnRepair: event.target.checked })}
-        />
-        <span className="muted">Check subtitle timing against the audio during a repair</span>
-      </Field>
-
       <Field label="Image subtitles" inline hint="PGS/VobSub cannot be stored in MP4 at all.">
         <input
           type="checkbox"

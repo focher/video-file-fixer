@@ -21,7 +21,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   targetContainer: 'mp4',
   remuxMkvToMp4: true,
-  resyncSubtitlesOnRepair: false,
   dropImageSubtitlesOnMp4: true,
   compatibilityAudio: 'add',
   // On by default: HEVC direct plays on every current Apple device, Chromecast

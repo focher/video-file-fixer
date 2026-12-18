@@ -10,23 +10,25 @@ import type { TrackPlanChange } from '../../../types.js'
 export const resyncSubtitles: RepairModule = {
   id: 'repair.resync-subtitles',
   title: 'Resync subtitles to the audio',
-  summary: 'Measures each text subtitle against the speech and corrects what is out of step',
+  summary: 'Corrects the timing of the subtitle tracks you asked to have measured',
   whatItDoes:
     'Finds where the speech actually is in the audio, compares it with where each text subtitle says the lines ' +
     'are, and shifts — or stretches, for the ones converted between film and PAL frame rates — whatever is out ' +
     'of step. The corrected timings are written into the track as the file is rewritten.',
   howItWorks:
-    'With "Resync subtitles during a repair" on under Compatibility, every text subtitle track in the file is ' +
-    'measured. A track a rule you wrote asked for is measured whether that setting is on or not — you asked. ' +
-    'The measurement runs during the repair rather than during analysis because it reads the whole audio track, ' +
-    'which takes twenty seconds to a minute on a feature film; a track that turns out to be in step is left ' +
-    'exactly as it was. Picture subtitles are never measured: there are no cue times in them to compare.',
+    'Only the tracks something asked for are measured: the ones you tick in the Subtitles panel, and the ones a ' +
+    'rule you wrote names. There is no setting that applies it to every repair, because the measurement reads ' +
+    'the whole audio track from end to end — twenty seconds to a minute on a feature film, and far more on a ' +
+    'file carrying dozens of tracks — whether or not anything turns out to be wrong. That is a cost worth ' +
+    'paying when you have a file in mind and not worth paying on every file in a library. A track that turns ' +
+    'out to be in step is left exactly as it was. Picture subtitles are never measured: there are no cue times ' +
+    'in them to compare.',
   ifDisabled:
-    'Subtitle timings are carried across as they are. A track that is out of step stays out of step until it is ' +
-    'resynced by hand from the Subtitles panel.',
+    'Subtitle timings are carried across as they are, and the Subtitles panel still resyncs a track on its own ' +
+    'when you ask it to.',
   answers: ['custom'],
 
-  run({ subtitles, settings, state }) {
+  run({ subtitles, state }) {
     const dropped = new Set(state.dropStreams)
     const asked = new Set(state.resyncSubtitles.map((stream) => stream.index))
 
@@ -34,7 +36,9 @@ export const resyncSubtitles: RepairModule = {
       // There are no cue times in a picture subtitle to measure.
       if (!isTextSubtitle(stream.codec)) return false
       if (dropped.has(stream.index)) return false
-      return asked.has(stream.index) || settings.resyncSubtitlesOnRepair
+      // Asked for, and nothing else. This used to read a setting that turned
+      // it on for every repair; see `howItWorks` for why that is gone.
+      return asked.has(stream.index)
     })
     if (wanted.length === 0) return {}
 
