@@ -349,3 +349,55 @@ describe('tmdb as a provider', () => {
     expect(isProblem(found) && found.needsLogin).toBe(true)
   })
 })
+
+/*
+ * A file Sonarr has not imported.
+ *
+ * Everything in a download folder is in this state, and so is everything
+ * Sonarr never handled. No path of Sonarr's can contain such a file, and
+ * refusing on that basis threw away the one service that knows the series,
+ * the episode, its title and its air date — leaving a real episode to be
+ * identified as a film named after its series.
+ */
+describe('sonarr, for a file it has not imported', () => {
+  const loose = 'Z:\\seedbox\\Severance.S01E01.1080p.WEB.H264-GROUP.mkv'
+  const query: MetadataQuery = { kind: 'tv', filePath: loose, title: 'Severance', season: 1, episode: 1 }
+
+  it('offers the series it knows by that name, as a guess rather than a certainty', () => {
+    const found = sonarr.readSearch(ok([SERIES]), query)
+    if (isProblem(found)) throw new Error(found.problem)
+    expect(found).toHaveLength(1)
+    expect(found[0]).toMatchObject({ title: 'Severance', tvdbId: 371980, pathMatch: false })
+    // The numbers the name gave are carried, which is what finds the episode.
+    expect(found[0].season).toBe(1)
+    expect(found[0].episode).toBe(1)
+  })
+
+  it('resolves the episode by its number, so the file is an episode and not a film', () => {
+    const found = sonarr.readSearch(ok([SERIES]), query)
+    if (isProblem(found)) throw new Error(found.problem)
+    const episodes = [
+      { seasonNumber: 1, episodeNumber: 1, title: 'Good News About Hell', airDate: '2022-02-18' },
+      { seasonNumber: 1, episodeNumber: 2, title: 'Half Loop', airDate: '2022-02-18' }
+    ]
+    const details = sonarr.readDetails!(ok(episodes), found[0])
+    if (isProblem(details)) throw new Error(details.problem)
+    expect(details.episodeTitle).toBe('Good News About Hell')
+    expect(details.season).toBe(1)
+    expect(details.episode).toBe(1)
+    // Never promoted to a path match: nothing may be filed automatically on it.
+    expect(details.pathMatch).toBe(false)
+  })
+
+  it('offers nothing for a series it does not have under that name', () => {
+    const found = sonarr.readSearch(ok([SERIES]), { ...query, title: 'The Expanse' })
+    expect(isProblem(found)).toBe(true)
+  })
+
+  it('offers only the series asked for, not the whole library', () => {
+    const other = { ...SERIES, id: 9, title: 'The Expanse', path: '/data/TV/The Expanse' }
+    const found = sonarr.readSearch(ok([SERIES, other]), query)
+    if (isProblem(found)) throw new Error(found.problem)
+    expect(found.map((match) => match.title)).toEqual(['Severance'])
+  })
+})

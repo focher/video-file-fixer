@@ -29,7 +29,7 @@ import { newId } from '../ids.js'
 import { analyzeFile } from '../plex/analyze.js'
 import { probeFile } from '../plex/probe.js'
 import { resolveOutput } from '../plex/output.js'
-import { tagsFor, isEpisodeMatch } from '../metadata/tags.js'
+import { tagsFor, isEpisodeMatch, MEDIA_KIND } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
 import { guessEpisode, guessTitle } from '../tmdb.js'
 import { bareNumber, hdVideoFor } from '../plex/metadata.js'
@@ -858,11 +858,10 @@ export class IntakeRun {
     // What somebody set by hand comes first, as it does everywhere else: an
     // episode identified by hand has no match to read, and parking it under
     // the films root would put it where nobody would look for it.
-    const episode = item.edit?.tags
-      ? looksLikeEpisodeTags(item.edit.tags)
-      : item.match
-        ? isEpisodeMatch(item.match)
-        : false
+    const given = item.edit?.tags ?? (item.match ? tagsFor(item.match) : undefined)
+    // The same reading the name gets, so a file named as an episode is not
+    // parked under the films root and then named as one.
+    const episode = given ? episodeTagsFor(given, item.fileName).isEpisode : false
     const root = episode ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
     // Beside the library it would have joined, so parking it is a rename.
     return root.trim() === '' ? host.paths.join(item.watchRoot, INTAKE_HOLD_FOLDER) : host.paths.join(root, INTAKE_HOLD_FOLDER)
@@ -1075,10 +1074,11 @@ export class IntakeRun {
       return
     }
 
-    const isEpisode = looksLikeEpisodeTags(tags)
-    const template = isEpisode ? settings.episodeTemplate : settings.movieTemplate
+    // The name is read where the tags do not say — see `episodeTagsFor`.
+    const shape = episodeTagsFor(tags, item.fileName)
+    const template = shape.isEpisode ? settings.episodeTemplate : settings.movieTemplate
     const sourceStem = host.paths.basename(item.fileName, host.paths.extname(item.fileName))
-    const named = nameFor(template, tags, sourceStem)
+    const named = nameFor(template, shape.tags, sourceStem)
     if (named.problem) {
       this.put(
         noted(item, 'warn', `It cannot be named yet: ${explainProblem(named.problem)} ${adviseProblem(named.problem)}`)
@@ -1106,7 +1106,17 @@ export class IntakeRun {
     this.publish()
 
     try {
-      await this.convert(started, item.edit ?? { tags }, isEpisode, undefined, settings, folder)
+      // `shape.tags` and not `tags`: what the name was built from is what the
+      // file should say, so an episode named from its own name carries the
+      // show, season and number as tags too.
+      await this.convert(
+        started,
+        { ...(item.edit ?? {}), tags: shape.tags },
+        shape.isEpisode,
+        undefined,
+        settings,
+        folder
+      )
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       this.put(moveTo(this.byPath.get(item.sourcePath) ?? started, 'failed', `Could not convert it: ${why}`))
@@ -1248,6 +1258,54 @@ function describeMatch(match: MetadataMatch): string {
  */
 export function looksLikeEpisodeTags(tags: Record<string, string>): boolean {
   return (tags.show ?? '').trim() !== '' && (tags.season_number ?? '').trim() !== ''
+}
+
+/**
+ * Whether this arrival is an episode, with the numbers to name it by.
+ *
+ * The tags come first: a `show` with a season beside it is a statement. Where
+ * they do not say, the *name* is read — which is what the library screen has
+ * always done and what this path did not. A file plainly called
+ * `Tulsa.King.S04E10`, whose lookup had answered "TV" but could not say which
+ * episode, was named with the films pattern and filed under the films root,
+ * as `Tulsa King (2022-11-13).m4v`: the series title and the series' premiere.
+ *
+ * A lookup that answered "TV" is believed on that point even when the name
+ * says nothing — `media_type` 10 is an answer, not a guess — so such a file
+ * is never filed as a film. It will usually fail to be named, and being told
+ * what is missing is the right outcome there.
+ *
+ * What the name supplies is only ever what the tags lack. Where Sonarr said
+ * the file is episode 7 and the release called it S02E06, Sonarr is right and
+ * nothing here touches it.
+ */
+export function episodeTagsFor(
+  tags: Record<string, string>,
+  fileName: string
+): { isEpisode: boolean; tags: Record<string, string> } {
+  if (looksLikeEpisodeTags(tags)) return { isEpisode: true, tags }
+
+  const guessed = guessEpisode(fileName)
+  const saysTv = (tags.media_type ?? '').trim() === MEDIA_KIND.tv
+  if (!guessed) return { isEpisode: saysTv, tags }
+
+  const blank = (key: string): boolean => (tags[key] ?? '').trim() === ''
+  const filled = { ...tags }
+  // The series' own name, which a lookup that found the series put in `title`
+  // because it had no episode to put there. Failing that, the one in the file
+  // name.
+  if (blank('show')) filled.show = (tags.title ?? '').trim() || guessed.show
+  // Moved, not copied: `{title}` in an episode pattern means the episode's
+  // name, and the series' name in that position would read as
+  // "Tulsa King S4E10 - Tulsa King".
+  if (filled.show === (tags.title ?? '').trim()) delete filled.title
+  if (blank('season_number')) filled.season_number = String(guessed.season)
+  if (blank('episode_sort')) filled.episode_sort = String(guessed.episode)
+  if (blank('episode_id')) {
+    filled.episode_id = `${guessed.season}${String(guessed.episode).padStart(2, '0')}`
+  }
+  filled.media_type = MEDIA_KIND.tv
+  return { isEpisode: true, tags: filled }
 }
 
 /** What to call tags set by hand, in a line of the log. */

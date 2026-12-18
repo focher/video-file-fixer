@@ -117,6 +117,26 @@ export const sonarr: MetadataProvider = {
 
     const exact = matches.filter((match) => match.pathMatch)
     if (exact.length > 0) return exact
+
+    /*
+     * No series folder holds this file, and Sonarr still knows the series.
+     *
+     * A file in a download folder has not been imported, so no path of
+     * Sonarr's can contain it — and refusing there threw away the one service
+     * that knows the series, the episode, its title and its air date. The
+     * name says which show and which episode; `readDetails` finds an episode
+     * by its number when no file of the series is this file.
+     *
+     * Still `pathMatch: false`, which is the point. Nothing is identified
+     * automatically on the strength of a name: a watch folder takes a path
+     * match and nothing else, and the screens where somebody is looking weigh
+     * this like any other guess. What changes is that the guess is Sonarr's
+     * own record of the series rather than nothing at all.
+     */
+    const wanted = query.title ? normalizeName(query.title) : ''
+    const named = wanted === '' ? [] : matches.filter((match) => normalizeName(match.title) === wanted)
+    if (named.length > 0) return named
+
     if (query.filePath) {
       return {
         problem: 'Sonarr’s library has no series of that name holding that file.',
