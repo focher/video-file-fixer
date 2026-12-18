@@ -121,7 +121,23 @@ export const tmdb: MetadataProvider = {
       return { problem: 'TMDB rejected the key.', hint: 'Check it under Metadata in Settings.', needsLogin: true }
     }
     if (reply.status >= 400) return { problem: `TMDB answered ${reply.status}.` }
-    return parseSearch(reply.text ?? '', query.kind).map((match) => asMatch(match, query.kind))
+    /*
+     * The numbers asked about travel with the answer.
+     *
+     * A search for a series answers with the series, and the question was
+     * about one episode of it. Sonarr carries the season and episode back for
+     * exactly this reason, and everything downstream reads them: `fillIn`
+     * needs them to ask for the episode at all, `isEpisodeMatch` needs them to
+     * know this is not a film, and the tags need them to write a show, a
+     * season and a number instead of a title. Dropped here, an episode of
+     * "12 12 12" came back looking like a film called 12 12 12.
+     */
+    const numbers =
+      query.kind === 'tv' ? { season: query.season, episode: query.episode } : {}
+    return parseSearch(reply.text ?? '', query.kind).map((match) => ({
+      ...asMatch(match, query.kind),
+      ...numbers
+    }))
   },
 
   /**

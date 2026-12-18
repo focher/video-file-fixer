@@ -4603,6 +4603,19 @@ body.resizing-columns * {
   overflow-wrap: anywhere;
 }
 
+/*
+ * Picking which match is right, in the detail pane.
+ *
+ * Sized to the line it sits on rather than to the pane: this is one value in
+ * a list of facts, and a full-width control there reads as a form to fill in
+ * instead of an answer to correct.
+ */
+.intake-choice {
+  max-width: 100%;
+  font-size: 12px;
+  padding: 1px 4px;
+}
+
 .intake-actions {
   display: flex;
   gap: 7px;

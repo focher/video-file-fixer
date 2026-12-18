@@ -112,6 +112,15 @@ export interface IntakeDeps {
 }
 
 /**
+ * How many of a search's answers are kept for somebody to choose between.
+ *
+ * The same six the bulk metadata screen offers. A list of matches is read to
+ * spot the right one at a glance; past half a dozen it is a search result,
+ * and the Identify screen is the place for that.
+ */
+const CHOICES = 6
+
+/**
  * What the conversion is told to produce, whatever the library settings say.
  *
  * `template` is the one pattern that names this file, settled by the caller
@@ -1026,12 +1035,43 @@ export class IntakeRun {
         ? `${who} matched the name — worth checking (${confidence.why ?? 'no reason given'})`
         : `${who} matched the name`
 
+    /*
+     * What else was on offer, kept on the row.
+     *
+     * Only when there was something to choose between. A service that
+     * fetched this exact file answers with that one film and no runners-up,
+     * and the queue above never reaches here at all, so a list only appears
+     * where a search matched a name — which is the case the person reading
+     * "worth checking" has to be able to act on. Six, as the bulk screen
+     * offers: past that a list stops being a choice and becomes a search.
+     */
+    const choices = answer.matches.length < 2 ? undefined : answer.matches.slice(0, CHOICES)
+
     await this.applyMatch(
       item,
       best,
       confidence.level === 'check' ? 'warn' : 'info',
-      `${how}: ${describeMatch(best)}.`
+      `${how}: ${describeMatch(best)}.`,
+      choices
     )
+  }
+
+  /**
+   * Take one of the other matches the lookup found, because somebody picked.
+   *
+   * A person who looked at the list and chose is the best authority this app
+   * has short of a path match, so this is logged as fact rather than as a
+   * guess worth checking. The list is kept: the point of showing it is that
+   * the first pick might be wrong too.
+   */
+  async chooseMatch(id: string, matchId: string): Promise<void> {
+    const item = this.items().find((one) => one.id === id)
+    if (!item) return
+    const picked = item.choices?.find((one) => String(one.id) === String(matchId))
+    // Nothing offered that: leave the row exactly as it was rather than
+    // clearing a match on the strength of a stale id from a screen.
+    if (!picked) return
+    await this.applyMatch(item, picked, 'info', `Chosen by hand: ${describeMatch(picked)}.`, item.choices)
   }
 
   /** Fill a match in as far as the service will go, and put it on the row. */
@@ -1039,14 +1079,15 @@ export class IntakeRun {
     item: IntakeItem,
     match: MetadataMatch,
     level: IntakeNote['level'],
-    said: string
+    said: string,
+    choices?: MetadataMatch[]
   ): Promise<void> {
     const session = metadataSession({ fetch: (request) => this.deps.fetch(request) }, this.deps.settings)
     const full = await session.fillIn({ ...match, filePath: item.sourcePath })
     const filled = isProblem(full) ? match : full
     const current = this.byPath.get(item.sourcePath) ?? item
     const note = filled.note ? `${said} ${filled.note}` : said
-    this.put(noted({ ...current, match: filled, note }, level, note))
+    this.put(noted({ ...current, match: filled, choices, note }, level, note))
     this.publish()
   }
 

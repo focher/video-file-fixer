@@ -77,6 +77,20 @@ export interface IntakeItem {
   /** What it was decided to be, once something said. */
   match?: MetadataMatch
   /**
+   * The rest of what the search found, when it could not be certain.
+   *
+   * A name match is a database's best guess at a release string, and "worth
+   * checking" is no use to somebody who cannot see what else was on offer.
+   * These are the other answers, kept on the row so the pick can be made —
+   * and remade — without going back to the Identify screen and searching
+   * again by hand.
+   *
+   * Absent when there was nothing to choose between: a service that fetched
+   * this exact file is not guessing, and a list there would only invite
+   * somebody to overrule the one answer in this app that is a fact.
+   */
+  choices?: MetadataMatch[]
+  /**
    * What somebody said this is, on the metadata screen.
    *
    * Separate from `match` because it did not come from a provider and is not

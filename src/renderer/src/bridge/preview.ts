@@ -794,6 +794,7 @@ export function installPreviewBridge(): void {
       poll: async (): Promise<void> => undefined,
       identify: async (): Promise<void> => undefined,
       lookUp: async (): Promise<void> => undefined,
+      chooseMatch: async (): Promise<void> => undefined,
       process: async (): Promise<void> => undefined,
       release: async (): Promise<void> => undefined,
       retry: async (): Promise<void> => undefined,

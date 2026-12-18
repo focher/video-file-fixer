@@ -21,6 +21,7 @@ import {
 import { baseUrl } from '@shared/metadata/providers/types.js'
 import { samePath } from '@shared/metadata/providers/names.js'
 import { underFolder } from '@shared/metadata/providers/sonarr.js'
+import { isEpisodeMatch } from '@shared/metadata/tags.js'
 import type { HttpReply, MetadataQuery } from '@shared/metadata/providers/types.js'
 
 const KEY = { apiKey: 'abc123', url: 'http://nas:7878/' }
@@ -347,6 +348,35 @@ describe('tmdb as a provider', () => {
   it('reports a rejected key as something to go and fix', () => {
     const found = tmdb.readSearch({ status: 401 }, { kind: 'movie', title: 'Dune' })
     expect(isProblem(found) && found.needsLogin).toBe(true)
+  })
+
+  /*
+   * A series search answers with a series, and the question was about an
+   * episode of it. Without the numbers carried back, nothing downstream can
+   * tell the two apart: the match reads as a film named after the show, the
+   * episode call is never made, and the file is named for the series.
+   */
+  it('carries the season and episode asked about into a series match', () => {
+    const found = tmdb.readSearch(ok({ results: [{ id: 1, name: '12 12 12', first_air_date: '2026-02-01' }] }), {
+      kind: 'tv',
+      title: '12 12 12',
+      season: 1,
+      episode: 7
+    })
+    if (isProblem(found)) throw new Error(found.problem)
+    expect(found[0].season).toBe(1)
+    expect(found[0].episode).toBe(7)
+    expect(isEpisodeMatch(found[0])).toBe(true)
+  })
+
+  it('leaves a film alone — a film has no season to carry', () => {
+    const found = tmdb.readSearch(ok({ results: [{ id: 438631, title: 'Dune', release_date: '2021-10-22' }] }), {
+      kind: 'movie',
+      title: 'Dune'
+    })
+    if (isProblem(found)) throw new Error(found.problem)
+    expect(found[0].season).toBeUndefined()
+    expect(found[0].episode).toBeUndefined()
   })
 })
 

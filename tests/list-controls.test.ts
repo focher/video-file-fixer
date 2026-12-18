@@ -33,6 +33,36 @@ const arrivals = read('src/renderer/src/components/IntakePanel.tsx')
 const queue = read('src/renderer/src/components/JobsPanel.tsx')
 const styles = read('src/renderer/src/styles.css')
 
+/*
+ * The lookup's runners-up, offered where the answer is shown.
+ *
+ * A note that says "worth checking" and gives nothing to check against is
+ * an apology, not a control. These hold the picker to the detail pane, to
+ * the match the row is actually showing, and to the choices the lookup kept.
+ */
+describe('choosing which match an arrival is', () => {
+  it('offers the other matches where the identification is shown', () => {
+    expect(arrivals).toMatch(/item\.choices/)
+    expect(arrivals).toMatch(/onChooseMatch\(item\.id, event\.target\.value\)/)
+  })
+
+  it('shows the one it settled on as the selected option', () => {
+    expect(arrivals).toMatch(/value=\{String\(item\.match\.id\)\}/)
+  })
+
+  it('says nothing to choose between when there is nothing to choose between', () => {
+    expect(arrivals).toMatch(/item\.choices && item\.choices\.length > 1/)
+  })
+
+  it('goes to the run rather than writing anything itself', () => {
+    expect(app).toMatch(/intake\.chooseMatch\(id, matchId\)/)
+  })
+
+  it('has a style, so the control sits on the line rather than filling it', () => {
+    expect(styles).toMatch(/\.intake-choice\s*\{/)
+  })
+})
+
 describe('ticking a run of rows', () => {
   it('reads the modifier off the event rather than assuming a plain click', () => {
     const shift = read('src/renderer/src/shift.ts')

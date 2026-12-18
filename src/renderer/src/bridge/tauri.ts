@@ -1715,6 +1715,8 @@ function buildApi() {
         const run = await ensureIntake()
         await run?.lookUp(id)
       },
+      /** Take one of the other matches the lookup found, because somebody picked. */
+      chooseMatch: async (id: string, matchId: string): Promise<void> => intake?.chooseMatch(id, matchId),
       /** Convert it into the hold folder, under the name its details give it. */
       process: async (id: string): Promise<void> => {
         const run = await ensureIntake()

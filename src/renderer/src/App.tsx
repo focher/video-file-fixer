@@ -1895,6 +1895,7 @@ export default function App(): React.JSX.Element {
             }}
             onIdentify={(id) => void identifyArrival(id)}
             onLookUp={(id) => void window.videofilefixer.intake.lookUp(id)}
+            onChooseMatch={(id, matchId) => void window.videofilefixer.intake.chooseMatch(id, matchId)}
             onProcess={(id) => void window.videofilefixer.intake.process(id)}
             onOpenSettings={() => {
               setSettingsSection('watch')

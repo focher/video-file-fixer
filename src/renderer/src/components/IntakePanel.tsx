@@ -18,6 +18,7 @@
 
 import React, { useMemo, useState } from 'react'
 import type { IntakeItem } from '@shared/intake/types.js'
+import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { describeStage, isDismissed, isIdentified, isSettled } from '@shared/intake/types.js'
 import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
 import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
@@ -49,6 +50,20 @@ const TONE: Record<IntakeItem['stage'], string> = {
 
 /** Stages where the file is in hand, and nothing new should be started on it. */
 const WORKING = new Set<IntakeItem['stage']>(['converting', 'checking', 'placing'])
+
+/**
+ * One match, in a line: the series and its numbers, or the film and its year.
+ *
+ * Short on purpose — this reads inside a dropdown beside half a dozen others
+ * that differ by a year or a season, and the thing that tells them apart has
+ * to be visible without widening the pane.
+ */
+function describeChoice(match: MetadataMatch): string {
+  if (match.season != null && match.episode != null) {
+    return `${match.title} — S${match.season}E${match.episode}`
+  }
+  return match.year ? `${match.title} (${match.year})` : match.title
+}
 
 /** A converted file sitting somewhere other than where it came from. */
 function hasConverted(item: IntakeItem): boolean {
@@ -92,6 +107,7 @@ export default function IntakePanel({
   onReveal,
   onIdentify,
   onLookUp,
+  onChooseMatch,
   onProcess,
   onOpenSettings
 }: {
@@ -133,6 +149,8 @@ export default function IntakePanel({
   onIdentify: (id: string) => void
   /** Find out what it is, and write the answer onto the row. */
   onLookUp: (id: string) => void
+  /** Say which of the matches the lookup offered is the right one. */
+  onChooseMatch: (id: string, matchId: string) => void
   /** Convert it into the hold folder, under the name those details give it. */
   onProcess: (id: string) => void
   onOpenSettings: () => void
@@ -501,12 +519,34 @@ export default function IntakePanel({
                         <>
                           <dt>Identified as</dt>
                           <dd>
-                            {item.match.title}
-                            {item.match.season != null && item.match.episode != null
-                              ? ` — S${item.match.season}E${item.match.episode}`
-                              : item.match.year
-                                ? ` (${item.match.year})`
-                                : ''}
+                            {/*
+                              A guess the person can overrule, in place.
+
+                              The lookup keeps the runners-up whenever it was
+                              not certain, and this is the whole use of them:
+                              a note saying "worth checking" that offers
+                              nothing to check against is just an apology.
+                              Picking here is a decision and is logged as one.
+                              With nothing to choose between — a service that
+                              fetched this exact file — the line reads as it
+                              always has.
+                            */}
+                            {item.choices && item.choices.length > 1 ? (
+                              <select
+                                className="intake-choice"
+                                aria-label={`Which one ${item.fileName} is`}
+                                value={String(item.match.id)}
+                                onChange={(event) => onChooseMatch(item.id, event.target.value)}
+                              >
+                                {item.choices.map((option) => (
+                                  <option key={String(option.id)} value={String(option.id)}>
+                                    {describeChoice(option)}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              describeChoice(item.match)
+                            )}
                             {item.match.episodeTitle ? ` — ${item.match.episodeTitle}` : ''}
                             <span className="muted"> · from {item.match.provider}</span>
                           </dd>
