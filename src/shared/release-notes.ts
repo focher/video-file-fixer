@@ -34,6 +34,31 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.5',
+    headline: 'Films with large headers keep their tags, and a wrong year no longer hides a film.',
+    changes: [
+      {
+        title: 'A film with a large header no longer looks untagged',
+        body:
+          'Scanning a film read its whole MP4 header to find the three tags this app writes by hand — the cast, ' +
+          'the rating and the series description. On a long film that header is mostly sample tables and runs to ' +
+          'a hundred megabytes, which was more than the app would read at once: the scan gave up and the file ' +
+          'came back looking as though it carried no tags at all, so the editor showed those fields empty and ' +
+          'every repair decided they needed writing again. Only the one small box the tags live in is read now.'
+      },
+      {
+        title: 'A wrong year in a folder name no longer hides a film from the database',
+        body:
+          'The year read out of a file or folder name goes to themoviedb.org as a filter, so a film in a folder ' +
+          'named for the wrong year came back as "found nothing" — which reads as "this film is not in the ' +
+          'database". The search is now sent a second time without the year when the first one finds nothing. ' +
+          'Nothing is written on the strength of it: a result whose year disagrees with the name is still shown ' +
+          'for you to confirm, so what changes is that "nothing matched" becomes "this matched, but the year is ' +
+          'wrong".'
+      }
+    ]
+  },
+  {
     version: '0.8.4',
     headline: 'Two fixes: tracks are named for what they are, and clearing the list closes the panel.',
     changes: [
