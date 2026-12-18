@@ -733,6 +733,32 @@ export class IntakeRun {
     this.jobs.set(job.id, job)
     const waiting = this.items().find((item) => item.jobId === job.id && item.stage === 'converting')
     if (!waiting) return
+
+    /*
+     * A running job is a note, not a round.
+     *
+     * A repair reports itself about twice a second for as long as ffmpeg
+     * runs, and every one of those used to start a round here: both download
+     * queues fetched, and every watch folder scanned to the bottom. All a
+     * round can do for a job that is still going is repeat its message —
+     * `whileConverting` has no other branch for `queued` or `running` — so
+     * the scan was bought and thrown away, over and over.
+     *
+     * It was not a small waste. Eight conversions at once, each reporting
+     * twice a second, against a watch folder on a network drive that takes a
+     * third of a second to list: a hundred and seventy rounds and eighty
+     * seconds of directory scanning across four repairs, with the window
+     * unusable throughout. The message is written straight into the item
+     * instead, which is the whole of what the round would have achieved.
+     */
+    if (job.state === 'queued' || job.state === 'running') {
+      const note = job.message ?? 'Converting…'
+      if (waiting.note === note) return
+      this.put({ ...waiting, note })
+      this.publish()
+      return
+    }
+
     void this.round()
   }
 
