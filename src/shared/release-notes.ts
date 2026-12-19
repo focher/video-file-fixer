@@ -34,6 +34,38 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.7',
+    headline: 'An episode is identified as an episode, and a doubtful match is yours to settle.',
+    changes: [
+      {
+        title: 'The season and episode asked about now come back with the answer',
+        body:
+          'Looking an episode up asks themoviedb.org about a series, a season and a number, and the answer ' +
+          'arrived carrying the series alone. Everything after that reads those numbers: without them the ' +
+          'match is a film named after the show, the episode itself is never fetched, and the file cannot be ' +
+          'named at all. An episode in a download folder that Sonarr had never imported hit this every time. ' +
+          'The numbers travel with the answer now, and the episode’s own name and air date come with it.'
+      },
+      {
+        title: 'Pick the right match from the list, on the row',
+        body:
+          'A name match is a database’s best guess at a release string, and “worth checking” was no use ' +
+          'without anything to check it against. Looking a file up now keeps the other answers it found, and ' +
+          'the detail pane shows them as a list beside what it settled on. Choosing one is recorded as a ' +
+          'decision somebody made rather than a guess, and the list stays, so a second thought is one click. ' +
+          'Nothing is offered where there was nothing to choose between.'
+      },
+      {
+        title: 'Subtitle timing is measured only for a file somebody asked about',
+        body:
+          'Checking a subtitle track against the audio decodes the audio, and on a long film that is forty ' +
+          'minutes of a repair that was otherwise going to take four. It used to run on every repair if the ' +
+          'setting was on. It is now a thing you ask for, per file, from the subtitle track list — and the ' +
+          'setting that turned it on for everything is gone.'
+      }
+    ]
+  },
+  {
     version: '0.8.6',
     headline: 'The window stays usable while the queue runs, and an episode is filed as an episode.',
     changes: [
