@@ -178,6 +178,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   intakePollSeconds: 30,
   intakeQuietSeconds: 60,
   intakeTakeUnclaimed: true,
+  intakeDismissPatterns: [],
   intakeMode: 'safe-remux'
 }
 

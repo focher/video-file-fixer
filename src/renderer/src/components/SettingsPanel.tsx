@@ -1922,7 +1922,63 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
           </div>
         </Field>
       ) : null}
+
+      <DismissRules {...props} />
     </section>
+  )
+}
+
+/**
+ * Programmes something else already deals with.
+ *
+ * A watch folder is shared, and a nightly talk show that a script of your own
+ * renames and files is not this app's work — but it lands in the same folder,
+ * and every night it was offered, looked up and left for somebody to dismiss
+ * by hand. The decision is about the programme, so it is written once.
+ *
+ * Deliberately plain text rather than a pattern language: these are typed by
+ * somebody who knows what the show is called, and the matching reads them as
+ * words, so the separators a tracker chose never come into it.
+ */
+function DismissRules(props: SettingsPanelProps): React.JSX.Element {
+  const { settings } = props
+  const set = props.onChange
+  const rules = settings.intakeDismissPatterns
+
+  const change = (index: number, value: string): void => {
+    set({ intakeDismissPatterns: rules.map((one, at) => (at === index ? value : one)) })
+  }
+
+  return (
+    <Field
+      label="Dismiss on sight"
+      hint="Anything whose path contains one of these is dismissed as it is found and left exactly where it is. Matched as words, so “The Daily Show” catches “The.Daily.Show.2026.12.19”."
+    >
+      <div className="watch-folders">
+        {rules.length === 0 ? <p className="block-note">None — everything that arrives is offered.</p> : null}
+        {rules.map((rule, index) => (
+          // By position: these are edited as they are typed, and two rows
+          // holding the same half-typed text would otherwise share a key and
+          // swap the caret between them.
+          <div className="watch-folder" key={index}>
+            <input
+              type="text"
+              value={rule}
+              placeholder="The Daily Show"
+              aria-label={`Dismiss anything matching, rule ${index + 1}`}
+              onChange={(event) => change(index, event.target.value)}
+            />
+            <button
+              onClick={() => set({ intakeDismissPatterns: rules.filter((_, at) => at !== index) })}
+              aria-label={`Stop dismissing ${rule.trim() || `rule ${index + 1}`}`}
+            >
+              Remove
+            </button>
+          </div>
+        ))}
+        <button onClick={() => set({ intakeDismissPatterns: [...rules, ''] })}>Add a name…</button>
+      </div>
+    </Field>
   )
 }
 

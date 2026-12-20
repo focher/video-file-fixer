@@ -4648,6 +4648,19 @@ body.resizing-columns * {
   white-space: nowrap;
 }
 
+/*
+ * The same row, holding something being typed rather than a path chosen.
+ *
+ * A folder is picked and then only read; a dismissal rule is written in
+ * place, so the text takes the width the path would have had and the Remove
+ * button stays where the eye already expects it.
+ */
+.watch-folder input[type='text'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+
 .settings-warn {
   margin: 0 0 12px;
   padding: 8px 11px;

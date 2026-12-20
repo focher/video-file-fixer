@@ -25,7 +25,7 @@ import { localHost } from './node-host.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
-import { IntakeRun, describeTags, looksLikeEpisodeTags } from '@shared/intake/run.js'
+import { IntakeRun, describeTags, looksLikeEpisodeTags, type Dismissal } from '@shared/intake/run.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import { isSettled } from '@shared/intake/types.js'
 import type { AppSettings, Job, MetadataEdit } from '@shared/types.js'
@@ -151,10 +151,13 @@ const knowsNothing = async (): Promise<HttpReply> => ({ status: 404, text: '{}' 
 interface Harness {
   run: IntakeRun
   settle: () => Promise<IntakeItem[]>
+  /** The dismissal list as the app would have written it down. */
+  dismissals: () => readonly Dismissal[]
 }
 
 function harness(appSettings: AppSettings): Harness {
   const host = localHost()
+  let written: readonly Dismissal[] = []
   let run!: IntakeRun
   const runner = new RepairRunner(
     { ffmpegPath: FFMPEG!, ffprobePath: FFPROBE! },
@@ -169,7 +172,10 @@ function harness(appSettings: AppSettings): Harness {
     fetch: knowsNothing,
     convert: (result, convertSettings, mode) => runner.enqueue({ result, settings: convertSettings, mode }),
     onItems: () => undefined,
-    onHandled: () => undefined
+    onHandled: () => undefined,
+    onDismissals: (entries) => {
+      written = entries
+    }
   })
 
   const settle = async (): Promise<IntakeItem[]> => {
@@ -181,7 +187,7 @@ function harness(appSettings: AppSettings): Harness {
     }
     throw new Error(`nothing settled: ${run.items().map((one) => `${one.stage} ${one.note}`).join(' | ')}`)
   }
-  return { run, settle }
+  return { run, settle, dismissals: () => written }
 }
 
 /** An arrival nothing can identify, held, ready for somebody to say what it is. */
@@ -271,6 +277,50 @@ describe.runIf(enabled)('an arrival finished by hand', () => {
     expect(done!.stage).toBe('held')
     expect(done!.writtenTo!.startsWith(hold)).toBe(true)
     expect(await readdir(movies)).toEqual([])
+  }, 180_000)
+
+  /*
+   * Dealt with, and written down as dealt with.
+   *
+   * The source stays in the watch folder — it is not ours to move — so
+   * without this the next restart finds an untouched file nothing has a
+   * record of and offers it again, and the person who already converted it
+   * gets to convert it twice. Placing a file records it the same way; this is
+   * the other ending, and it used to record nothing at all.
+   */
+  it('writes the source onto the dismissal list, so it is not offered again', async () => {
+    const kit = harness(settings())
+    const item = await heldUnknown(kit)
+    await kit.run.identifyBy(item.id, { tags: { title: 'Dune', date: '2021-09-15' } })
+    await kit.run.process(item.id)
+    const [done] = await kit.settle()
+
+    expect(done!.stage).toBe('held')
+    expect(done!.dismissedAt, 'the row says so').toBeDefined()
+    expect(kit.dismissals().map((one) => one.path), 'and so does the list').toEqual([item.sourcePath])
+    expect(done!.log.map((note) => note.text).join(' ')).toContain('hold folder')
+  }, 180_000)
+
+  /*
+   * The dismissal is about the source, and placing the converted file is the
+   * opposite of leaving it alone. Left in place it would outrank the record
+   * of a file that is now in the library, and the row would come back after a
+   * restart saying it had been dismissed.
+   */
+  it('lifts that dismissal when the held file is placed anyway', async () => {
+    const kit = harness(settings())
+    const item = await heldUnknown(kit)
+    await kit.run.identifyBy(item.id, { tags: { title: 'Dune', date: '2021-09-15' } })
+    await kit.run.process(item.id)
+    const [held] = await kit.settle()
+    expect(kit.dismissals()).toHaveLength(1)
+
+    await kit.run.release(held!.id)
+    const [placed] = await kit.settle()
+
+    expect(placed!.stage).toBe('done')
+    expect(placed!.dismissedAt).toBeUndefined()
+    expect(kit.dismissals()).toEqual([])
   }, 180_000)
 
   it('says it passed the rules, rather than leaving “held” to be read as broken', async () => {

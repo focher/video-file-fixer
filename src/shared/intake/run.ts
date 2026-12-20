@@ -46,6 +46,7 @@ import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, readiness, sight, type Sight
 import { placementFor, type Placement } from './place.js'
 import { complianceOf } from './compliance.js'
 import { isDismissed, isSettled, moveTo, noted, type IntakeItem, type IntakeNote } from './types.js'
+import { dismissRuleFor } from './dismiss-rules.js'
 
 /**
  * A file somebody has told this app to stop offering, and when.
@@ -155,6 +156,20 @@ export class IntakeRun {
   private readonly handled = new Map<string, number>()
   /** Source files somebody has dismissed, by path. */
   private readonly dismissed = new Map<string, Dismissal>()
+  /**
+   * Files a person has taken back out of the dismissed pile by hand.
+   *
+   * A rule is a standing instruction and runs every round, so without this a
+   * restore lasted exactly one tick: the rule dismissed the file again before
+   * anybody could see it move, which reads as a button that does not work.
+   * Asking for one file is the more specific instruction and wins.
+   *
+   * Held in memory rather than written down, because it is an exception to a
+   * rule rather than a change to it: by the time the app is restarted the
+   * file has normally been through and been recorded as handled, and anything
+   * still sitting there is a file the rule was right about.
+   */
+  private readonly exempt = new Set<string>()
   private readonly jobs = new Map<string, Job>()
   /** One round, or one job's follow-up, at a time. */
   private working = false
@@ -229,6 +244,11 @@ export class IntakeRun {
 
     const claims = await this.readQueues()
     await this.discover()
+    // Before anything is acted on: a file somebody else's script deals with
+    // should not be asked about, let alone converted, in the round that finds
+    // it. Running here also means a rule added this afternoon takes effect on
+    // the files already sitting in the list.
+    this.applyDismissRules()
     await this.advance(claims)
     this.publish()
   }
@@ -376,6 +396,49 @@ export class IntakeRun {
       changed = true
     }
     if (changed) this.saveDismissals()
+  }
+
+  /**
+   * Dismiss what the rules say is somebody else's, and say which rule did it.
+   *
+   * Only files nothing has started on. A rule typed while a conversion is
+   * running is about the next one, not about the one half-written to the
+   * staging folder — stopping that in the middle would leave a part file
+   * nobody asked for and a row that cannot explain itself. Everything settled
+   * is left alone too: a file already in the library is past dismissing.
+   */
+  private applyDismissRules(): void {
+    const patterns = this.deps.settings.intakeDismissPatterns
+    if (!patterns || patterns.length === 0) return
+
+    let changed = false
+    for (const item of this.items()) {
+      if (isDismissed(item) || item.stage !== 'waiting') continue
+      // Asked for by hand, which is the more specific instruction.
+      if (this.exempt.has(item.sourcePath)) continue
+      const rule = dismissRuleFor(item.sourcePath, patterns)
+      if (!rule) continue
+
+      const at = this.now()
+      this.dismissed.set(item.sourcePath, {
+        path: item.sourcePath,
+        fileName: item.fileName,
+        watchRoot: item.watchRoot,
+        at
+      })
+      this.put(
+        noted(
+          { ...item, dismissedAt: at, note: `Dismissed by the rule “${rule}”.` },
+          'info',
+          `Dismissed by the rule “${rule}”. Something else deals with this, and what arrived is left exactly where it is.`
+        )
+      )
+      changed = true
+    }
+    if (changed) {
+      this.saveDismissals()
+      this.publish()
+    }
   }
 
   private async advance(claims: readonly DownloadClaim[]): Promise<void> {
@@ -789,7 +852,7 @@ export class IntakeRun {
 
     const seen = { ...item, converted: probed, findings: result.findings }
     if (!verdict.ok) {
-      this.put(this.hold(seen, verdict.reasons))
+      this.put(this.dealtWithByHand(this.hold(seen, verdict.reasons)))
       return
     }
     /*
@@ -799,9 +862,11 @@ export class IntakeRun {
      */
     if (item.byHand) {
       this.put(
-        this.hold(seen, [
-          'Converted on request, and it passes the rules. It is in the hold folder, ready to be placed.'
-        ])
+        this.dealtWithByHand(
+          this.hold(seen, [
+            'Converted on request, and it passes the rules. It is in the hold folder, ready to be placed.'
+          ])
+        )
       )
       return
     }
@@ -884,6 +949,42 @@ export class IntakeRun {
    * recorded — the source stays in the watch folder, untouched, as it would
    * have anyway.
    */
+  /**
+   * A conversion somebody asked for has finished: write the source down.
+   *
+   * The source is never moved — it is not ours — so nothing on disk says this
+   * file has been dealt with. Placing one records it as handled; this is the
+   * other ending, and it used to record nothing, so the next restart found an
+   * untouched file with no history and offered it again. Somebody who
+   * converted a file last night got to convert it again this morning.
+   *
+   * A dismissal rather than the handled list, because that is what this is: a
+   * standing instruction to stop offering this file, lifted by hand the same
+   * way any other is, and let go of by itself once the file leaves the watch
+   * folder. The row keeps its stage, its reasons and its converted file —
+   * "Place it anyway" still works, and still lifts the dismissal.
+   *
+   * Only for a conversion somebody asked for. A file the automatic pass held
+   * is a file nobody has dealt with yet, and dismissing it would hide the one
+   * thing the hold list is for.
+   */
+  private dealtWithByHand(item: IntakeItem): IntakeItem {
+    if (!item.byHand || isDismissed(item)) return item
+    const at = this.now()
+    this.dismissed.set(item.sourcePath, {
+      path: item.sourcePath,
+      fileName: item.fileName,
+      watchRoot: item.watchRoot,
+      at
+    })
+    this.saveDismissals()
+    return noted(
+      { ...item, dismissedAt: at },
+      'info',
+      'What arrived is left exactly where it is, and will not be offered again.'
+    )
+  }
+
   private hold(item: IntakeItem, reasons: string[]): IntakeItem {
     const held = { ...item, heldFor: reasons }
     const written = item.writtenTo
@@ -1169,7 +1270,14 @@ export class IntakeRun {
   async release(id: string): Promise<void> {
     const item = this.items().find((one) => one.id === id)
     if (!item || item.stage !== 'held' || !item.writtenTo || item.writtenTo === item.sourcePath) return
-    this.put(moveTo({ ...item, heldFor: undefined }, 'placing', 'Released by hand.'))
+    /*
+     * Filing it is the opposite of leaving it alone, so the dismissal a
+     * by-hand conversion wrote goes with it. Left in place it would outrank
+     * the record of a file that is now in the library, and the row would come
+     * back after a restart claiming to have been dismissed.
+     */
+    if (this.dismissed.delete(item.sourcePath)) this.saveDismissals()
+    this.put(moveTo({ ...item, dismissedAt: undefined, heldFor: undefined }, 'placing', 'Released by hand.'))
     await this.round()
   }
 
@@ -1180,6 +1288,7 @@ export class IntakeRun {
     this.handled.delete(item.sourcePath)
     this.sightings.delete(item.sourcePath)
     this.pendingCopies.delete(item.sourcePath)
+    this.exempt.add(item.sourcePath)
     // Asking for it to be done again is asking for it to be done, so a
     // dismissal is lifted rather than quietly outranking the request.
     if (this.dismissed.delete(item.sourcePath)) this.saveDismissals()
@@ -1252,6 +1361,7 @@ export class IntakeRun {
     const item = this.items().find((one) => one.id === id)
     if (!item || !isDismissed(item)) return
     this.dismissed.delete(item.sourcePath)
+    this.exempt.add(item.sourcePath)
     this.saveDismissals()
     this.put(noted({ ...item, dismissedAt: undefined }, 'info', 'Taken back out of the dismissed pile.'))
     await this.round()

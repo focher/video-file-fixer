@@ -952,6 +952,20 @@ export interface AppSettings {
   /** Take files no download queue has heard of, once they have settled. */
   intakeTakeUnclaimed: boolean
   /**
+   * Names that are somebody else's to deal with.
+   *
+   * A watch folder is shared, and not everything landing in it is this app's
+   * work. A talk show a script of your own renames and files every night
+   * still arrives here, and dismissing each night's episode by hand is the
+   * wrong shape of work: the decision is about the programme.
+   *
+   * Each entry is matched against the whole path, as words — separators do
+   * not matter, so `The Daily Show` catches `The.Daily.Show.2026.12.19`.
+   * Anything matching is dismissed on sight and left exactly where it is,
+   * with the rule that did it written on the row.
+   */
+  intakeDismissPatterns: string[]
+  /**
    * What the conversion is allowed to do.
    *
    * `safe-remux` by default, so an arrival that would need its video

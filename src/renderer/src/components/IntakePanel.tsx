@@ -432,7 +432,16 @@ export default function IntakePanel({
                       )}
                     </Slot>
                     <Slot>
-                      {item.stage === 'held' && hasConverted(item) && !dismissed ? (
+                      {/*
+                        Offered on a dismissed row too, which the others are
+                        not. A dismissal is an instruction about the file that
+                        arrived — leave it where it is — and a conversion
+                        somebody asked for writes one as soon as it lands in
+                        the hold folder. Placing the *converted* file is a
+                        different act on a different file, and it is the step
+                        this list exists to make easy.
+                      */}
+                      {item.stage === 'held' && hasConverted(item) ? (
                         <button
                           className="icon-button"
                           onClick={() => onRelease(item.id)}

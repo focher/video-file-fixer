@@ -165,6 +165,129 @@ describe('dismissing an arrival', () => {
   })
 })
 
+/*
+ * A standing dismissal, written once instead of every night.
+ *
+ * The watch folder is shared with a script of somebody's own that renames and
+ * files their talk shows. Those files still land here, and dismissing each
+ * night's episode by hand is the wrong shape of work: the decision is about
+ * the programme, so it is written as a rule and applied on sight.
+ */
+describe('dismissing on sight, by rule', () => {
+  const ruled = (...patterns: string[]): AppSettings => settings({ intakeDismissPatterns: patterns })
+
+  it('dismisses a match in the round that finds it, before anything is asked about it', async () => {
+    await arrive('The.Daily.Show.2026.12.19.1080p.WEB.h264-GROUP.mkv')
+    const kit = kitFor(ruled('The Daily Show'))
+    await kit.run.round()
+
+    const [item] = kit.items()
+    expect(isDismissed(item!), item!.note).toBe(true)
+    expect(item!.note).toContain('The Daily Show')
+    expect(kit.dismissals().map((one) => one.path)).toEqual([item!.sourcePath])
+  })
+
+  it('leaves everything else exactly as it was', async () => {
+    await arrive('Heat.1995.2160p.UHD.BluRay-GROUP.mkv')
+    const kit = kitFor(ruled('The Daily Show', 'Seth Meyers'))
+    await kit.run.round()
+
+    expect(isDismissed(kit.items()[0]!)).toBe(false)
+    expect(kit.dismissals()).toEqual([])
+  })
+
+  it('says which rule did it, rather than leaving the row unable to explain itself', async () => {
+    await arrive('Jimmy.Kimmel.Live.2026.12.19.1080p.mkv')
+    const kit = kitFor(ruled('Seth Meyers', 'Jimmy Kimmel'))
+    await kit.run.round()
+
+    const said = kit.items()[0]!.log.map((note) => note.text).join(' ')
+    expect(said).toContain('Jimmy Kimmel')
+    expect(said).not.toContain('Seth Meyers')
+  })
+
+  /*
+   * A rule typed this afternoon is about the files already sitting in the
+   * list as much as the ones still to come — otherwise the first thing it
+   * does is nothing, which reads as a rule that does not work.
+   */
+  it('catches what is already waiting when the rule is added', async () => {
+    await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(settings())
+    await kit.run.round()
+    expect(isDismissed(kit.items()[0]!)).toBe(false)
+
+    kit.run.settingsChanged(ruled('The Daily Show'))
+    await kit.run.round()
+
+    expect(isDismissed(kit.items()[0]!)).toBe(true)
+  })
+
+  it('does nothing at all with no rules written, which is how it ships', async () => {
+    await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(settings())
+    await kit.run.round()
+
+    expect(isDismissed(kit.items()[0]!)).toBe(false)
+    expect(DEFAULT_SETTINGS.intakeDismissPatterns).toEqual([])
+  })
+
+  /*
+   * A dismissal written by rule is a dismissal, so the same thing lets it go:
+   * once the file is out of the watch folder there is nothing for the
+   * instruction to apply to, and tonight's episode is a different file.
+   */
+  it('is let go of once the file leaves the folder, like any other', async () => {
+    const path = await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(ruled('The Daily Show'))
+    await kit.run.round()
+    expect(kit.dismissals()).toHaveLength(1)
+
+    await unlink(path)
+    await kit.run.round()
+
+    expect(kit.dismissals()).toEqual([])
+  })
+
+  it('can still be lifted by hand for one file, without touching the rule', async () => {
+    await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(ruled('The Daily Show'))
+    await kit.run.round()
+
+    await kit.run.restore(kit.items()[0]!.id)
+
+    // The rule is still written down; what was lifted is this one file, and
+    // the next round must not simply dismiss it again behind the person's
+    // back — a restore that does not survive one tick is not a restore.
+    expect(isDismissed(kit.items()[0]!), 'restored, and left restored').toBe(false)
+  })
+
+  it('still dismisses the next file the rule matches, the exception being one file', async () => {
+    await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(ruled('The Daily Show'))
+    await kit.run.round()
+    await kit.run.restore(kit.items()[0]!.id)
+
+    await arrive('The.Daily.Show.2026.12.20.mkv')
+    await kit.run.round()
+
+    const byName = Object.fromEntries(kit.items().map((one) => [one.fileName, isDismissed(one)]))
+    expect(byName['The.Daily.Show.2026.12.19.mkv'], 'the one asked for').toBe(false)
+    expect(byName['The.Daily.Show.2026.12.20.mkv'], 'and tonight’s, which nobody asked for').toBe(true)
+  })
+
+  it('lets a rescan through too, asking for it again being asking for it', async () => {
+    await arrive('The.Daily.Show.2026.12.19.mkv')
+    const kit = kitFor(ruled('The Daily Show'))
+    await kit.run.round()
+    expect(isDismissed(kit.items()[0]!)).toBe(true)
+
+    await kit.run.retry(kit.items()[0]!.id)
+
+    expect(isDismissed(kit.items()[0]!)).toBe(false)
+  })
+})
+
 describe('letting a dismissal go', () => {
   it('forgets it once the file is no longer in the watched folder', async () => {
     const path = await arrive('some.release.mkv')
