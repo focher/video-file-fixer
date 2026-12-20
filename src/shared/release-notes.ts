@@ -34,6 +34,31 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.8',
+    headline: 'A file you have dealt with stays dealt with, and a programme can be dismissed once instead of nightly.',
+    changes: [
+      {
+        title: 'Converting an arrival by hand writes it down as dealt with',
+        body:
+          'The source file is left exactly where it is, because it is not ours to move — and nothing recorded ' +
+          'that anything had happened to it. The next restart found an untouched file with no history and ' +
+          'offered it again, so a file converted last night came back this morning. It goes on the dismissal ' +
+          'list now, the way a file placed in the library goes on the handled list. The row keeps its stage, ' +
+          'its reasons and its converted file: “Place it anyway” still works, and lifts the dismissal with it.'
+      },
+      {
+        title: 'Dismiss a programme on sight, by name',
+        body:
+          'A watch folder is shared, and not everything landing in it is this app’s work. Settings now takes a ' +
+          'list of names under Watch folders: anything matching is dismissed as it is found and left exactly ' +
+          'where it is, with the rule that did it written on the row. Names are matched as words against the ' +
+          'whole path, so “The Daily Show” catches “The.Daily.Show.2026.12.19” whatever separators a tracker ' +
+          'chose. Restoring one file is the more specific instruction, and the rules leave that file alone ' +
+          'afterwards while still catching tomorrow night’s.'
+      }
+    ]
+  },
+  {
     version: '0.8.7',
     headline: 'An episode is identified as an episode, and a doubtful match is yours to settle.',
     changes: [
