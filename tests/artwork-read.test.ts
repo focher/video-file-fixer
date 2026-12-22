@@ -187,5 +187,7 @@ describe.skipIf(!hasFfmpeg)('reading the picture a file carries', () => {
     // picture plus a handful of box headers — and nowhere near the header.
     expect(total).toBeLessThan(art.bytes.length + 4096)
     expect(total).toBeLessThan(moov.size / 2)
-  })
+  // Encoding ninety thousand frames takes seconds here and longer on a loaded
+  // runner; the default five-second limit is not room enough.
+  }, 30_000)
 })
