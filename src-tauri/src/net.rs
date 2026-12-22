@@ -51,6 +51,10 @@ const FIXED: &[&str] = &[
     // No reach is added by this: it is a prefix this process could already
     // fetch, written down in a second place.
     "https://api.themoviedb.org/3/",
+    // TMDB's pictures are served from a different host than its API, so the
+    // prefix above does not cover them. Cover art is fetched from here as bytes
+    // through `net_fetch`; `tmdb_get` stays text-only and scoped to the API.
+    "https://image.tmdb.org/t/p/",
 ];
 
 /// Hosts a subtitle download may come from.

@@ -10,6 +10,16 @@
  * Probe results (normalised ffprobe output)
  * ------------------------------------------------------------------ */
 
+/**
+ * The shape of picture to put in a file.
+ *
+ * Only two, because only two exist: TMDB serves posters at 2:3 (0.667) and
+ * backdrops at 16:9 (1.778) and nothing square. A third "square" option had no
+ * source left once Apple's catalogue stopped answering, and 0.667 is nearer to
+ * 1.0 than 1.778 is, so it would simply have picked the poster every time.
+ */
+export type ArtworkShape = 'poster' | 'wide'
+
 export type TrackKind = 'video' | 'audio' | 'subtitle' | 'attachment' | 'data'
 
 export interface StreamDisposition {
