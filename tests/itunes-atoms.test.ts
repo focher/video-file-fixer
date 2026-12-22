@@ -15,7 +15,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -24,6 +24,7 @@ import type { RepairHost } from '@shared/host.js'
 import { localHost } from './node-host.js'
 import {
   boxesIn,
+  type Artwork,
   moviePlist,
   movieFromPlist,
   encodeTags,
@@ -31,6 +32,7 @@ import {
   readFreeformTags,
   readTagsFromMoov,
   readTagsFromUdta,
+  sniffArtwork,
   undoHeaderWrite,
   writeFreeformTags,
   writeHeader
@@ -548,5 +550,123 @@ describe('reading the tags out of a header too big to read at once', () => {
   it('reads the same tags from `udta` alone as from the header around it', () => {
     expect(readTagsFromUdta(udta)).toEqual(readTagsFromMoov(moov))
     expect(readTagsFromUdta(udta)).toEqual(tags)
+  })
+})
+
+/** The file's whole `moov`, for asserting against what the header says. */
+async function wholeMoov(path: string): Promise<Uint8Array> {
+  const bytes = new Uint8Array(await readFile(path))
+  const moov = boxesIn(bytes, 0, bytes.length).find((top) => top.type === 'moov')!
+  return bytes.subarray(moov.start, moov.start + moov.size)
+}
+
+/*
+ * The picture is a binary payload where every other tag is text, and the
+ * library it has to fit already holds JPEGs in `covr` as well-known type 13.
+ * The fixtures are made by ffmpeg so no image is checked in.
+ */
+describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
+  let jpegFixture: string
+  let otherJpegFixture: string
+  let pngFixture: string
+
+  async function still(name: string, colour: string): Promise<string> {
+    const path = join(dir, name)
+    await run(FFMPEG!, [
+      '-loglevel', 'error',
+      '-f', 'lavfi', '-i', `color=c=${colour}:s=120x180`,
+      '-frames:v', '1', '-y', path
+    ])
+    return path
+  }
+
+  // A plain Uint8Array: readFile hands back a Buffer, which `toEqual` will not
+  // take for the Uint8Array the header read returns.
+  async function artworkOf(path: string): Promise<Artwork> {
+    return sniffArtwork(new Uint8Array(await readFile(path)))!
+  }
+
+  beforeEach(async () => {
+    jpegFixture = await still('red.jpg', 'red')
+    otherJpegFixture = await still('blue.jpg', 'blue')
+    pngFixture = await still('red.png', 'red')
+  })
+
+  it('recognises a JPEG and a PNG by their first bytes, and nothing else', () => {
+    expect(sniffArtwork(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.kind).toBe('jpeg')
+    expect(sniffArtwork(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))?.kind).toBe('png')
+    expect(sniffArtwork(new Uint8Array([0x47, 0x49, 0x46, 0x38]))).toBeUndefined()
+    expect(sniffArtwork(new Uint8Array([]))).toBeUndefined()
+  })
+
+  it('writes a JPEG into covr and reads it back', async () => {
+    const path = await film()
+    const art = await artworkOf(jpegFixture)
+    expect(art.kind).toBe('jpeg')
+    await writeFreeformTags(path, { artwork: art }, localHost())
+    const back = readTagsFromMoov(await wholeMoov(path))
+    expect(back.artwork?.kind).toBe('jpeg')
+    expect(back.artwork?.bytes).toEqual(art.bytes)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('writes a PNG as well-known type 14', async () => {
+    const path = await film()
+    const art = await artworkOf(pngFixture)
+    expect(art.kind).toBe('png')
+    await writeFreeformTags(path, { artwork: art }, localHost())
+    const moov = await wholeMoov(path)
+    const back = readTagsFromMoov(moov)
+    expect(back.artwork?.kind).toBe('png')
+    expect(back.artwork?.bytes).toEqual(art.bytes)
+
+    // The type is the four bytes after the `data` box's own header.
+    const type = new TextEncoder().encode('data')
+    let at = -1
+    for (let i = 4; i + 12 <= moov.length; i++) {
+      if (type.every((byte, k) => moov[i + k] === byte)) at = i
+    }
+    expect(at).toBeGreaterThan(0)
+    expect(moov.subarray(at + 4, at + 8)).toEqual(new Uint8Array([0, 0, 0, 14]))
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('leaves the other tags alone', async () => {
+    const path = await film()
+    await writeFreeformTags(
+      path,
+      { rating: 'us-tv|TV-MA|600|', people: { cast: ['Jane Doe'] } },
+      localHost()
+    )
+    const art = await artworkOf(jpegFixture)
+    await writeFreeformTags(path, { artwork: art }, localHost())
+    const back = readTagsFromMoov(await wholeMoov(path))
+    expect(back.rating).toBe('us-tv|TV-MA|600|')
+    expect(back.people?.cast).toEqual(['Jane Doe'])
+    expect(back.artwork?.bytes).toEqual(art.bytes)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('replaces every existing image with one entry', async () => {
+    const path = await film()
+    const first = await artworkOf(jpegFixture)
+    const second = await artworkOf(otherJpegFixture)
+    expect(second.bytes).not.toEqual(first.bytes)
+    await writeFreeformTags(path, { artwork: first }, localHost())
+    await writeFreeformTags(path, { artwork: second }, localHost())
+
+    const moov = await wholeMoov(path)
+    expect(readTagsFromMoov(moov).artwork?.bytes).toEqual(second.bytes)
+    // One `covr` entry, and one picture in it.
+    const text = new TextDecoder('latin1').decode(moov)
+    expect(text.split('covr').length - 1).toBe(1)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('says nothing to write when the file already carries those exact bytes', async () => {
+    const path = await film()
+    const art = await artworkOf(jpegFixture)
+    expect((await writeFreeformTags(path, { artwork: art }, localHost())).changed).toBe(true)
+    expect((await writeFreeformTags(path, { artwork: art }, localHost())).changed).toBe(false)
   })
 })

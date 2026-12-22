@@ -45,6 +45,31 @@ export interface FreeformTags {
    * written at once rather than a field at a time.
    */
   people?: MovieInfo
+  /**
+   * `covr`: the poster. The one tag whose payload is bytes rather than text.
+   *
+   * Written as a single `data` entry whatever the file held before. Some
+   * files carry two pictures in one `covr` and every reader takes the first,
+   * so the second was never seen and is not worth keeping.
+   */
+  artwork?: Artwork
+}
+
+/** A picture, and which of the two formats Apple's `data` box has a number for it is. */
+export interface Artwork {
+  bytes: Uint8Array
+  kind: 'jpeg' | 'png'
+}
+
+/** Which format a picture is, by its first bytes, or nothing when it is neither. */
+export function sniffArtwork(bytes: Uint8Array): Artwork | undefined {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { bytes, kind: 'jpeg' }
+  }
+  if (bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return { bytes, kind: 'png' }
+  }
+  return undefined
 }
 
 /** The `iTunMOVI` dictionary, in Apple's own key order. */
@@ -152,6 +177,42 @@ function dataBox(value: string): Uint8Array {
   putU32(payload, 4, 0)
   payload.set(body, 8)
   return box('data', payload)
+}
+
+/** The well-known types a `data` box uses for a picture. */
+const ARTWORK_TYPE = { jpeg: 13, png: 14 } as const
+
+/** A `data` box holding a picture: type 13 for JPEG, 14 for PNG, and the raw bytes. */
+function artworkDataBox(art: Artwork): Uint8Array {
+  const payload = new Uint8Array(8 + art.bytes.length)
+  putU32(payload, 0, ARTWORK_TYPE[art.kind])
+  putU32(payload, 4, 0)
+  payload.set(art.bytes, 8)
+  return box('data', payload)
+}
+
+/**
+ * The first picture in a `covr`, and nothing past it.
+ *
+ * A `data` box of any other type is not a picture this knows how to name, so
+ * it reads as no picture rather than as a wrong one.
+ */
+function readArtworkBox(bytes: Uint8Array, start: number, end: number): Artwork | undefined {
+  const data = find(bytes, start, end, 'data')
+  if (!data) return undefined
+  const from = data.start + data.header + 8
+  if (from > data.start + data.size) return undefined
+  const type = u32(bytes, data.start + data.header)
+  const kind = type === ARTWORK_TYPE.jpeg ? 'jpeg' : type === ARTWORK_TYPE.png ? 'png' : undefined
+  if (!kind) return undefined
+  // Copied out, so the picture does not keep the whole header alive.
+  return { bytes: bytes.slice(from, data.start + data.size), kind }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
 }
 
 function readDataBox(bytes: Uint8Array, start: number, end: number): string | undefined {
@@ -273,11 +334,12 @@ export function movieFromPlist(plist: string): MovieInfo {
  * Reading and writing the header
  * ------------------------------------------------------------------ */
 
-/** Which atom holds each of the three, and whether it is a freeform one. */
+/** Which atom holds each of the four, and whether it is a freeform one. */
 const ATOMS = {
   seriesDescription: { type: 'sdes', freeform: false },
   rating: { type: 'iTunEXTC', freeform: true },
-  people: { type: 'iTunMOVI', freeform: true }
+  people: { type: 'iTunMOVI', freeform: true },
+  artwork: { type: 'covr', freeform: false }
 } as const
 
 /** The tags, as the ilst they would be written as. */
@@ -292,6 +354,9 @@ export function encodeTags(tags: FreeformTags): { type: string; freeform: boolea
   if (tags.seriesDescription !== undefined) add(ATOMS.seriesDescription, tags.seriesDescription)
   if (tags.rating !== undefined) add(ATOMS.rating, tags.rating)
   if (tags.people !== undefined) add(ATOMS.people, moviePlist(tags.people))
+  if (tags.artwork !== undefined) {
+    out.push({ ...ATOMS.artwork, bytes: box(ATOMS.artwork.type, artworkDataBox(tags.artwork)) })
+  }
   return out
 }
 
@@ -327,6 +392,12 @@ export function readTagsFromUdta(udta: Uint8Array): FreeformTags {
 
   for (const entry of boxesIn(udta, childrenOf(udta, ilst), ilst.start + ilst.size)) {
     const name = nameOfEntry(udta, entry)
+    if (name === ATOMS.artwork.type) {
+      const art = readArtworkBox(udta, entry.start + entry.header, entry.start + entry.size)
+      // The first `covr` that holds a picture wins, as it does for a player.
+      if (art && !found.artwork) found.artwork = art
+      continue
+    }
     const value = readDataBox(udta, entry.start + entry.header, entry.start + entry.size)
     if (value === undefined) continue
     if (name === ATOMS.seriesDescription.type) found.seriesDescription = value
@@ -351,7 +422,9 @@ export function moovWithTags(moov: Uint8Array, tags: FreeformTags): Uint8Array |
   const sameAlready =
     (tags.seriesDescription === undefined || tags.seriesDescription === (current.seriesDescription ?? '')) &&
     (tags.rating === undefined || tags.rating === (current.rating ?? '')) &&
-    (tags.people === undefined || moviePlist(tags.people) === moviePlist(current.people ?? {}))
+    (tags.people === undefined || moviePlist(tags.people) === moviePlist(current.people ?? {})) &&
+    (tags.artwork === undefined ||
+      (current.artwork !== undefined && sameBytes(tags.artwork.bytes, current.artwork.bytes)))
   if (sameAlready) return undefined
 
   const ours = new Set(wanted.map((entry) => entry.type))
