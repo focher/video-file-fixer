@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { AppSettings, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
+import type { AppSettings, ArtworkShape, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
 import { compareNames } from '@shared/natural-order.js'
 import { languageName } from '@shared/languages.js'
 import LanguagePicker from './LanguagePicker.js'
@@ -658,6 +658,33 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
           spellCheck={false}
           onChange={(event) => set({ tmdbCredential: event.target.value })}
         />
+      </Field>
+
+      <Field
+        label="Artwork"
+        inline
+        hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one fetched from themoviedb.org, which needs the key above. A file that already has artwork is left alone."
+      >
+        <input
+          type="checkbox"
+          checked={settings.artwork}
+          onChange={(event) => set({ artwork: event.target.checked })}
+        />
+        <span className="muted">Give files artwork</span>
+      </Field>
+
+      <Field
+        label="Shape to fetch"
+        hint="Applies to fetched images only. Artwork copied from a neighbouring file keeps whatever shape that neighbour has, so a folder stays consistent. Poster is the shape Plex cuts its tiles for; wide gets letterboxed there."
+      >
+        <select
+          value={settings.artworkShape}
+          disabled={!settings.artwork}
+          onChange={(event) => set({ artworkShape: event.target.value as ArtworkShape })}
+        >
+          <option value="poster">Poster (2:3)</option>
+          <option value="wide">Wide (16:9)</option>
+        </select>
       </Field>
 
       <p className="section-hint">

@@ -789,6 +789,30 @@ export interface AppSettings {
   tmdbCredential: string
 
   /**
+   * Whether a processed file is given artwork at all.
+   *
+   * On by default, because a file with no picture is a grey tile in Plex and
+   * the rest of the folder usually has one. When it is off the feature does
+   * nothing: no folder is scanned for a neighbour to copy from, and nothing is
+   * fetched from TMDB. A file that already carries artwork is not touched
+   * either way.
+   */
+  artwork: boolean
+
+  /**
+   * Which shape of picture to fetch from TMDB: a poster (2:3) or a wide
+   * backdrop (16:9).
+   *
+   * Applies to fetching only. Artwork copied from a neighbouring file keeps
+   * whatever shape that neighbour has — matching what is already there is the
+   * point of copying, and the copy is tried first. Poster by default because
+   * it is the shape Plex's tile is cut for; a 16:9 image letterboxes badly in
+   * it. There is no square: TMDB serves none, and the only catalogue that did
+   * has been shut down.
+   */
+  artworkShape: ArtworkShape
+
+  /**
    * Which metadata services to ask, by provider id.
    *
    * In the order the registry prefers rather than the order of this list: a
