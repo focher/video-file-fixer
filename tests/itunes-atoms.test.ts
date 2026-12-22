@@ -906,6 +906,46 @@ describe.skipIf(!hasFfmpeg)('growing into the free box behind the header', () =>
     expect(await stillPlays(path)).toBe(true)
   })
 
+  /*
+   * A `free` box whose declared size is zero means "to the end of the file",
+   * and that is what the walk reads it as — a span with `mdat` inside it.
+   * Taking that for room would write the header, and the filler struck out
+   * behind the header, straight into the film, and the undo carries only the
+   * header and eight bytes so it could not put the film back.
+   *
+   * Four bytes of a real film are flipped to make one, because the only way
+   * to have this layout is for something else to have written it wrong. The
+   * file does not decode before or after — that is what being wrong means —
+   * and the whole of the claim is that this does not make it worse.
+   */
+  it('refuses a free box that claims the rest of the file as room', async () => {
+    const path = await film('zero.m4v')
+    const written = await topLevel(path)
+    const freeAt = written
+      .slice(0, written.findIndex((one) => one.type === 'free'))
+      .reduce((sum, one) => sum + one.size, 0)
+    await localHost().writeRange(path, freeAt, new Uint8Array(4))
+
+    const before = await topLevel(path)
+    // The walk now stops at that box, with the film inside it.
+    expect(before.map((one) => one.type)).toEqual(['ftyp', 'moov', 'free'])
+    const bytes = new Uint8Array(await readFile(path))
+
+    const art = await poster('small.jpg', '64x96')
+    // Small enough to fit the room that box claims, so what declines it is
+    // the guard and not the picture being too big to have a go at.
+    expect(art.bytes.length).toBeLessThan(room(before))
+
+    const write = await writeArtwork(path, art, localHost())
+    expect(write.changed).toBe(false)
+    expect(write.note).toContain('no room')
+    expect(write.undo).toBeUndefined()
+
+    // Not one byte of the film touched, which is the only thing at stake.
+    expect(await topLevel(path)).toEqual(before)
+    expect(new Uint8Array(await readFile(path))).toEqual(bytes)
+  })
+
   it('still appends for ordinary tags, as it always has', async () => {
     const path = await paddedFilm('cast.m4v', 16 * 1024)
     const before = await topLevel(path)

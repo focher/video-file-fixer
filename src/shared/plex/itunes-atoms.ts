@@ -808,15 +808,35 @@ async function putHeader(
    * be more room again, but the first one is already the whole of what makes
    * this cheap, and every byte of room is a byte more to put back on an undo.
    *
-   * A combined span past four gigabytes is left alone, because the eight-byte
-   * header this re-strikes the remainder with has no way to say a number that
-   * large. Nothing writes a `free` box anywhere near it; a box that ran to the
-   * end of a very long file could still read as one, and that file would be
-   * the wrong one to find out on.
+   * Three things disqualify a box that is otherwise `free`, and the film is
+   * what each of them protects:
+   *
+   * - **Nothing follows it in the walk.** A box whose declared size is zero
+   *   means "to the end of the file", and that is what the walk hands back
+   *   for one — a span that swallows `mdat` and every byte of the film with
+   *   it. Taking that as room would write the header, and the filler behind
+   *   the header, straight into the sample data, and the undo could not put
+   *   it back. A size-zero box is always the last the walk produces, so
+   *   requiring a box behind it declines exactly that case and leaves both
+   *   shapes a real file has — `moov, free, mdat` and `moov, free, free,
+   *   mdat` — absorbing as they are.
+   * - **A sixty-four-bit size header.** The undo puts the box back with the
+   *   eight-byte header used everywhere else here, which would span the same
+   *   range but differ in its first sixteen bytes from what was there.
+   *   ffmpeg never writes one, so declining costs nothing and the undo is
+   *   byte-for-byte rather than merely equivalent.
+   * - **A combined span past four gigabytes**, which that eight-byte header
+   *   has no way to say.
    */
-  const behind = boxes[boxes.indexOf(moovBox) + 1]
-  const roomBehind = behind?.type === 'free' ? behind.size : 0
-  const absorbed = moovBox.size + roomBehind <= 0xffffffff ? roomBehind : 0
+  const at = boxes.indexOf(moovBox)
+  const behind = boxes[at + 1]
+  const absorbed =
+    behind?.type === 'free' &&
+    behind.header === 8 &&
+    boxes[at + 2] !== undefined &&
+    moovBox.size + behind.size <= 0xffffffff
+      ? behind.size
+      : 0
 
   const spare = moovBox.size + absorbed - rebuilt.length
   // A gap of one to seven bytes cannot be filled: the smallest box there is
