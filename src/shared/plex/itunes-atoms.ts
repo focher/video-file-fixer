@@ -709,11 +709,13 @@ function freeHeader(size: number): Uint8Array {
  * Put these tags into this MP4.
  *
  * The header is replaced, never the film. Where the new header fits in the
- * space the old one had, it goes there. Where it does not, it is appended and
- * the old one is marked `free` — which is what mp4v2 does, and the order of
- * the two writes is what makes it safe to interrupt: until the old header is
- * struck out the file still reads, with the old tags, and after it the file
- * reads with the new ones. There is no moment at which it reads as neither.
+ * space the old one had — plus the `free` padding behind it, which is room
+ * as much as the old header's own bytes are — it goes there. Where it does
+ * not, it is appended and the old one is marked `free` — which is what mp4v2
+ * does, and the order of the two writes is what makes it safe to interrupt:
+ * until the old header is struck out the file still reads, with the old tags,
+ * and after it the file reads with the new ones. There is no moment at which
+ * it reads as neither.
  *
  * Nothing moves either way, so no chunk offset has to be corrected: the
  * sample data stays exactly where every table already says it is.
@@ -722,6 +724,45 @@ export async function writeHeader(
   path: string,
   wanted: { tags?: FreeformTags; chapterName?: string },
   host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>
+): Promise<TagWrite> {
+  return putHeader(path, wanted, host, {})
+}
+
+/**
+ * Just the picture, and never past the end of the film.
+ *
+ * Appending is correct for a tag that has to be written and wrong for a
+ * picture, because an appended header is a header behind the film — which is
+ * the exact fault `check.mp4-faststart` calls a blocker and proposes a full
+ * rewrite of six gigabytes to fix. A poster is not worth that, and it is not
+ * worth a file that stops direct playing on the far end either. So where the
+ * picture does not fit in the room already beside the header, it is not
+ * written, and this says so.
+ *
+ * Which is less of a refusal than it sounds: the room beside the header is
+ * usually the two to twelve megabytes of `free` that `+faststart` left there,
+ * and a poster is a hundred-odd kilobytes.
+ */
+export async function writeArtwork(
+  path: string,
+  artwork: Artwork,
+  host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>
+): Promise<TagWrite> {
+  return putHeader(path, { tags: { artwork } }, host, { neverAppend: true })
+}
+
+/**
+ * The one implementation both of those are.
+ *
+ * `neverAppend` is the whole of the difference, and it is not a public
+ * choice: a caller writing tags wants the append, and a caller writing a
+ * picture must not have it.
+ */
+async function putHeader(
+  path: string,
+  wanted: { tags?: FreeformTags; chapterName?: string },
+  host: Pick<RepairHost, 'stat' | 'readRange' | 'writeRange'>,
+  options: { neverAppend?: boolean }
 ): Promise<TagWrite> {
   const tags = wanted.tags ?? {}
   const nothing: TagWrite = { changed: false, inPlace: true, note: 'The file already said all of it.' }
@@ -751,7 +792,33 @@ export async function writeHeader(
   }
   if (!rebuilt) return nothing
 
-  const spare = moovBox.size - rebuilt.length
+  /*
+   * The box sitting immediately behind the header, where it is a `free` one.
+   *
+   * `free` is padding every reader is required to skip, so the header may
+   * take as much of it as it needs and strike the remainder out again at its
+   * new end. It is not a rare case: ten of the eighteen films this app wrote
+   * most recently carry two to twelve megabytes of it directly behind `moov`,
+   * which is what `+faststart` leaves when it moves a header it has already
+   * written to the front of the file. A poster drops straight into that, and
+   * without this the header would be appended past the end of the film with
+   * nine megabytes of nothing sitting right behind it.
+   *
+   * Only the box immediately behind is taken. A second `free` after it would
+   * be more room again, but the first one is already the whole of what makes
+   * this cheap, and every byte of room is a byte more to put back on an undo.
+   *
+   * A combined span past four gigabytes is left alone, because the eight-byte
+   * header this re-strikes the remainder with has no way to say a number that
+   * large. Nothing writes a `free` box anywhere near it; a box that ran to the
+   * end of a very long file could still read as one, and that file would be
+   * the wrong one to find out on.
+   */
+  const behind = boxes[boxes.indexOf(moovBox) + 1]
+  const roomBehind = behind?.type === 'free' ? behind.size : 0
+  const absorbed = moovBox.size + roomBehind <= 0xffffffff ? roomBehind : 0
+
+  const spare = moovBox.size + absorbed - rebuilt.length
   // A gap of one to seven bytes cannot be filled: the smallest box there is
   // has an eight-byte header. Appending is correct in that case and costs the
   // same as everywhere else, so it is not worth a cleverer answer.
@@ -761,10 +828,37 @@ export async function writeHeader(
     return {
       changed: true,
       inPlace: true,
-      note: 'Wrote the tags into the header where it already was.',
-      // The whole of it, because the whole of it was overwritten — including
-      // the gap the filler went into, which the old header covers as well.
-      undo: { restore: { at: moovBox.start, bytes: moov } }
+      note: absorbed > 0
+        ? 'Wrote the tags into the header where it already was, growing it into the padding behind it.'
+        : 'Wrote the tags into the header where it already was.',
+      /*
+       * The whole of the combined span, which is the old header and — where a
+       * `free` box behind it was taken into the room — the eight bytes that
+       * said how long that box was. They go back whether or not the new header
+       * reached them: the filler struck out at its new end covers where that
+       * box began either way, so without putting them back the file would have
+       * a hole where its own header used to be and the walk would run off the
+       * end of the chain there.
+       *
+       * What the `free` box held past those eight bytes is not put back and
+       * does not need to be: it is padding, it was padding before, and
+       * carrying twelve megabytes of it around to restore it byte for byte
+       * would cost more than the write it is undoing.
+       */
+      undo: {
+        restore: {
+          at: moovBox.start,
+          bytes: absorbed > 0 ? join([moov, freeHeader(absorbed)]) : moov
+        }
+      }
+    }
+  }
+
+  if (options.neverAppend) {
+    return {
+      changed: false,
+      inPlace: true,
+      note: 'There is no room beside the header for the picture, and the only way to make room would move the header behind the film — which is the fault this app exists to fix. The picture was not written.'
     }
   }
 

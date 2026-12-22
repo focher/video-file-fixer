@@ -34,6 +34,7 @@ import {
   readTagsFromUdta,
   sniffArtwork,
   undoHeaderWrite,
+  writeArtwork,
   writeFreeformTags,
   writeHeader
 } from '@shared/plex/itunes-atoms.js'
@@ -560,6 +561,12 @@ async function wholeMoov(path: string): Promise<Uint8Array> {
   return bytes.subarray(moov.start, moov.start + moov.size)
 }
 
+/** Every box at the top level of the file, which is the level `moov` sits at. */
+async function topLevel(path: string): Promise<{ type: string; size: number }[]> {
+  const bytes = new Uint8Array(await readFile(path))
+  return boxesIn(bytes, 0, bytes.length).map((one) => ({ type: one.type, size: one.size }))
+}
+
 /** Hand-built boxes, for headers no tagger here would produce. */
 function mk(type: string, ...parts: Uint8Array[]): Uint8Array {
   const payload = Uint8Array.from(parts.flatMap((part) => [...part]))
@@ -774,5 +781,147 @@ describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
     const art = await artworkOf(jpegFixture)
     expect((await writeFreeformTags(path, { artwork: art }, localHost())).changed).toBe(true)
     expect((await writeFreeformTags(path, { artwork: art }, localHost())).changed).toBe(false)
+  })
+})
+
+/*
+ * The room ffmpeg already left behind the header.
+ *
+ * Ten of the eighteen films this app wrote most recently carry a `free` box
+ * of two to twelve megabytes directly behind `moov` — the hole `+faststart`
+ * leaves when it moves a header it has already written to the front of the
+ * file. A poster is a hundred-odd kilobytes and drops straight into that
+ * hole, and until this it did not: the writer measured `moov` alone, so a
+ * header one byte too long was appended past the end of the film with nine
+ * megabytes of nothing sitting directly behind it.
+ *
+ * Appending is what puts a file into the state `check.mp4-faststart` calls a
+ * blocker, so a picture never does it: where it will not fit, it is not
+ * written. Ordinary tags still append exactly as they always have — that
+ * path is nothing to do with artwork, and for a tag that has to be written
+ * it is still the only safe thing there is.
+ */
+describe.skipIf(!hasFfmpeg)('growing into the free box behind the header', () => {
+  /**
+   * A film with real padding behind its header.
+   *
+   * `-moov_size` is ffmpeg's own reservation: it keeps that many bytes at the
+   * front of the file for the header and pads whatever the header does not
+   * use with a `free` box, which is the layout those ten films have.
+   * `+faststart` is switched back off because it overrides the reservation —
+   * its second pass moves the header forward and leaves eight bytes behind
+   * it, which is a `free` box and no room at all. That is what plain `film()`
+   * is, and it is why `film()` cannot stand in for one of those ten.
+   */
+  async function paddedFilm(name: string, reserved: number): Promise<string> {
+    return film(name, ['-movflags', '-faststart', '-moov_size', String(reserved)])
+  }
+
+  /** Everything the header may grow into: itself, and the `free` box behind it. */
+  function room(boxes: { type: string; size: number }[]): number {
+    const at = boxes.findIndex((one) => one.type === 'moov')
+    const behind = boxes[at + 1]
+    return boxes[at].size + (behind?.type === 'free' ? behind.size : 0)
+  }
+
+  /** A poster at a real poster's shape, generated so no image is checked in. */
+  async function poster(name: string, size: string): Promise<Artwork> {
+    const path = join(dir, name)
+    await run(FFMPEG!, [
+      '-loglevel', 'error',
+      '-f', 'lavfi', '-i', `testsrc2=s=${size}`,
+      '-frames:v', '1', '-q:v', '1', '-y', path
+    ])
+    return sniffArtwork(new Uint8Array(await readFile(path)))!
+  }
+
+  it('grows into the free box behind the header', async () => {
+    const path = await paddedFilm('padded.m4v', 128 * 1024)
+    const before = await topLevel(path)
+    const size = (await stat(path)).size
+    const art = await poster('fits.jpg', '800x1200')
+    // Both halves of the fixture are the point of the test, so neither is
+    // assumed: a poster-sized picture, and room behind the header to take it.
+    expect(art.bytes.length).toBeGreaterThan(64 * 1024)
+    expect(art.bytes.length).toBeLessThan(room(before))
+
+    const write = await writeArtwork(path, art, localHost())
+    expect(write.changed).toBe(true)
+    expect(write.inPlace).toBe(true)
+
+    const after = await topLevel(path)
+    expect(after.map((one) => one.type)).toEqual(before.map((one) => one.type))
+    expect(after.findIndex((one) => one.type === 'moov'))
+      .toBeLessThan(after.findIndex((one) => one.type === 'mdat'))
+    // Nothing appended, and the `free` box gave up exactly what `moov` took.
+    expect((await stat(path)).size).toBe(size)
+    expect(room(after)).toBe(room(before))
+
+    expect(readTagsFromMoov(await wholeMoov(path)).artwork?.bytes).toEqual(art.bytes)
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('refuses rather than appending when the picture is bigger than the room', async () => {
+    const path = await paddedFilm('tight.m4v', 128 * 1024)
+    const before = await topLevel(path)
+    const size = (await stat(path)).size
+    const huge = await poster('huge.jpg', '1400x2100')
+    expect(huge.bytes.length).toBeGreaterThan(room(before))
+
+    const write = await writeArtwork(path, huge, localHost())
+    expect(write.changed).toBe(false)
+    expect(write.note).toContain('no room')
+    expect(write.undo).toBeUndefined()
+
+    // Nothing moved, nothing appended, and the file still has no picture.
+    expect(await topLevel(path)).toEqual(before)
+    expect((await stat(path)).size).toBe(size)
+    expect(readTagsFromMoov(await wholeMoov(path)).artwork).toBeUndefined()
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('puts the header, and the free box behind it, back as they were', async () => {
+    const path = await paddedFilm('undone.m4v', 128 * 1024)
+    const before = await topLevel(path)
+    const size = (await stat(path)).size
+    // Everything up to and including `moov`, plus the eight bytes that say
+    // how long the `free` box behind it is: every byte the write is allowed
+    // to touch that anything ever reads. What the `free` box holds past its
+    // own header is padding, and putting that back would mean carrying
+    // twelve megabytes of nothing around to no end.
+    const moovAt = before.findIndex((one) => one.type === 'moov')
+    const span = before.slice(0, moovAt + 1).reduce((sum, one) => sum + one.size, 0) + 8
+    const header = await localHost().readRange(path, 0, span)
+
+    const write = await writeArtwork(path, await poster('fits.jpg', '800x1200'), localHost())
+    expect(write.changed).toBe(true)
+    expect(write.undo).toBeDefined()
+
+    await undoHeaderWrite(path, write.undo!, localHost())
+
+    expect(await topLevel(path)).toEqual(before)
+    expect(await localHost().readRange(path, 0, span)).toEqual(header)
+    expect((await stat(path)).size).toBe(size)
+    expect(await readFreeformTags(path, localHost())).toEqual({})
+    expect(await stillPlays(path)).toBe(true)
+  })
+
+  it('still appends for ordinary tags, as it always has', async () => {
+    const path = await paddedFilm('cast.m4v', 16 * 1024)
+    const before = await topLevel(path)
+    const cast = Array.from({ length: 500 }, (_, index) => `Player ${index + 1}`)
+    // More cast than there is room for, which is the case a picture refuses.
+    // A tag that has to be written goes past the end of the film instead.
+    expect(encodeTags({ people: { cast } })[0].bytes.length).toBeGreaterThan(room(before))
+
+    const write = await writeFreeformTags(path, { people: { cast } }, localHost())
+    expect(write.changed).toBe(true)
+    expect(write.inPlace).toBe(false)
+
+    const after = await topLevel(path)
+    expect(after.findIndex((one) => one.type === 'moov'))
+      .toBeGreaterThan(after.findIndex((one) => one.type === 'mdat'))
+    expect((await readFreeformTags(path, localHost())).people?.cast).toEqual(cast)
+    expect(await stillPlays(path)).toBe(true)
   })
 })
