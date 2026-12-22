@@ -184,7 +184,7 @@ export function artworkFinder(deps: ArtworkDeps): {
   }
 
   function sibling(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
-    const key = request.isEpisode ? `${request.directory}\u0000${request.season ?? ''}` : request.directory
+    const key = request.isEpisode ? `${request.directory}\u0000${request.season ?? ''}` : `${request.directory}\u0000${request.stem}`
     let scan = scans.get(key)
     if (!scan) {
       scan = (request.isEpisode ? fromEpisodes(request) : fromFilm(request)).catch(() => undefined)
@@ -196,9 +196,9 @@ export function artworkFinder(deps: ArtworkDeps): {
   async function fetched(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
     if (!request.match) return undefined
     const shape = settings.artworkShape
-    const [path] = imageRequests(request.match, shape)
-    if (!path) return undefined
     try {
+      const [path] = imageRequests(request.match, shape)
+      if (!path) return undefined
       const candidate = pickImage(await deps.ask(path, shape), shape)
       if (!candidate) return undefined
       const bytes = await deps.get(imageUrl(candidate, shape))

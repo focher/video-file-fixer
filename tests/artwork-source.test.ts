@@ -200,6 +200,18 @@ describe('the files next door', () => {
       await finder.find(episodeRequest({ season: 1, episode }))
     }
     expect(reads).toBe(1)
+    // Show folder and two season folders, once; uncached it is three per call.
+    expect(listed).toHaveLength(3)
+  })
+
+  it('keeps each season’s picture apart when they share one flat folder', async () => {
+    files.clear()
+    put(`${SHOW}/Andor S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+    put(`${SHOW}/Andor S2E1 - Sagrona.m4v`, mp4With(seasonTwoArt))
+    const two = await finder.find(episodeRequest({ season: 2, directory: SHOW }))
+    const one = await finder.find(episodeRequest({ season: 1, directory: SHOW }))
+    expect(two?.artwork.bytes).toEqual(seasonTwoArt)
+    expect(one?.artwork.bytes).toEqual(seasonOneArt)
   })
 })
 
@@ -208,6 +220,15 @@ describe('a film', () => {
     put('/lib/Movies/Heathers (1989-03-31)/Some Other Film (1999).m4v', mp4With(seasonOneArt))
     expect(await finder.find(filmRequest('Heathers (1989-03-31)'))).toBeUndefined()
     expect(reads).toBe(0)
+  })
+
+  it('does not hand one film’s picture to another in a shared folder', async () => {
+    put('/lib/Movies/Heathers (1989).m4v', mp4With(seasonOneArt))
+    put('/lib/Movies/Alien (1979).m4v', mp4With(seasonTwoArt))
+    const first = await finder.find({ directory: '/lib/Movies', stem: 'Heathers (1989)', isEpisode: false })
+    const second = await finder.find({ directory: '/lib/Movies', stem: 'Alien (1979)', isEpisode: false })
+    expect(first?.artwork.bytes).toEqual(seasonOneArt)
+    expect(second?.artwork.bytes).toEqual(seasonTwoArt)
   })
 
   it('accepts the same film under an edition suffix', async () => {
@@ -250,6 +271,11 @@ describe('when the next-door rung has nothing', () => {
     ask.mockResolvedValue([{ filePath: '/x.jpg', aspectRatio: 0.667 }])
     get.mockRejectedValue(new Error('500'))
     await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+  })
+
+  it('comes back empty when working out the request itself throws', async () => {
+    const bad = { ...match, get tmdbId(): number { throw new Error('boom') } } as MetadataMatch
+    await expect(finder.find(episodeRequest({ season: 1, match: bad }))).resolves.toBeUndefined()
   })
 
   it('does not take what is not a picture', async () => {
