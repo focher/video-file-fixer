@@ -21,7 +21,15 @@
  */
 
 import type { RepairHost } from '../host.js'
-import type { AnalysisResult, AppSettings, EncoderCapabilities, Job, MetadataEdit, RepairMode } from '../types.js'
+import type {
+  AnalysisResult,
+  AppSettings,
+  ArtworkShape,
+  EncoderCapabilities,
+  Job,
+  MetadataEdit,
+  RepairMode
+} from '../types.js'
 import { adviseProblem, explainProblem, nameFor } from '../plex/naming.js'
 import type { HttpReply, HttpRequest, MetadataMatch, MetadataQuery } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
@@ -31,8 +39,11 @@ import { probeFile } from '../plex/probe.js'
 import { resolveOutput } from '../plex/output.js'
 import { tagsFor, isEpisodeMatch, MEDIA_KIND } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
-import { guessEpisode, guessTitle } from '../tmdb.js'
+import { authHeader, guessEpisode, guessTitle, readCredential, tmdbUrl } from '../tmdb.js'
 import { bareNumber, hdVideoFor } from '../plex/metadata.js'
+import { parseImages, type ImageCandidate } from '../metadata/artwork.js'
+import { artworkFinder, type ArtworkAnswer, type ArtworkRequest } from '../plex/artwork-source.js'
+import { readArtwork, writeArtwork } from '../plex/itunes-atoms.js'
 import {
   SERVICE_NAME,
   claimFor,
@@ -112,6 +123,12 @@ export interface IntakeDeps {
   now?: () => number
 }
 
+/** What writing a picture into a file came to, in a line of the log. */
+interface ArtworkSaid {
+  level: IntakeNote['level']
+  text: string
+}
+
 /**
  * How many of a search's answers are kept for somebody to choose between.
  *
@@ -179,6 +196,10 @@ export class IntakeRun {
 
   settingsChanged(settings: AppSettings): void {
     this.deps = { ...this.deps, settings }
+    // The finder holds the settings it was built with — the switch, the shape
+    // — so it is let go of here and built again on the next file. What it
+    // loses is a folder scan, which is what changing a setting costs.
+    this.artwork = undefined
   }
 
   /** Seed what a previous session dealt with, so nothing is redone. */
@@ -608,6 +629,154 @@ export class IntakeRun {
   }
 
   /* ---------------------------------------------------------------- *
+   * The picture a finished file carries
+   * ---------------------------------------------------------------- */
+
+  /**
+   * Where a picture comes from, kept for the life of the run.
+   *
+   * Built once rather than per file, because its whole economy is the cache
+   * inside it: eight episodes of one season read one sibling between them,
+   * and a season with nothing in it is scanned once and not eight times.
+   */
+  private artwork?: ReturnType<typeof artworkFinder>
+
+  /** Temp poster files written for a queued conversion, by source path. */
+  private readonly artworkFiles = new Map<string, string>()
+
+  /**
+   * A picture a file with nothing to convert is waiting for, by source path.
+   *
+   * There is no rewrite to ride, and the finished file does not exist yet —
+   * it is the copy `place` is about to make — so what was found is held here
+   * until there is a file to write it into.
+   */
+  private readonly pendingArtwork = new Map<string, ArtworkAnswer>()
+
+  private finder(): ReturnType<typeof artworkFinder> {
+    this.artwork ??= artworkFinder({
+      host: this.deps.host,
+      settings: this.deps.settings,
+      ask: (path, shape) => this.askImages(path, shape),
+      get: (url) => this.fetchImage(url)
+    })
+    return this.artwork
+  }
+
+  /**
+   * One TMDB images call, or nothing.
+   *
+   * Nothing is the answer to every way this can go wrong — no credential, a
+   * key the service rejected, a service that is down — because a picture is
+   * never worth failing an arrival over. The address comes from `tmdbUrl`, so
+   * the one decision about where a key goes and where a token goes is made in
+   * the one place that already makes it.
+   */
+  private async askImages(path: string, shape: ArtworkShape): Promise<readonly ImageCandidate[]> {
+    const credential = readCredential(this.deps.settings.tmdbCredential)
+    if (!credential) return []
+    const header = authHeader(credential)
+    try {
+      const reply = await this.deps.fetch({
+        url: tmdbUrl(path, credential),
+        headers: header ? { Authorization: header } : undefined
+      })
+      if (reply.status >= 400) return []
+      return parseImages(reply.text ?? '', shape)
+    } catch {
+      return []
+    }
+  }
+
+  /** The picture itself, as bytes. Swallows its own failures, for the same reason. */
+  private async fetchImage(url: string): Promise<Uint8Array | undefined> {
+    try {
+      const reply = await this.deps.fetch({ url, binary: true })
+      if (reply.status >= 400) return undefined
+      return reply.bytes && reply.bytes.length > 0 ? reply.bytes : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * What this arrival should come out carrying, or nothing at all.
+   *
+   * A file that already has a picture keeps it: whoever put it there knew
+   * something this does not, and a new one would replace it rather than join
+   * it. With the setting off nothing is read and nothing is asked, which is
+   * what "off" has to mean for a feature whose cheapest rung still walks a
+   * season folder over a share.
+   */
+  private async artworkFor(item: IntakeItem, request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    if (!this.deps.settings.artwork) return undefined
+    const already = await readArtwork(item.sourcePath, this.deps.host).catch(() => undefined)
+    if (already) return undefined
+    return this.finder()
+      .find(request)
+      .catch(() => undefined)
+  }
+
+  /**
+   * The picture on disk, where ffmpeg can be pointed at it.
+   *
+   * The path is handed back only once the bytes are actually in it. A repair
+   * that is given a path to a file that is not there degrades to no picture —
+   * which is correct — but a path handed over before the write would make
+   * that the normal case rather than the unlucky one.
+   */
+  private async stageArtwork(
+    item: IntakeItem,
+    folder: string,
+    stem: string,
+    found: ArtworkAnswer
+  ): Promise<string | undefined> {
+    const { host } = this.deps
+    if (found.artwork.bytes.length === 0) return undefined
+    const path = host.paths.join(folder, `.${stem}.artwork.${found.artwork.kind === 'png' ? 'png' : 'jpg'}`)
+    try {
+      await host.writeFile(path, found.artwork.bytes)
+    } catch {
+      return undefined
+    }
+    this.artworkFiles.set(item.sourcePath, path)
+    return path
+  }
+
+  /** The staged picture is the conversion's for as long as it runs, and nobody's after. */
+  private dropArtworkFile(sourcePath: string): void {
+    const path = this.artworkFiles.get(sourcePath)
+    if (!path) return
+    this.artworkFiles.delete(sourcePath)
+    void this.deps.host.remove(path).catch(() => undefined)
+  }
+
+  /**
+   * Put the picture into a finished file, and say what came of it.
+   *
+   * For the files there is no conversion for: the picture goes into the
+   * header where the file lies, and only where there is already room beside
+   * it. `writeArtwork` refuses rather than appending, because an appended
+   * header is a header behind the film — so the answer here is sometimes "no
+   * picture", and when it is, the row says so.
+   */
+  private async putArtwork(path: string, found: ArtworkAnswer): Promise<ArtworkSaid> {
+    try {
+      const written = await writeArtwork(path, found.artwork, this.deps.host)
+      if (written.changed) return { level: 'info', text: `Took the artwork from ${found.from}.` }
+      return {
+        level: 'info',
+        text:
+          `No artwork: ${written.note} ` +
+          'It is waiting for a rewrite to carry one in — anything that converts this file will.'
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      return { level: 'warn', text: `The artwork could not be written: ${why}` }
+    }
+  }
+
+  /* ---------------------------------------------------------------- *
    * Converting
    * ---------------------------------------------------------------- */
 
@@ -664,6 +833,42 @@ export class IntakeRun {
     const result = analyzeFile(probed, convertWith, withHd, this.deps.capabilities?.())
 
     /*
+     * Where this file is going to sit, and under what name — which is what
+     * the picture is chosen by: the folder decides whose neighbours are
+     * asked, and the name keeps the file being made from counting as one of
+     * them. For an automatic arrival that is the library folder it is bound
+     * for, even though the conversion writes to staging first; for one
+     * somebody asked for it is the hold folder, which is where it stops.
+     */
+    const home = placement?.directory ?? staging
+    const output = resolveOutput(
+      item.sourcePath,
+      result.plan.targetContainer,
+      { ...convertWith, outputDirectory: home },
+      host,
+      undefined,
+      { ...tags }
+    )
+    const stem = host.paths.basename(output.path, host.paths.extname(output.path))
+    const season = bareNumber(tags.season_number ?? '')
+    /*
+     * Matroska has no attached-picture disposition and no `covr` to write
+     * into, so a file on its way to one is not given a picture at all —
+     * neither branch below could put it anywhere, and fetching one to throw
+     * away is a round trip for nothing.
+     */
+    const picture =
+      result.plan.targetContainer === 'mp4'
+        ? await this.artworkFor(item, {
+            directory: home,
+            stem,
+            isEpisode,
+            season: /^\d+$/.test(season) ? Number(season) : undefined,
+            match: item.match
+          })
+        : undefined
+
+    /*
      * A file that arrives already right needs no conversion, only a name and a
      * home. It cannot be renamed into place — the source is not ours to move —
      * so it is copied, which is the one copy this feature ever makes on
@@ -677,31 +882,21 @@ export class IntakeRun {
        * name the templates give it.
        */
       if (item.byHand) {
-        const target = await uniqueTarget(
-          resolveOutput(item.sourcePath, result.plan.targetContainer, convertWith, host, undefined, {
-            ...tags
-          }).path,
-          host
-        )
+        const target = await uniqueTarget(output.path, host)
         await host.copyFile(item.sourcePath, target)
-        this.put(
-          moveTo(
-            { ...item, writtenTo: target, converted: probed, findings: result.findings },
-            'checking',
-            'Already in the right shape — copied into the hold folder.'
-          )
+        // The copy is the finished file, and it exists now, so the picture
+        // goes into it here rather than being held for a step there is not.
+        const said = picture ? await this.putArtwork(target, picture) : undefined
+        let next = moveTo(
+          { ...item, writtenTo: target, converted: probed, findings: result.findings },
+          'checking',
+          'Already in the right shape — copied into the hold folder.'
         )
+        if (said) next = noted(next, said.level, said.text)
+        this.put(next)
         return
       }
 
-      const target = resolveOutput(
-        item.sourcePath,
-        result.plan.targetContainer,
-        { ...convertWith, outputDirectory: placement?.directory ?? staging },
-        host,
-        undefined,
-        { ...tags }
-      )
       this.put(
         moveTo(
           { ...item, writtenTo: item.sourcePath, converted: probed, findings: result.findings },
@@ -711,7 +906,10 @@ export class IntakeRun {
       )
       // Recorded so `check` knows there is no staged file and that placing
       // means copying the source rather than moving a conversion.
-      this.pendingCopies.set(item.sourcePath, target.path)
+      this.pendingCopies.set(item.sourcePath, output.path)
+      // The finished file is the copy `place` is about to make. The source is
+      // never written to, so the picture waits for it.
+      if (picture) this.pendingArtwork.set(item.sourcePath, picture)
       return
     }
 
@@ -726,12 +924,27 @@ export class IntakeRun {
      * runner re-encodes it whatever the mode says.
      */
     const mode: RepairMode = item.byHand ? 'force-transcode' : settings.intakeMode
-    const job = this.deps.convert(result, convertWith, mode, withHd)
+
+    /*
+     * There is a rewrite, so the picture rides in on it: written beside the
+     * staging folder and handed over as an input of its own, the same way a
+     * retimed subtitle is. Where it could not be written down the repair is
+     * queued without it, because a picture is never a reason not to convert.
+     */
+    const staged = picture ? await this.stageArtwork(item, staging, stem, picture) : undefined
+    const handedOver = staged ? { ...withHd, artworkPath: staged } : withHd
+
+    const job = this.deps.convert(result, convertWith, mode, handedOver)
     if (!job) {
+      this.dropArtworkFile(item.sourcePath)
       this.put(moveTo(item, 'failed', 'The conversion could not be queued.'))
       return
     }
-    this.put({ ...item, jobId: job.id, note: `Queued: ${describePlanShort(result)}` })
+    let queued: IntakeItem = { ...item, jobId: job.id, note: `Queued: ${describePlanShort(result)}` }
+    if (staged && picture) {
+      queued = noted(queued, 'info', `Taking the artwork from ${picture.from}.`)
+    }
+    this.put(queued)
   }
 
   /** Items that need a copy rather than a move, by source path. */
@@ -745,6 +958,10 @@ export class IntakeRun {
       this.put({ ...item, note: job.message ?? 'Converting…' })
       return
     }
+    // The job has ended, whichever way it ended: the picture that was written
+    // out for it has no further reader, and leaving it would leave a poster
+    // beside the library for every file that ever arrived.
+    this.dropArtworkFile(item.sourcePath)
     if (job.state === 'done') {
       /*
        * A partly repaired file was written, and that is a conversion that
@@ -898,13 +1115,23 @@ export class IntakeRun {
     this.deps.onHandled(item.sourcePath, stat?.sizeBytes ?? 0)
     this.handled.set(item.sourcePath, stat?.sizeBytes ?? 0)
 
-    this.put(
-      moveTo(
-        { ...item, writtenTo: target, destination: target },
-        'done',
-        `Placed as ${host.paths.basename(target)}.`
-      )
+    /*
+     * The picture a file with nothing to convert was waiting for. Now, and
+     * not before: until this moment the only copy of it was the source, which
+     * is never written to. A conversion carried its own in on the command
+     * line and has nothing waiting here.
+     */
+    const waiting = this.pendingArtwork.get(item.sourcePath)
+    this.pendingArtwork.delete(item.sourcePath)
+    const said = waiting ? await this.putArtwork(target, waiting) : undefined
+
+    let placed = moveTo(
+      { ...item, writtenTo: target, destination: target },
+      'done',
+      `Placed as ${host.paths.basename(target)}.`
     )
+    if (said) placed = noted(placed, said.level, said.text)
+    this.put(placed)
   }
 
   private destinationFor(item: IntakeItem): string | undefined {
@@ -1288,6 +1515,8 @@ export class IntakeRun {
     this.handled.delete(item.sourcePath)
     this.sightings.delete(item.sourcePath)
     this.pendingCopies.delete(item.sourcePath)
+    this.pendingArtwork.delete(item.sourcePath)
+    this.dropArtworkFile(item.sourcePath)
     this.exempt.add(item.sourcePath)
     // Asking for it to be done again is asking for it to be done, so a
     // dismissal is lifted rather than quietly outranking the request.
@@ -1323,6 +1552,8 @@ export class IntakeRun {
     if (written && written !== item.sourcePath && item.stage !== 'done') {
       await this.deps.host.remove(written).catch(() => undefined)
     }
+    this.pendingArtwork.delete(item.sourcePath)
+    this.dropArtworkFile(item.sourcePath)
 
     /*
      * Written down rather than merely dropped from the list.

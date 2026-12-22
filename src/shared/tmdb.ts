@@ -91,7 +91,18 @@ export function authHeader(credential: TmdbCredential): string | undefined {
 const NAME_KEY: Record<TmdbKind, string> = { movie: 'title', tv: 'name' }
 const DATE_KEY: Record<TmdbKind, string> = { movie: 'release_date', tv: 'first_air_date' }
 
-function url(path: string, credential: TmdbCredential, params: Record<string, string>): string {
+/**
+ * One TMDB v3 address, with the credential put where that credential goes.
+ *
+ * Exported for the one caller that has a path of its own — the artwork
+ * ladder, whose request paths are worked out from a match rather than from a
+ * question. Everything else here goes through the builders below. It is a
+ * single function because the choice it makes is not a caller's to repeat: a
+ * key travels in the query string, a token travels in a header, and anything
+ * that rebuilt that fork for itself would be a second place for a token to
+ * leak into a log.
+ */
+export function tmdbUrl(path: string, credential: TmdbCredential, params: Record<string, string> = {}): string {
   // A token travels in a header instead, so it never goes near the query
   // string — nothing that logs a URL gets to keep it.
   const query = new URLSearchParams(credential.kind === 'key' ? { api_key: credential.value, ...params } : params)
@@ -104,7 +115,7 @@ export function searchUrl(credential: TmdbCredential, kind: TmdbKind, query: str
   // The year narrows a search hard, so it is only sent when it looks like one:
   // a wrong year finds nothing at all, which reads as "no such film".
   if (year && /^\d{4}$/.test(year)) params[kind === 'movie' ? 'year' : 'first_air_date_year'] = year
-  return url(`search/${kind}`, credential, params)
+  return tmdbUrl(`search/${kind}`, credential, params)
 }
 
 /**
@@ -120,7 +131,7 @@ export function searchUrl(credential: TmdbCredential, kind: TmdbKind, query: str
  */
 export function detailsUrl(credential: TmdbCredential, kind: TmdbKind, id: number): string {
   const append = kind === 'movie' ? 'credits,release_dates' : 'credits,content_ratings,external_ids'
-  return url(`${kind}/${id}`, credential, { append_to_response: append })
+  return tmdbUrl(`${kind}/${id}`, credential, { append_to_response: append })
 }
 
 function asString(value: unknown): string {
@@ -306,7 +317,7 @@ export function episodeUrl(
   season: number,
   episode: number
 ): string {
-  return url(`tv/${seriesId}/season/${season}/episode/${episode}`, credential, {
+  return tmdbUrl(`tv/${seriesId}/season/${season}/episode/${episode}`, credential, {
     append_to_response: 'credits'
   })
 }
