@@ -201,7 +201,9 @@ function readArtworkBox(bytes: Uint8Array, start: number, end: number): Artwork 
   const data = find(bytes, start, end, 'data')
   if (!data) return undefined
   const from = data.start + data.header + 8
-  if (from > data.start + data.size) return undefined
+  // A picture with no bytes is not a picture: a file carrying one must not
+  // count as having artwork, or nothing would ever be put there.
+  if (from >= data.start + data.size) return undefined
   const type = u32(bytes, data.start + data.header)
   const kind = type === ARTWORK_TYPE.jpeg ? 'jpeg' : type === ARTWORK_TYPE.png ? 'png' : undefined
   if (!kind) return undefined
@@ -366,7 +368,7 @@ function nameOfEntry(bytes: Uint8Array, entry: Box): string | undefined {
   return readLabel(bytes, entry.start + entry.header, entry.start + entry.size, 'name')
 }
 
-/** The three tags a header already carries. */
+/** The four tags a header already carries. */
 export function readTagsFromMoov(moov: Uint8Array): FreeformTags {
   const udta = find(moov, moov.length > 8 ? 8 : 0, moov.length, 'udta')
   if (!udta) return {}
@@ -374,7 +376,7 @@ export function readTagsFromMoov(moov: Uint8Array): FreeformTags {
 }
 
 /**
- * The same three, from `udta` alone.
+ * The same four, from `udta` alone.
  *
  * Separate because everything these tags live in is inside `udta`, and the
  * rest of `moov` is the sample tables — tens of megabytes on a long film,

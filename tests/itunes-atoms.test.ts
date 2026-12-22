@@ -560,6 +560,124 @@ async function wholeMoov(path: string): Promise<Uint8Array> {
   return bytes.subarray(moov.start, moov.start + moov.size)
 }
 
+/** Hand-built boxes, for headers no tagger here would produce. */
+function mk(type: string, ...parts: Uint8Array[]): Uint8Array {
+  const payload = Uint8Array.from(parts.flatMap((part) => [...part]))
+  const out = new Uint8Array(8 + payload.length)
+  new DataView(out.buffer).setUint32(0, out.length)
+  out.set(new TextEncoder().encode(type), 4)
+  out.set(payload, 8)
+  return out
+}
+
+function u32be(value: number): Uint8Array {
+  const out = new Uint8Array(4)
+  new DataView(out.buffer).setUint32(0, value)
+  return out
+}
+
+/** A `data` box: well-known type, locale, then the bytes. */
+function mkData(type: number, payload: number[]): Uint8Array {
+  return mk('data', u32be(type), u32be(0), new Uint8Array(payload))
+}
+
+const JPEG_A = [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]
+const JPEG_B = [0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]
+
+/** A `udta` holding these ilst entries, laid out the way a tagger lays it out. */
+function mkUdta(...entries: Uint8Array[]): Uint8Array {
+  return mk('udta', mk('meta', u32be(0), mk('hdlr', new Uint8Array(21)), mk('ilst', ...entries)))
+}
+
+/** Every `covr` entry in a header, as its own bytes. */
+function covrBoxes(moov: Uint8Array): Uint8Array[] {
+  const out: Uint8Array[] = []
+  const walk = (bytes: Uint8Array, start: number, end: number): void => {
+    for (const one of boxesIn(bytes, start, end)) {
+      if (one.type === 'covr') out.push(bytes.subarray(one.start, one.start + one.size))
+      else if (['moov', 'udta', 'ilst'].includes(one.type)) walk(bytes, one.start + 8, one.start + one.size)
+      else if (one.type === 'meta') walk(bytes, one.start + 12, one.start + one.size)
+    }
+  }
+  walk(moov, 0, moov.length)
+  return out
+}
+
+function dataBoxesIn(covr: Uint8Array): ReturnType<typeof boxesIn> {
+  return boxesIn(covr, 8, covr.length).filter((one) => one.type === 'data')
+}
+
+/** The well-known type of the first `data` box inside `covr`, read independently of the module's reader. */
+function dataTypeInCovr(moov: Uint8Array): number | undefined {
+  const covr = covrBoxes(moov)[0]
+  const data = covr && dataBoxesIn(covr)[0]
+  return data ? new DataView(covr.buffer, covr.byteOffset).getUint32(data.start + 8) : undefined
+}
+
+describe('recognising a picture', () => {
+  it('knows a JPEG and a PNG by their first bytes, and nothing else', () => {
+    expect(sniffArtwork(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.kind).toBe('jpeg')
+    expect(sniffArtwork(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))?.kind).toBe('png')
+    expect(sniffArtwork(new Uint8Array([0x47, 0x49, 0x46, 0x38]))).toBeUndefined()
+    expect(sniffArtwork(new Uint8Array([]))).toBeUndefined()
+  })
+})
+
+/*
+ * Headers no tagger here wrote. The user's own library holds films with two
+ * pictures inside one `covr`, and readers take the first.
+ */
+describe('a covr as other taggers leave it', () => {
+  it('reads the first of two pictures in one covr, and writes back exactly one', () => {
+    const udta = mkUdta(mk('covr', mkData(13, JPEG_A), mkData(13, JPEG_B)))
+    expect([...readTagsFromUdta(udta).artwork!.bytes]).toEqual(JPEG_A)
+
+    const moov = mk('moov', udta)
+    const fresh = sniffArtwork(new Uint8Array([0xff, 0xd8, 0xff, 0xdb, 7, 7]))!
+    const rebuilt = moovWithTags(moov, { artwork: fresh })!
+    const covrs = covrBoxes(rebuilt)
+    expect(covrs).toHaveLength(1)
+    expect(dataBoxesIn(covrs[0])).toHaveLength(1)
+    expect([...readTagsFromMoov(rebuilt).artwork!.bytes]).toEqual([...fresh.bytes])
+  })
+
+  it('reads a data box of a type it has no name for as no picture', () => {
+    expect(readTagsFromUdta(mkUdta(mk('covr', mkData(27, JPEG_A)))).artwork).toBeUndefined()
+  })
+
+  it('reads an empty picture as no picture, so a file with one is not taken to have artwork', () => {
+    expect(readTagsFromUdta(mkUdta(mk('covr', mkData(13, [])))).artwork).toBeUndefined()
+  })
+
+  it('reads a data box too short to hold its own type as no picture', () => {
+    const short = mk('data', new Uint8Array([0, 0, 0, 13]))
+    expect(readTagsFromUdta(mkUdta(mk('covr', short))).artwork).toBeUndefined()
+  })
+
+  it('reads a covr with no data box as no picture', () => {
+    expect(readTagsFromUdta(mkUdta(mk('covr'))).artwork).toBeUndefined()
+  })
+
+  it('does not find a data box that runs past the end of its covr', () => {
+    const data = mkData(13, JPEG_A)
+    const cut = data.slice(0, data.length - 3) // its size still says the full length
+    const udta = mkUdta(mk('covr', cut))
+    // mk() sized the covr around the cut bytes, so the data box overruns it.
+    expect(readTagsFromUdta(udta).artwork).toBeUndefined()
+  })
+
+  it('does not find a covr that runs past the end of its ilst', () => {
+    const covr = mk('covr', mkData(13, JPEG_A))
+    const cut = covr.slice(0, covr.length - 3)
+    expect(readTagsFromUdta(mkUdta(cut)).artwork).toBeUndefined()
+  })
+
+  it('takes the first covr that holds a picture when an earlier one holds none', () => {
+    const udta = mkUdta(mk('covr', mkData(27, JPEG_A)), mk('covr', mkData(13, JPEG_B)))
+    expect([...readTagsFromUdta(udta).artwork!.bytes]).toEqual(JPEG_B)
+  })
+})
+
 /*
  * The picture is a binary payload where every other tag is text, and the
  * library it has to fit already holds JPEGs in `covr` as well-known type 13.
@@ -592,13 +710,6 @@ describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
     pngFixture = await still('red.png', 'red')
   })
 
-  it('recognises a JPEG and a PNG by their first bytes, and nothing else', () => {
-    expect(sniffArtwork(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))?.kind).toBe('jpeg')
-    expect(sniffArtwork(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d]))?.kind).toBe('png')
-    expect(sniffArtwork(new Uint8Array([0x47, 0x49, 0x46, 0x38]))).toBeUndefined()
-    expect(sniffArtwork(new Uint8Array([]))).toBeUndefined()
-  })
-
   it('writes a JPEG into covr and reads it back', async () => {
     const path = await film()
     const art = await artworkOf(jpegFixture)
@@ -607,6 +718,7 @@ describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
     const back = readTagsFromMoov(await wholeMoov(path))
     expect(back.artwork?.kind).toBe('jpeg')
     expect(back.artwork?.bytes).toEqual(art.bytes)
+    expect(dataTypeInCovr(await wholeMoov(path))).toBe(13)
     expect(await stillPlays(path)).toBe(true)
   })
 
@@ -620,14 +732,7 @@ describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
     expect(back.artwork?.kind).toBe('png')
     expect(back.artwork?.bytes).toEqual(art.bytes)
 
-    // The type is the four bytes after the `data` box's own header.
-    const type = new TextEncoder().encode('data')
-    let at = -1
-    for (let i = 4; i + 12 <= moov.length; i++) {
-      if (type.every((byte, k) => moov[i + k] === byte)) at = i
-    }
-    expect(at).toBeGreaterThan(0)
-    expect(moov.subarray(at + 4, at + 8)).toEqual(new Uint8Array([0, 0, 0, 14]))
+    expect(dataTypeInCovr(moov)).toBe(14)
     expect(await stillPlays(path)).toBe(true)
   })
 
@@ -658,8 +763,9 @@ describe.skipIf(!hasFfmpeg)('artwork in the header', () => {
     const moov = await wholeMoov(path)
     expect(readTagsFromMoov(moov).artwork?.bytes).toEqual(second.bytes)
     // One `covr` entry, and one picture in it.
-    const text = new TextDecoder('latin1').decode(moov)
-    expect(text.split('covr').length - 1).toBe(1)
+    const covrs = covrBoxes(moov)
+    expect(covrs).toHaveLength(1)
+    expect(dataBoxesIn(covrs[0])).toHaveLength(1)
     expect(await stillPlays(path)).toBe(true)
   })
 
