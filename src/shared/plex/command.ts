@@ -189,6 +189,15 @@ export interface BuildCommandOptions {
    * *source* index, not an output ordinal.
    */
   convertedVideo?: { streamIndex: number; path: string; frameRate?: number }
+  /**
+   * A picture to carry in as the file's artwork.
+   *
+   * A file written earlier in the run, which is why it is an input of its own
+   * like a retimed subtitle. It replaces whatever artwork the file arrived
+   * with rather than joining it, and is ignored for Matroska, which has no
+   * attached-picture disposition.
+   */
+  artwork?: { path: string }
 }
 
 export interface BuiltCommand {
@@ -247,6 +256,14 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     inputOrdinal.set(streamIndex, inputOrdinal.size + 1)
     args.push('-i', path)
   }
+  // The poster, last of the inputs and still before any -map. Matroska cannot
+  // hold it, so there it is not an input at all.
+  const poster = toMp4 ? options.artwork : undefined
+  let posterInput = 0
+  if (poster) {
+    args.push('-i', poster.path)
+    posterInput = args.filter((arg) => arg === '-i').length - 1
+  }
   const mapped: MappedStream[] = []
   const counters: Record<'v' | 'a' | 's' | 't', number> = { v: 0, a: 0, s: 0, t: 0 }
 
@@ -279,7 +296,8 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   // Matroska has no attached-picture disposition — the stream survives but
   // reads as a second video track, which is worse than leaving it out. MKV
   // cover art belongs in an attachment, which is a separate job.
-  const coverTracks = toMp4
+  // A new picture replaces the old one: a file must never come out with two.
+  const coverTracks = toMp4 && !poster
     ? file.streams.filter((s) => s.kind === 'video' && isCoverArt(s) && !dropped.has(s.index))
     : []
   /**
@@ -342,6 +360,12 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   for (const stream of coverTracks) {
     keep(stream)
     coverOrdinals.push(counters.v - 1)
+  }
+  // Not in `mapped`: it has no stream of the input's to point back at, and the
+  // `-c:v:N copy` line below is all it needs.
+  if (poster) {
+    args.push('-map', `${posterInput}:0`)
+    coverOrdinals.push(counters.v++)
   }
 
   // Fonts and other attachments only belong in MKV.

@@ -1719,7 +1719,8 @@ export class RepairRunner {
       caps,
       outputPath,
       retimedSubtitles,
-      convertedVideo
+      convertedVideo,
+      artwork: options.edits?.artworkPath ? { path: options.edits.artworkPath } : undefined
     })
     // Reassigned by the staging step: from then on this is the file beside
     // the destination, and it is what a failure has to clean up.

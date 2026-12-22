@@ -820,3 +820,94 @@ describe('buildRepairCommand — names and the encoding tool', () => {
     expect(global.some((pair) => pair.startsWith('cast='))).toBe(false)
   })
 })
+
+describe('artwork on the command line', () => {
+  const settings = { ...DEFAULT_SETTINGS, allowHevc: true }
+  const POSTER = '/tmp/p.jpg'
+
+  const plain = (): ReturnType<typeof analyzeFile> =>
+    analyzeFile(mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })]), settings)
+
+  const withArt = (): ReturnType<typeof analyzeFile> =>
+    analyzeFile(
+      mp4([
+        video({ codec: 'hevc', codecTag: 'hev1', profile: 'Main 10', language: 'eng' }),
+        mainAudio({ index: 1, codec: 'aac', language: 'eng' }),
+        coverArt({ index: 2 })
+      ]),
+      settings
+    )
+
+  it('adds the poster as its own input, mapped last', () => {
+    const { args } = buildRepairCommand({ result: plain(), settings, outputPath: OUT, artwork: { path: POSTER } })
+    expect(args).toContain(POSTER)
+    // An input, so it is read before the first -map.
+    expect(args.indexOf(POSTER)).toBeLessThan(args.indexOf('-map'))
+    expect(args[args.indexOf(POSTER) - 1]).toBe('-i')
+    expect(maps(args).at(-1)).toBe('1:0')
+    // Exactly one poster, and it is not output video 0 — the real video track is,
+    // and everything scoped to `:v:0` must stay scoped to the film.
+    const posters = args.filter((a) => a === 'attached_pic')
+    expect(posters).toHaveLength(1)
+    expect(args.join(' ')).toMatch(/-c:v:([1-9]\d*) copy -disposition:v:\1 attached_pic/)
+    expect(args.join(' ')).not.toMatch(/-disposition:v:0 attached_pic/)
+  })
+
+  it('numbers the poster after the other extra inputs', () => {
+    const { args } = buildRepairCommand({
+      result: plain(),
+      settings,
+      outputPath: OUT,
+      retimedSubtitles: [{ streamIndex: 1, path: '/tmp/s.srt' }],
+      artwork: { path: POSTER }
+    })
+    expect(args.indexOf('/tmp/s.srt')).toBeLessThan(args.indexOf(POSTER))
+    expect(maps(args).at(-1)).toBe('2:0')
+  })
+
+  it('drops the artwork the file arrived with when a new one replaces it', () => {
+    const { args } = buildRepairCommand({ result: withArt(), settings, outputPath: OUT, artwork: { path: POSTER } })
+    expect(maps(args)).not.toContain('0:2')
+    expect(args.filter((a) => a === 'attached_pic')).toHaveLength(1)
+    expect(maps(args).at(-1)).toBe('1:0')
+  })
+
+  it('keeps the artwork the file arrived with when no new one is given', () => {
+    const { args } = buildRepairCommand({ result: withArt(), settings, outputPath: OUT })
+    expect(maps(args)).toContain('0:2')
+    expect(args.filter((a) => a === 'attached_pic')).toHaveLength(1)
+    expect(args.filter((a) => a === '-i')).toHaveLength(1)
+  })
+
+  it('ignores artwork for a Matroska target', () => {
+    const mkvSettings = { ...settings, targetContainer: 'mkv' as const, remuxMkvToMp4: false }
+    const result = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        audio({ index: 1, codec: 'aac', language: 'eng' }),
+        audio({ index: 2, codec: 'aac', language: 'eng' })
+      ]),
+      mkvSettings
+    )
+    expect(result.plan.targetContainer).toBe('mkv')
+    const { args } = buildRepairCommand({ result, settings: mkvSettings, outputPath: '/out/E.mkv', artwork: { path: POSTER } })
+    expect(args).not.toContain(POSTER)
+    expect(args).not.toContain('attached_pic')
+    expect(args.filter((a) => a === '-i')).toHaveLength(1)
+  })
+
+  it('copies the poster rather than encoding it', () => {
+    const result = withArt()
+    const transcoding = {
+      ...result,
+      plan: {
+        ...result.plan,
+        videoTranscode: { sourceStreamIndex: 0, codec: 'h264' as const, deinterlace: true, forceYuv420p: true, quality: 20 }
+      }
+    }
+    const { args } = buildRepairCommand({ result: transcoding, settings, outputPath: OUT, artwork: { path: POSTER } })
+    expect(valueAfter(args, '-c:v:1')).toBe('copy')
+    expect(valueAfter(args, '-disposition:v:1')).toBe('attached_pic')
+    expect(args).not.toContain('-c:v')
+  })
+})

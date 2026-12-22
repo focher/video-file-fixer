@@ -1331,6 +1331,14 @@ export interface MetadataEdit {
   tags?: Record<string, string>
   /** Per-track changes, by stream index. */
   tracks?: Record<number, TrackEdit>
+  /**
+   * A picture to carry in as the file's artwork.
+   *
+   * A file on disk written earlier in the run — the same shape as a retimed
+   * subtitle's path, and for the same reason: ffmpeg takes it as an input of
+   * its own.
+   */
+  artworkPath?: string
 }
 
 export interface RepairRequest {
