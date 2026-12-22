@@ -922,16 +922,42 @@ export async function readFreeformTags(
   path: string,
   host: Pick<RepairHost, 'stat' | 'readRange'>
 ): Promise<FreeformTags> {
+  const udta = await readUdta(path, host)
+  return udta ? readTagsFromUdta(udta) : {}
+}
+
+/**
+ * The picture a file carries, found the way `readFreeformTags` finds tags.
+ *
+ * For the two callers that do not have the header in hand: the sibling scan,
+ * which walks a season folder over a share looking for a file that already
+ * has a poster, and the panes that show what one file carries. Both pay per
+ * byte, so this reads `udta` and nothing else. A file with no `moov`, no
+ * `udta`, or a `covr` that does not hold up reads as having no picture.
+ */
+export async function readArtwork(
+  path: string,
+  host: Pick<RepairHost, 'stat' | 'readRange'>
+): Promise<Artwork | undefined> {
+  const udta = await readUdta(path, host)
+  return udta ? readTagsFromUdta(udta).artwork : undefined
+}
+
+/** The `udta` box out of a file by range reads, for the reason `readFreeformTags` gives. */
+async function readUdta(
+  path: string,
+  host: Pick<RepairHost, 'stat' | 'readRange'>
+): Promise<Uint8Array | undefined> {
   const stat = await host.stat(path)
-  if (!stat) return {}
+  if (!stat) return undefined
   const boxes = await topLevelBoxes(path, host, stat.sizeBytes)
   const moovBox = boxes.find((one) => one.type === 'moov')
-  if (!moovBox) return {}
+  if (!moovBox) return undefined
   const children = await boxesBetween(path, host, moovBox.start + moovBox.header, moovBox.start + moovBox.size)
   const udtaBox = children.find((one) => one.type === 'udta')
-  if (!udtaBox) return {}
+  if (!udtaBox) return undefined
   const udta = await host.readRange(path, udtaBox.start, udtaBox.size)
-  return udta.length === udtaBox.size ? readTagsFromUdta(udta) : {}
+  return udta.length === udtaBox.size ? udta : undefined
 }
 
 /* ------------------------------------------------------------------ *
