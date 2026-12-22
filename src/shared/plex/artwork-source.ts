@@ -1,0 +1,218 @@
+/**
+ * What picture should this file get?
+ *
+ * Two places are asked, in this order, and either may come back empty-handed.
+ *
+ * The files beside it come first. A library built over years by other tools is
+ * inconsistent between seasons and consistent within one: one season carries
+ * posters, the next carries stills, most films carry stills. A poster fetched
+ * from a database would be right in the abstract and wrong next to the eleven
+ * files already in that folder, and copying from a neighbour is how a new file
+ * stops looking like an intruder. Only when no neighbour carries a picture is
+ * the database asked.
+ *
+ * Nothing here throws. A share that is not mounted, a file that vanished
+ * mid-scan, a range read that times out and a database that answers 500 each
+ * mean "this rung had no answer", and the ladder moves on. A picture is never
+ * worth failing a repair over, so every await on the host or the network is
+ * wrapped where it happens and not left to a caller to remember.
+ *
+ * The scan is cheap by design: `readArtwork` reads a file's `udta` by range
+ * reads and never the film, which is what makes walking a season over SMB
+ * viable. That cheapness is not to be defeated by reading files any other way.
+ */
+
+import type { RepairHost } from '../host.js'
+import { imageRequests, imageUrl, pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import type { MetadataMatch } from '../metadata/providers/types.js'
+import { guessEpisode } from '../tmdb.js'
+import type { AppSettings, ArtworkShape } from '../types.js'
+import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
+
+export interface ArtworkRequest {
+  /** The folder the finished file will sit in; it may not exist yet. */
+  directory: string
+  /** The finished file's name without an extension, for the film stem check. */
+  stem: string
+  isEpisode: boolean
+  season?: number
+  match?: MetadataMatch
+}
+
+export interface ArtworkDeps {
+  host: Pick<RepairHost, 'list' | 'stat' | 'readRange' | 'paths'>
+  settings: AppSettings
+  /** One TMDB images call, already parsed by `parseImages`. May refuse. */
+  ask: (path: string, shape: ArtworkShape) => Promise<readonly ImageCandidate[]>
+  /** The image itself. May refuse. */
+  get: (url: string) => Promise<Uint8Array | undefined>
+}
+
+/** `from` completes "Took the artwork from …". */
+export interface ArtworkAnswer {
+  artwork: Artwork
+  from: string
+}
+
+/**
+ * Files read without finding a picture before the scan stops. A season is a
+ * dozen files; a show can be hundreds, and each read is a round trip over a
+ * share. Past two dozen the neighbours are telling us they carry nothing.
+ */
+const READ_CAP = 24
+
+/** How far below the show folder the scan will look. */
+const DEPTH = 3
+
+/** The containers `readArtwork` can parse. Anything else costs no read at all. */
+const READABLE = new Set(['.m4v', '.mp4', '.mov'])
+
+/** Plex's edition forms: `Film (1989) {edition-Extended}` and `Film (1989) - Extended`. */
+function sameFilm(fileStem: string, stem: string): boolean {
+  if (fileStem === stem) return true
+  if (!fileStem.startsWith(stem)) return false
+  const rest = fileStem.slice(stem.length)
+  return rest.startsWith(' {') || rest.startsWith(' - ')
+}
+
+/** A folder named `Season 2`, `Season 02` or `Specials`, which sits under its show. */
+function isSeasonFolder(name: string): boolean {
+  return /^(season[\s._-]*\d+|specials)$/i.test(name.trim())
+}
+
+interface Candidate {
+  path: string
+  season: number
+}
+
+export function artworkFinder(deps: ArtworkDeps): {
+  find: (request: ArtworkRequest) => Promise<ArtworkAnswer | undefined>
+} {
+  const { host, settings } = deps
+  const { paths } = host
+
+  /*
+   * Cached for the life of the finder, so eight episodes of one season read one
+   * sibling and a season with nothing in it is not rescanned eight times. The
+   * key is the folder and, for an episode, the season: a flat show keeps every
+   * season in one folder, and season 1's poster must not answer for season 2.
+   * The promise is cached, so concurrent callers share one scan.
+   */
+  const scans = new Map<string, Promise<ArtworkAnswer | undefined>>()
+
+  async function names(directory: string): Promise<{ name: string; isDirectory: boolean }[]> {
+    try {
+      return await host.list(directory)
+    } catch {
+      return []
+    }
+  }
+
+  async function filesUnder(directory: string, depth: number): Promise<string[]> {
+    const found: string[] = []
+    for (const entry of await names(directory)) {
+      const path = paths.join(directory, entry.name)
+      if (entry.isDirectory) {
+        if (depth > 0) found.push(...(await filesUnder(path, depth - 1)))
+      } else {
+        found.push(path)
+      }
+    }
+    return found
+  }
+
+  /** Read candidates in order, stopping at the first picture or the cap. */
+  async function firstPicture(
+    candidates: readonly Candidate[]
+  ): Promise<{ artwork: Artwork; season: number } | undefined> {
+    let read = 0
+    for (const candidate of candidates) {
+      if (read >= READ_CAP) return undefined
+      read++
+      try {
+        const artwork = await readArtwork(candidate.path, host)
+        if (artwork) return { artwork, season: candidate.season }
+      } catch {
+        // A file that vanished or a read that timed out is one neighbour fewer.
+      }
+    }
+    return undefined
+  }
+
+  async function fromEpisodes(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    // Under `Show/Season NN/` the show is the parent. Under a flat show the
+    // folder is the show, and its parent is the whole library.
+    const show = isSeasonFolder(paths.basename(request.directory))
+      ? paths.dirname(request.directory)
+      : request.directory
+    const wanted = request.season ?? 0
+
+    const candidates: Candidate[] = []
+    for (const path of await filesUnder(show, DEPTH)) {
+      const name = paths.basename(path)
+      if (!READABLE.has(paths.extname(name).toLowerCase())) continue
+      // The file being made may already be in the folder; it is not a neighbour.
+      if (name.slice(0, name.length - paths.extname(name).length) === request.stem) continue
+      const guessed = guessEpisode(name)
+      if (!guessed) continue
+      candidates.push({ path, season: guessed.season })
+    }
+    // Same season first, then the nearest seasons; the name keeps it repeatable.
+    candidates.sort(
+      (a, b) =>
+        Math.abs(a.season - wanted) - Math.abs(b.season - wanted) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    )
+
+    const found = await firstPicture(candidates)
+    return found ? { artwork: found.artwork, from: `the other files in Season ${found.season}` } : undefined
+  }
+
+  async function fromFilm(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    // A wrong poster written into a file is worse than none, so a neighbour
+    // counts only when it is this film and not whatever else shares the folder.
+    const candidates: Candidate[] = []
+    for (const entry of await names(request.directory)) {
+      if (entry.isDirectory) continue
+      const ext = paths.extname(entry.name)
+      if (!READABLE.has(ext.toLowerCase())) continue
+      if (!sameFilm(entry.name.slice(0, entry.name.length - ext.length), request.stem)) continue
+      candidates.push({ path: paths.join(request.directory, entry.name), season: 0 })
+    }
+    candidates.sort((a, b) => (a.path < b.path ? -1 : 1))
+    const found = await firstPicture(candidates)
+    return found ? { artwork: found.artwork, from: 'another copy of this film' } : undefined
+  }
+
+  function sibling(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    const key = request.isEpisode ? `${request.directory}\u0000${request.season ?? ''}` : request.directory
+    let scan = scans.get(key)
+    if (!scan) {
+      scan = (request.isEpisode ? fromEpisodes(request) : fromFilm(request)).catch(() => undefined)
+      scans.set(key, scan)
+    }
+    return scan
+  }
+
+  async function fetched(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    if (!request.match) return undefined
+    const shape = settings.artworkShape
+    const [path] = imageRequests(request.match, shape)
+    if (!path) return undefined
+    try {
+      const candidate = pickImage(await deps.ask(path, shape), shape)
+      if (!candidate) return undefined
+      const bytes = await deps.get(imageUrl(candidate, shape))
+      const artwork = bytes ? sniffArtwork(bytes) : undefined
+      return artwork ? { artwork, from: 'themoviedb.org' } : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  return {
+    async find(request) {
+      if (!settings.artwork) return undefined
+      return (await sibling(request)) ?? (await fetched(request))
+    }
+  }
+}

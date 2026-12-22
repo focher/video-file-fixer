@@ -1,0 +1,277 @@
+/**
+ * Where a file's picture comes from: the files beside it first, a database
+ * only when nobody is in.
+ *
+ * The host is a map of path to bytes. `readArtwork` is real, so a "file with
+ * artwork" is a small MP4 whose `udta` really carries a `covr`.
+ */
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { artworkFinder, type ArtworkRequest } from '@shared/plex/artwork-source.js'
+import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import type { HostEntry } from '@shared/host.js'
+import type { MetadataMatch } from '@shared/metadata/providers/types.js'
+
+const JPEG = (tag: number): Uint8Array => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, tag, tag, tag, tag])
+
+function box(type: string, ...inner: Uint8Array[]): Uint8Array {
+  const size = 8 + inner.reduce((sum, one) => sum + one.length, 0)
+  const out = new Uint8Array(size)
+  const view = new DataView(out.buffer)
+  view.setUint32(0, size)
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i)
+  let at = 8
+  for (const one of inner) {
+    out.set(one, at)
+    at += one.length
+  }
+  return out
+}
+
+/** A minimal MP4: ftyp, then moov/udta/meta/ilst/covr/data holding the picture. */
+function mp4With(art: Uint8Array | undefined): Uint8Array {
+  const parts: Uint8Array[] = [box('ftyp', new Uint8Array(8))]
+  if (art) {
+    const data = box('data', new Uint8Array([0, 0, 0, 13, 0, 0, 0, 0]), art)
+    const meta = box('meta', new Uint8Array(4), box('ilst', box('covr', data)))
+    parts.push(box('moov', box('udta', meta)))
+  } else {
+    parts.push(box('moov', box('mvhd', new Uint8Array(4))))
+  }
+  const out = new Uint8Array(parts.reduce((s, p) => s + p.length, 0))
+  let at = 0
+  for (const p of parts) {
+    out.set(p, at)
+    at += p.length
+  }
+  return out
+}
+
+const seasonOneArt = JPEG(1)
+const seasonTwoArt = JPEG(2)
+
+let files: Map<string, Uint8Array>
+let reads: number
+let listed: string[]
+let host: Parameters<typeof artworkFinder>[0]['host']
+let asked: string[]
+let ask: ReturnType<typeof vi.fn>
+let get: ReturnType<typeof vi.fn>
+let settings = { ...DEFAULT_SETTINGS }
+
+const SHOW = '/lib/TV Shows/Andor'
+
+function put(path: string, bytes: Uint8Array): void {
+  files.set(path, bytes)
+}
+
+function entriesOf(directory: string): HostEntry[] | undefined {
+  const prefix = directory.endsWith('/') ? directory : `${directory}/`
+  const names = new Map<string, boolean>()
+  let any = false
+  for (const path of files.keys()) {
+    if (!path.startsWith(prefix)) continue
+    any = true
+    const rest = path.slice(prefix.length)
+    const slash = rest.indexOf('/')
+    if (slash === -1) names.set(rest, false)
+    else names.set(rest.slice(0, slash), true)
+  }
+  return any ? [...names].map(([name, isDirectory]) => ({ name, isDirectory })) : undefined
+}
+
+function makeHost(): typeof host {
+  return {
+    paths: {
+      join: (...parts) => parts.join('/'),
+      dirname: (value) => value.slice(0, value.lastIndexOf('/')),
+      basename: (value) => value.slice(value.lastIndexOf('/') + 1),
+      extname: (value) => {
+        const dot = value.lastIndexOf('.')
+        return dot > value.lastIndexOf('/') ? value.slice(dot) : ''
+      },
+      relative: (_from, to) => to,
+      isAbsolute: (value) => value.startsWith('/'),
+      sep: '/'
+    },
+    list: async (directory) => {
+      listed.push(directory)
+      return entriesOf(directory) ?? []
+    },
+    stat: async (path) => {
+      const bytes = files.get(path)
+      return bytes ? { sizeBytes: bytes.length, isDirectory: false } : undefined
+    },
+    readRange: async (path, offset, length) => {
+      // The first range read of a file is the one that counts as reading it.
+      if (!seen.has(path)) {
+        seen.add(path)
+        reads++
+      }
+      const bytes = files.get(path) ?? new Uint8Array()
+      return bytes.slice(offset, offset + length)
+    }
+  }
+}
+let seen: Set<string>
+
+function make() {
+  return artworkFinder({ host, settings, ask: ask as never, get: get as never })
+}
+
+function episodeRequest(
+  input: { season: number; episode?: number; match?: MetadataMatch; directory?: string } = { season: 1 }
+): ArtworkRequest {
+  const episode = input.episode ?? 9
+  return {
+    directory: input.directory ?? `${SHOW}/Season ${String(input.season).padStart(2, '0')}`,
+    stem: `Andor - S${input.season}E${episode} - New`,
+    isEpisode: true,
+    season: input.season,
+    match: input.match
+  }
+}
+
+function filmRequest(stem: string, match?: MetadataMatch): ArtworkRequest {
+  return { directory: `/lib/Movies/${stem}`, stem, isEpisode: false, match }
+}
+
+let finder: ReturnType<typeof make>
+
+beforeEach(() => {
+  files = new Map()
+  reads = 0
+  seen = new Set()
+  listed = []
+  asked = []
+  settings = { ...DEFAULT_SETTINGS, artwork: true, artworkShape: 'poster' }
+  host = makeHost()
+  ask = vi.fn(async (path: string) => {
+    asked.push(path)
+    return [{ filePath: '/x.jpg', aspectRatio: 0.667 }]
+  })
+  get = vi.fn(async () => JPEG(9))
+  finder = make()
+})
+
+describe('the files next door', () => {
+  beforeEach(() => {
+    put(`${SHOW}/Season 01/Andor - S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+    put(`${SHOW}/Season 02/Andor - S2E1 - Sagrona.m4v`, mp4With(seasonTwoArt))
+  })
+
+  it('takes the artwork off another episode of the same season', async () => {
+    const found = await finder.find(episodeRequest({ season: 2 }))
+    expect(found?.artwork.bytes).toEqual(seasonTwoArt)
+    expect(found?.from).toBe('the other files in Season 2')
+  })
+
+  it('prefers the same season over another season of the same show', async () => {
+    expect((await finder.find(episodeRequest({ season: 2 })))?.artwork.bytes).toEqual(seasonTwoArt)
+    expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('works the same when every season is in one flat folder', async () => {
+    files.clear()
+    put(`${SHOW}/Andor S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+    put(`${SHOW}/Andor S2E1 - Sagrona.m4v`, mp4With(seasonTwoArt))
+    const found = await finder.find(episodeRequest({ season: 2, directory: SHOW }))
+    expect(found?.artwork.bytes).toEqual(seasonTwoArt)
+    expect(found?.from).toBe('the other files in Season 2')
+  })
+
+  it('falls back to another season when its own has none', async () => {
+    files.delete(`${SHOW}/Season 02/Andor - S2E1 - Sagrona.m4v`)
+    put(`${SHOW}/Season 02/Andor - S2E2 - Bare.m4v`, mp4With(undefined))
+    const found = await finder.find(episodeRequest({ season: 2 }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+    expect(found?.from).toBe('the other files in Season 1')
+  })
+
+  it('skips files it cannot read a header out of', async () => {
+    files.delete(`${SHOW}/Season 02/Andor - S2E1 - Sagrona.m4v`)
+    put(`${SHOW}/Season 01/Andor - S1E0 - Bad.mkv`, new Uint8Array([1, 2, 3]))
+    put(`${SHOW}/Season 01/Andor - S1E00 - Empty.m4v`, new Uint8Array())
+    expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('reads one sibling for eight episodes of a season', async () => {
+    for (const episode of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      await finder.find(episodeRequest({ season: 1, episode }))
+    }
+    expect(reads).toBe(1)
+  })
+})
+
+describe('a film', () => {
+  it('takes a film’s artwork only from a file with the same stem', async () => {
+    put('/lib/Movies/Heathers (1989-03-31)/Some Other Film (1999).m4v', mp4With(seasonOneArt))
+    expect(await finder.find(filmRequest('Heathers (1989-03-31)'))).toBeUndefined()
+    expect(reads).toBe(0)
+  })
+
+  it('accepts the same film under an edition suffix', async () => {
+    put('/lib/Movies/Heathers (1989)/Heathers (1989) {edition-Extended}.m4v', mp4With(seasonOneArt))
+    const found = await finder.find(filmRequest('Heathers (1989)'))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+})
+
+describe('when the next-door rung has nothing', () => {
+  const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'Andor', tmdbId: 83867, pathMatch: false }
+
+  it('falls through to the fetch when the folder cannot be listed at all', async () => {
+    host.list = () => Promise.reject(new Error('Operation timed out'))
+    const found = await finder.find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('themoviedb.org')
+    expect(found?.artwork.bytes).toEqual(JPEG(9))
+  })
+
+  it('falls through when a file cannot be read', async () => {
+    put(`${SHOW}/Season 01/Andor - S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+    host.readRange = () => Promise.reject(new Error('gone'))
+    expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('themoviedb.org')
+  })
+
+  it('gives up after reading two dozen files', async () => {
+    for (let i = 1; i <= 40; i++) put(`${SHOW}/Season 01/Andor - S1E${i} - Bare.m4v`, mp4With(undefined))
+    put(`${SHOW}/Season 01/Andor - S1E99 - Art.m4v`, mp4With(seasonOneArt))
+    expect(await finder.find(episodeRequest({ season: 1, episode: 100 }))).toBeUndefined()
+    expect(reads).toBe(24)
+  })
+
+  it('comes back empty rather than throwing when nothing answers', async () => {
+    await expect(finder.find(episodeRequest({ season: 1 }))).resolves.toBeUndefined()
+  })
+
+  it('comes back empty when the fetch itself refuses', async () => {
+    ask.mockRejectedValue(new Error('500'))
+    await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+    ask.mockResolvedValue([{ filePath: '/x.jpg', aspectRatio: 0.667 }])
+    get.mockRejectedValue(new Error('500'))
+    await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+  })
+
+  it('does not take what is not a picture', async () => {
+    get.mockResolvedValue(new Uint8Array([1, 2, 3, 4]))
+    await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+  })
+
+  it('asks for the shape the settings name', async () => {
+    settings = { ...settings, artworkShape: 'wide' }
+    finder = make()
+    await finder.find(filmRequest('Heathers (1989)', { ...match, kind: 'movie', tmdbId: 5 }))
+    expect(ask).toHaveBeenCalledWith('movie/5/images', 'wide')
+  })
+})
+
+describe('with artwork turned off', () => {
+  it('touches neither the disk nor the network', async () => {
+    settings = { ...settings, artwork: false }
+    finder = make()
+    const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'A', tmdbId: 1, pathMatch: false }
+    expect(await finder.find(episodeRequest({ season: 1, match }))).toBeUndefined()
+    expect(listed).toEqual([])
+    expect(ask).not.toHaveBeenCalled()
+  })
+})
