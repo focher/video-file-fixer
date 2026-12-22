@@ -853,6 +853,15 @@ describe('artwork on the command line', () => {
     expect(args.join(' ')).not.toMatch(/-disposition:v:0 attached_pic/)
   })
 
+  it('keeps the HEVC codec tag off the poster', () => {
+    const result = withArt()
+    // The fixture really does tag: without this the assertion below proves nothing.
+    expect(result.plan.videoCodecTag).toBe('hvc1')
+    const { args } = buildRepairCommand({ result, settings, outputPath: OUT, artwork: { path: POSTER } })
+    expect(args).not.toContain('-tag:v')
+    expect(valueAfter(args, '-tag:v:0')).toBe('hvc1')
+  })
+
   it('numbers the poster after the other extra inputs', () => {
     const { args } = buildRepairCommand({
       result: plain(),

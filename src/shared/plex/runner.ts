@@ -1713,6 +1713,11 @@ export class RepairRunner {
       return
     }
 
+    // A picture is a nicety and may have gone by the time a queued job runs:
+    // a poster that is not there is no poster, never a failed repair.
+    const artworkPath = options.edits?.artworkPath
+    const artworkThere = artworkPath ? await this.host.stat(artworkPath).catch(() => undefined) : undefined
+
     const { args, encoderLabel, outputs } = buildRepairCommand({
       result,
       settings,
@@ -1720,7 +1725,7 @@ export class RepairRunner {
       outputPath,
       retimedSubtitles,
       convertedVideo,
-      artwork: options.edits?.artworkPath ? { path: options.edits.artworkPath } : undefined
+      artwork: artworkPath && artworkThere ? { path: artworkPath } : undefined
     })
     // Reassigned by the staging step: from then on this is the file beside
     // the destination, and it is what a failure has to clean up.
