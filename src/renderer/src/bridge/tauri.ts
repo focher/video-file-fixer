@@ -41,7 +41,7 @@ import {
 } from '@shared/plex/library-artwork.js'
 import { ARTWORK_REFUSED, type StagedPaste, stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
-import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
+import { anythingAskable, metadataSession, type MetadataSession } from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
 import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
@@ -219,6 +219,35 @@ const stagedPosters = posterStore()
  */
 const artworkProgress = emitter<{ runId: string; seen: number; total: number; row: ArtworkRunRow }>()
 const artworkRuns = new Map<string, { stopped: boolean }>()
+
+/**
+ * Who a file is, for the sake of its artwork and nothing else.
+ *
+ * The same judgement the single-file repair path makes on its way into the
+ * queue: `lookUpForRepair` hands back a match only when the proposal is
+ * confident, and anything less comes back as a problem, which here is
+ * simply no match. Nothing is written from it — the tags are not touched
+ * and the name is not touched — it is handed to the artwork ladder so the
+ * rungs above the neighbours have a title to ask about.
+ *
+ * Nothing here throws, and nothing configured is not an error: a library
+ * with no Radarr, no Sonarr and no themoviedb.org key simply has no second
+ * rung, and the run reaches the neighbours and stops.
+ */
+async function identifyForArtwork(
+  file: MediaFile,
+  settings: AppSettings,
+  session: MetadataSession
+): Promise<MetadataMatch | undefined> {
+  try {
+    const kind = kindOf(file)
+    if (!anythingAskable(settings, kind)) return undefined
+    const outcome = await lookUpForRepair(file, session, kind)
+    return wasFound(outcome) ? outcome.match : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * The repair runner, built once and kept.
@@ -977,6 +1006,18 @@ function buildApi() {
        * One `artworkForSelection`, so one finder, so one folder scan for a
        * whole season. Report mode is not consulted: pressing the button is
        * the instruction, exactly as pressing Save on the metadata screen is.
+       *
+       * `identify` is what lets the run reach past the neighbours. One
+       * session for the batch, so two episodes of one series ask the
+       * service about it once; only the files the neighbours could not
+       * answer for are looked up; and `lookUpForRepair` hands back a match
+       * only when it is confident, so an uncertain answer leaves the file
+       * exactly as it was rather than giving it somebody else's poster.
+       *
+       * Matching is what wants Radarr, Sonarr or a themoviedb.org key. The
+       * picture that follows comes from Apple and wants none of them, which
+       * is why the button is not gated on any of it: with nothing
+       * configured the run still works and reaches the neighbours.
        */
       giveArtwork: async (files: MediaFile[], runId: string): Promise<ArtworkRunReport> => {
         const run = { stopped: false }
@@ -984,6 +1025,7 @@ function buildApi() {
         try {
           const ready = await toolchain()
           if ('problem' in ready) throw new Error(ready.problem)
+          const session = metadataSession({ fetch: fetchThroughRust }, ready.settings)
           return await timed('batch', `artwork for ${files.length} files`, () =>
             artworkForSelection(
               {
@@ -995,7 +1037,8 @@ function buildApi() {
               files,
               {
                 onProgress: (seen, total, row) => artworkProgress.emit({ runId, seen, total, row }),
-                stopped: () => run.stopped
+                stopped: () => run.stopped,
+                identify: (file) => identifyForArtwork(file, ready.settings, session)
               }
             )
           )

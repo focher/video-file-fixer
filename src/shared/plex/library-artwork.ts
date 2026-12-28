@@ -366,6 +366,25 @@ export async function artworkForSelection(
     onProgress?: (seen: number, total: number, row: ArtworkRunRow) => void
     /** Asked before each file. True stops the run where it stands. */
     stopped?: () => boolean
+    /**
+     * Who this file is, asked only of the files their neighbours could not
+     * answer for.
+     *
+     * Without it the run reaches the first rung of the ladder and no
+     * further: every rung above the neighbours asks a service *about a
+     * particular title*, and a file nobody has identified has no title to
+     * ask about. For a selection of distinct films that is the whole
+     * feature — `sameFilm` matches only another edition of the same film,
+     * so distinct films have no neighbours at all — and for a series whose
+     * first episode has no picture yet it is the whole folder.
+     *
+     * It must hand back a match **only when it is confident**. An uncertain
+     * answer is `undefined` and the file stays `nothing-found`, because a
+     * wrong poster written into somebody's film is worse than no poster.
+     * `lookUpForRepair` already draws that line and is what the bridge
+     * passes in.
+     */
+    identify?: (file: MediaFile) => Promise<MetadataMatch | undefined>
   } = {}
 ): Promise<ArtworkRunReport> {
   const rows: ArtworkRunRow[] = []
@@ -382,7 +401,7 @@ export async function artworkForSelection(
   for (const file of files) {
     if (options.stopped?.()) return { rows, stopped: true, notReached: files.length - seen }
     seen += 1
-    const row = await oneFileInTheRun(picker, file)
+    const row = await oneFileInTheRun(picker, file, options.identify)
     rows.push(row)
     options.onProgress?.(seen, files.length, row)
   }
@@ -392,7 +411,8 @@ export async function artworkForSelection(
 /** One file's turn, which never throws however it goes. */
 async function oneFileInTheRun(
   picker: { stage: (request: LibraryArtworkRequest) => Promise<StagedArtwork | undefined> },
-  file: MediaFile
+  file: MediaFile,
+  identify?: (file: MediaFile) => Promise<MetadataMatch | undefined>
 ): Promise<ArtworkRunRow> {
   const where = { path: file.path, fileName: file.fileName }
   try {
@@ -412,8 +432,24 @@ async function oneFileInTheRun(
      * reason to drop it on the floor. See `applyMetadata`.
      */
     const staged = await picker.stage({ file, targetContainer: 'mp4', mode: 'safe-remux' })
-    if (!staged) return { ...where, outcome: 'nothing-found' }
-    return { ...where, outcome: 'given', from: staged.from, artworkPath: staged.path }
+    if (staged) return { ...where, outcome: 'given', from: staged.from, artworkPath: staged.path }
+
+    /*
+     * The neighbours had nothing. So: who is this?
+     *
+     * Only now, and only for the files that got this far, which is what
+     * keeps the run affordable — a season where one episode already has a
+     * picture costs no lookups at all. The ladder is then asked a second
+     * time with the answer in hand; its folder scan is cached under the
+     * same key, so the second ask reads no folder and goes straight to the
+     * services that needed a title.
+     */
+    if (!identify) return { ...where, outcome: 'nothing-found' }
+    const match = await identify(file).catch(() => undefined)
+    if (!match) return { ...where, outcome: 'nothing-found' }
+    const named = await picker.stage({ file, targetContainer: 'mp4', mode: 'safe-remux', match })
+    if (!named) return { ...where, outcome: 'nothing-found' }
+    return { ...where, outcome: 'given', from: named.from, artworkPath: named.path }
   } catch (error) {
     return { ...where, outcome: 'could-not-look', problem: error instanceof Error ? error.message : String(error) }
   }

@@ -48,6 +48,7 @@ import { summarizeOutcomes } from '@shared/jobs.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
 import type { RepairHost } from '@shared/host.js'
+import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import type { AnalysisResult, AppSettings, Job, MediaFile, MetadataEdit } from '@shared/types.js'
 import type { HttpReply, HttpRequest } from '@shared/providers/http.js'
 import { coverArt, mainAudio, mp4, video } from './fixtures.js'
@@ -212,14 +213,126 @@ function hostThatRefuses(path: string): RepairHost {
   }
 }
 
-function kit(appSettings: AppSettings, host: RepairHost = localHost()) {
+/* ------------------------------------------------------------------ *
+ * tv.apple.com, as it actually answers
+ * ------------------------------------------------------------------ */
+
+const APPLE = 'https://uts-api.itunes.apple.com/uts/v3'
+const HANDSHAKE = `${APPLE}/configurations?caller=js&v=82&sf=143441&locale=en-US`
+const PARAMS =
+  'utsk=6e3013c6d6fae3c2%3A%3A%3A%3A%3A%3A235656c069bb0efb&caller=js&sf=143441&v=82&pfm=AppleTV&locale=en-US'
+const FILM_ID = 'umc.cmc.6obl95cblvxp3q916q1t66w66'
+const POSTER_URL = 'https://is1-ssl.mzstatic.com/image/thumb/Features113/v4/82/45/7a/mzl.xjecalql.png/1600x1600.jpg'
+
+/** The handshake reply, trimmed to the branch the provider reads. */
+const CONFIGURATION = JSON.stringify({
+  data: {
+    applicationProps: {
+      requiredParamsMap: {
+        Default: {
+          utsk: '6e3013c6d6fae3c2::::::235656c069bb0efb',
+          caller: 'js',
+          sf: '143441',
+          v: '82',
+          pfm: 'AppleTV',
+          locale: 'en-US'
+        }
+      }
+    }
+  }
+})
+
+const SEARCH = JSON.stringify({
+  data: {
+    canvas: {
+      shelves: [
+        {
+          items: [
+            {
+              id: FILM_ID,
+              title: '1917',
+              type: 'Movie',
+              localizedType: 'Film',
+              url: 'https://tv.apple.com/us/movie/x',
+              releaseDate: 1577232000000
+            }
+          ]
+        }
+      ]
+    }
+  }
+})
+
+const DETAILS = JSON.stringify({
+  data: {
+    content: {
+      id: FILM_ID,
+      title: '1917',
+      type: 'Movie',
+      images: {
+        contentImageTall: {
+          width: 1680,
+          height: 3636,
+          url: 'https://is1-ssl.mzstatic.com/image/thumb/Features113/v4/82/45/7a/mzl.xjecalql.png/{w}x{h}.{f}'
+        }
+      }
+    }
+  }
+})
+
+/** Not a real picture, and not one anything here has to decode. */
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00])
+
+/** The film Apple is asked about, as a confident lookup would hand it over. */
+const NINETEEN_SEVENTEEN: MetadataMatch = {
+  provider: 'tmdb',
+  id: '530915',
+  kind: 'movie',
+  title: '1917',
+  year: '2019',
+  tmdbId: 530915,
+  pathMatch: false
+} as MetadataMatch
+
+function kit(appSettings: AppSettings, host: RepairHost = localHost(), apple = false) {
   const asked: string[] = []
   const store = posterStore()
   const fetch = async (request: HttpRequest): Promise<HttpReply> => {
     asked.push(request.url)
+    if (!apple) return { status: 404, text: '{}' }
+    if (request.url.startsWith(POSTER_URL)) return { status: 200, bytes: JPEG }
+    if (request.url.includes('/configurations')) return { status: 200, text: CONFIGURATION }
+    if (request.url.includes('/search')) return { status: 200, text: SEARCH }
+    if (request.url.startsWith(APPLE)) return { status: 200, text: DETAILS }
     return { status: 404, text: '{}' }
   }
   return { deps: { host, settings: appSettings, fetch, store }, store, asked: (): readonly string[] => asked }
+}
+
+/** A stub identifier that records who it was asked about. */
+function identifier(answer: (file: MediaFile) => MetadataMatch | undefined) {
+  const asked: string[] = []
+  return {
+    asked: (): readonly string[] => asked,
+    identify: async (file: MediaFile): Promise<MetadataMatch | undefined> => {
+      asked.push(file.fileName)
+      return answer(file)
+    }
+  }
+}
+
+/** A film in a folder of its own, where `sameFilm` can never find a neighbour. */
+async function lone(name: string): Promise<MediaFile> {
+  const folder = join(library, name)
+  await mkdir(folder, { recursive: true })
+  const fileName = `${name}.m4v`
+  return mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], {
+    faststart: true,
+    container: 'mp4',
+    extension: '.m4v',
+    path: join(folder, fileName),
+    fileName
+  })
 }
 
 /** What the run said about one file, by path. */
@@ -482,6 +595,107 @@ describe('giving a whole selection its artwork', () => {
     expect(item, 'the Bulk menu has an artwork item').toContain("key: 'artwork'")
     expect(item).toContain('disabled: !settings || !settings.artwork')
     expect(item, 'never gated on a key the ladder does not use').not.toContain('tmdbCredential')
+  })
+
+  /* ---------------------------------------------------------------- *
+   * Past the neighbours
+   * ---------------------------------------------------------------- */
+
+  /*
+   * The rung that makes this feature more than "copy what the folder uses".
+   *
+   * `sameFilm` matches only another edition of the same film, so a
+   * selection of distinct films has no neighbours at all — and a series
+   * nobody has given a picture to yet is exactly the folder somebody
+   * presses this for. Both are answered by Apple, and only once something
+   * has said which film or episode the file is.
+   */
+  it('reaches past the neighbours when a lookup says who this is', async () => {
+    const file = await lone('1917 (2019)')
+    const where = settings()
+    expect(where.tmdbCredential, 'the premise: no key anywhere').toBe('')
+
+    const { deps, asked } = kit(where, localHost(), true)
+    const who = identifier(() => NINETEEN_SEVENTEEN)
+    const report = await artworkForSelection(deps, [file], { identify: who.identify })
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given'])
+    expect(report.rows[0].from).toBe('tv.apple.com')
+    expect(report.rows[0].artworkPath).toBe(join(library, '1917 (2019)', '.1917 (2019).artwork.jpg'))
+    expect(same(new Uint8Array(await readFile(report.rows[0].artworkPath!)))).toEqual(same(JPEG))
+    // Asked about this file, once, and only after the neighbours came up empty.
+    expect(who.asked()).toEqual(['1917 (2019).m4v'])
+    // The whole conversation, in order, and themoviedb.org is not in it.
+    expect(asked()).toEqual([
+      HANDSHAKE,
+      `${APPLE}/search?${PARAMS}&searchTerm=1917`,
+      `${APPLE}/movies/${FILM_ID}?${PARAMS}`,
+      POSTER_URL
+    ])
+  })
+
+  it('leaves a file alone when the lookup is not confident', async () => {
+    const file = await lone('Dune (2021)')
+    // What `lookUpForRepair` hands back for an answer it will not write
+    // without being asked: no match at all.
+    const { deps, asked } = kit(settings(), localHost(), true)
+    const who = identifier(() => undefined)
+    const report = await artworkForSelection(deps, [file], { identify: who.identify })
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['nothing-found'])
+    expect(report.rows[0].artworkPath).toBeUndefined()
+    expect(artworkRunProblems(report), 'an unsure answer is not a failure').toEqual([])
+    expect(describeArtworkRun(report)).toBe('1 nothing found')
+    // It was asked, and having had no answer it asked nobody else.
+    expect(who.asked()).toEqual(['Dune (2021).m4v'])
+    expect(asked(), 'no service was asked about a film nobody had named').toEqual([])
+    expect(await readdir(join(library, 'Dune (2021)')), 'and nothing was written beside it').toEqual([])
+  })
+
+  it.skipIf(!enabled)('looks up only the files the neighbours could not answer for', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    for (const number of [2, 3]) await film(join(season, `The Show - S01E0${number}.m4v`))
+    const episodes = await Promise.all([2, 3].map((number) => probe(join(season, `The Show - S01E0${number}.m4v`))))
+    const orphan = await lone('1917 (2019)')
+
+    const { deps } = kit(settings(), localHost(), true)
+    const who = identifier(() => NINETEEN_SEVENTEEN)
+    const report = await artworkForSelection(deps, [...episodes, orphan], { identify: who.identify })
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given', 'given', 'given'])
+    expect(report.rows.map((row) => row.from)).toEqual([
+      'the other files in Season 1',
+      'the other files in Season 1',
+      'tv.apple.com'
+    ])
+    // Counted, not inferred: the two the season answered for cost nothing.
+    expect(who.asked()).toEqual(['1917 (2019).m4v'])
+  }, 240_000)
+
+  it('stops when asked, between lookups', async () => {
+    const files = await Promise.all(['A (2001)', 'B (2002)', 'C (2003)', 'D (2004)'].map((name) => lone(name)))
+    const { deps } = kit(settings(), localHost(), true)
+    const who = identifier(() => NINETEEN_SEVENTEEN)
+    let stop = false
+    const report = await artworkForSelection(deps, files, {
+      identify: who.identify,
+      onProgress: (at) => {
+        if (at === 2) stop = true
+      },
+      stopped: () => stop
+    })
+
+    expect(report.stopped).toBe(true)
+    expect(report.notReached).toBe(2)
+    expect(report.rows.map((row) => row.fileName)).toEqual(['A (2001).m4v', 'B (2002).m4v'])
+    // The lookup is inside a file's turn, so exactly the files that had a
+    // turn were looked up — and the two that never started were not asked
+    // about, which is the expensive half.
+    expect(who.asked()).toEqual(['A (2001).m4v', 'B (2002).m4v'])
+    expect(await readdir(join(library, 'C (2003)'))).toEqual([])
+    expect(await readdir(join(library, 'D (2004)'))).toEqual([])
+    expect((await readdir(join(library, 'A (2001)'))).sort()).toEqual(['.A (2001).artwork.jpg'])
   })
 
   /** The words the summary is built from, which nothing may quietly drop. */
