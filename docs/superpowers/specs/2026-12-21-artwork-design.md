@@ -367,8 +367,10 @@ picture is waiting for a rewrite.
 
 - **Arrivals** take the ladder's answer without being asked. There is nobody to
   ask; that is what a conveyor is.
-- **The Library** offers it as part of a metadata write, and shows what it is
-  about to write before writing it (§7.5).
+- **The Library** offers it as part of a metadata write, and shows the picture
+  the file carries now — not the one it is about to be given, which §7.5's
+  amendment explains cannot be shown honestly without running the ladder on
+  pane open.
 - **A file that already has artwork keeps it**, in both places, unless the user
   explicitly asks for it to be replaced. That request is a control in the
   metadata dialog, beside the artwork it is showing — *my call*.
