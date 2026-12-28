@@ -121,6 +121,8 @@ function asked(file: MediaFile, edits: MetadataEdit): string[] {
     lines.push(`${label} to be “${value}”`)
   }
 
+  if (edits.replaceArtwork) lines.push('the artwork this file already has to be replaced')
+
   return lines
 }
 
@@ -136,7 +138,17 @@ export function analyzeEditOnly(file: MediaFile, settings: AppSettings, edits: M
   const trackChanges = changesFor(file, edits)
   const metadataTags = tagsToWrite(file, edits)
   const wroteTags = Object.keys(metadataTags).length > 0
-  const asks = trackChanges.length > 0 || wroteTags
+  /*
+   * A new picture is work in its own right.
+   *
+   * Without this an edit whose only content is "replace the artwork" plans
+   * as nothing to do, and the repair ends on "already Plex-ready" having
+   * ignored the one thing it was asked for. It is not a tag — it goes into
+   * `covr` rather than through `mp4tags` — so it is counted separately, and
+   * the runner has a path for a plan that is only this.
+   */
+  const wantsArtwork = edits.replaceArtwork === true
+  const asks = trackChanges.length > 0 || wroteTags || wantsArtwork
 
   // A container this app cannot write has to become one it can; everything
   // else stays exactly what it was.
@@ -154,6 +166,7 @@ export function analyzeEditOnly(file: MediaFile, settings: AppSettings, edits: M
   if (flags > 0) parts.push(`${flags} default/forced flag${flags === 1 ? '' : 's'}`)
   const tagCount = Object.keys(metadataTags).length
   if (tagCount > 0) parts.push(`${tagCount} file tag${tagCount === 1 ? '' : 's'}`)
+  if (wantsArtwork) parts.push('new artwork')
 
   const plan: RepairPlan = {
     strategy: asks ? 'remux' : 'none',

@@ -144,9 +144,21 @@ export function buildMp4TagsCommand(mediaPath: string, tags: Record<string, stri
  * the caller's to answer.
  */
 export function isTagEditOnly(result: AnalysisResult): boolean {
-  const { plan, file } = result
+  const { plan } = result
   if (!plan.metadataTags || Object.keys(plan.metadataTags).length === 0) return false
+  return isHeaderOnlyPlan(result)
+}
 
+/**
+ * Whether there is nothing in this plan that needs the film copied.
+ *
+ * The half of the question above that is not about tags. Two things can be
+ * written into an MP4's header without touching the film — the tags, and the
+ * picture — and both are only ever allowed when the rest of the plan is
+ * empty, for the same reason and by the same list.
+ */
+export function isHeaderOnlyPlan(result: AnalysisResult): boolean {
+  const { plan, file } = result
   if (plan.strategy === 'transcode-video' || plan.requiresTranscode) return false
   if (plan.videoTranscode || plan.addCompatibilityAudio) return false
   if (plan.trackChanges.length > 0 || plan.resyncSubtitles.length > 0) return false
@@ -157,4 +169,19 @@ export function isTagEditOnly(result: AnalysisResult): boolean {
   if (plan.faststart && file.faststart !== true) return false
 
   return true
+}
+
+/**
+ * Whether a new picture is the *whole* of this repair.
+ *
+ * The case the metadata screen's replace box makes on its own: nothing to
+ * type, nothing to re-encode, one `covr` to rewrite. Without a path for it
+ * the plan would fall through to the ordinary remux and copy a
+ * multi-gigabyte film to change a poster, which is the thing this app exists
+ * not to do.
+ */
+export function isArtworkEditOnly(result: AnalysisResult): boolean {
+  const tags = result.plan.metadataTags
+  if (tags && Object.keys(tags).length > 0) return false
+  return isHeaderOnlyPlan(result)
 }

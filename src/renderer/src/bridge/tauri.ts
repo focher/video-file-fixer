@@ -1679,12 +1679,17 @@ function buildApi() {
                * retimed subtitle is — and it is never a reason not to queue
                * the repair.
                */
+              // Worked out before the picture, not inside `enqueue`: report
+              // mode writes nothing, and a poster beside the film would be
+              // something written.
+              const runAs = repairModeFor(probed.path, overrides, settings.defaultMode, mode)
               const picture = await timed('batch', `artwork for ${probed.fileName}`, () =>
                 posters.stage({
                   file: probed,
                   targetContainer: analysed.plan.targetContainer,
+                  mode: runAs,
                   edits: planEdits,
-                  match: identified
+                  match: identified ?? planEdits?.match
                 })
               )
               const withPicture = picture ? { ...(planEdits ?? {}), artworkPath: picture.path } : planEdits
@@ -1694,7 +1699,7 @@ function buildApi() {
                 job = active.enqueue({
                   result: analysed,
                   settings,
-                  mode: repairModeFor(probed.path, overrides, settings.defaultMode, mode),
+                  mode: runAs,
                   caps: environment.capabilities,
                   scanRoot: request.scanRoot,
                   lookup: lookupNote,
@@ -1710,6 +1715,18 @@ function buildApi() {
               // ends — done, failed, skipped or cancelled before it started.
               if (picture) {
                 stagedPosters.hold(job.id, picture.path)
+                /*
+                 * And asked straight away whether it has already ended.
+                 *
+                 * `enqueue` finishes some jobs where it stands — a file in a
+                 * backup folder, a plan with nothing to do, one that needs a
+                 * re-encode a safe remux will not do — and reports them
+                 * before it returns, which is before there was anything here
+                 * to own the picture. Without this the update that would
+                 * have cleaned up has already been and gone, and the poster
+                 * stays beside the film for good.
+                 */
+                stagedPosters.noteJob(job)
                 trace('batch', `taking the artwork for ${probed.fileName} from ${picture.from}`)
               }
               jobs.push(job)

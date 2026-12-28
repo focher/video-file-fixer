@@ -3,8 +3,12 @@
  *
  * These are used by the main process (analysis + job execution), the preload
  * bridge and the renderer. Keep this file dependency-free so the pure analysis
- * code in `src/shared/plex` stays unit-testable outside Electron.
+ * code in `src/shared/plex` stays unit-testable outside Electron: the one
+ * import below is a type and nothing else, erased at compile time, from a
+ * module that is itself nothing but types.
  */
+
+import type { MetadataMatch } from './metadata/providers/types.js'
 
 /* ------------------------------------------------------------------ *
  * Probe results (normalised ffprobe output)
@@ -1348,6 +1352,18 @@ export interface MetadataEdit {
    * metadata screen, ticked by hand, for the one file on screen.
    */
   replaceArtwork?: boolean
+  /**
+   * The answer this edit came from, where it came from one.
+   *
+   * Not written anywhere — `tags` is what gets written, and it was made from
+   * this. It is carried because an edit made by hand means no lookup runs,
+   * and without it anything downstream that needs to ask the same service a
+   * second question about the same thing has nothing to ask about. The
+   * artwork ladder's database rung is that: a file identified on the
+   * metadata screen can be given that film's poster, and one identified by
+   * nobody cannot.
+   */
+  match?: MetadataMatch
 }
 
 export interface RepairRequest {

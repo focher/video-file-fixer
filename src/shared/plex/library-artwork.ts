@@ -25,12 +25,11 @@
  */
 
 import type { RepairHost } from '../host.js'
-import { parseImages, type ImageCandidate } from '../metadata/artwork.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
-import { authHeader, guessEpisode, readCredential, tmdbUrl } from '../tmdb.js'
-import type { AppSettings, ArtworkShape, Job, MediaFile, MetadataEdit } from '../types.js'
-import { artworkFinder } from './artwork-source.js'
+import { guessEpisode } from '../tmdb.js'
+import type { AppSettings, Job, MediaFile, MetadataEdit, RepairMode } from '../types.js'
+import { artworkFinder, tmdbImages } from './artwork-source.js'
 import { bareNumber, tagsOf } from './metadata.js'
 import { looksLikeEpisode } from './naming.js'
 import { coverArtStreams } from './tracks.js'
@@ -113,6 +112,8 @@ export interface LibraryArtworkRequest {
   file: MediaFile
   /** What the repair will write, so a file on its way to Matroska is not asked about. */
   targetContainer: 'mp4' | 'mkv'
+  /** The mode this repair will run in. Report mode writes nothing, including this. */
+  mode: RepairMode
   /** What the plan was built with, for the season number and for `replaceArtwork`. */
   edits?: MetadataEdit
   /** What the batch lookup settled on, when it ran. The database rung needs it. */
@@ -138,46 +139,7 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
    * Its cache is the whole economy of the feature: a folder of forty films in
    * one series reads one sibling between them rather than forty.
    */
-  const finder = artworkFinder({
-    host,
-    settings,
-    ask: (path, shape) => askImages(path, shape),
-    get: (url) => fetchImage(url)
-  })
-
-  /**
-   * One TMDB images call, or nothing at all.
-   *
-   * Nothing is the answer to every way this can go wrong — no credential, a
-   * key the service rejected, a service that is down — because a picture is
-   * never worth failing a repair over.
-   */
-  async function askImages(path: string, shape: ArtworkShape): Promise<readonly ImageCandidate[]> {
-    const credential = readCredential(settings.tmdbCredential)
-    if (!credential) return []
-    const header = authHeader(credential)
-    try {
-      const reply = await deps.fetch({
-        url: tmdbUrl(path, credential),
-        headers: header ? { Authorization: header } : undefined
-      })
-      if (reply.status >= 400) return []
-      return parseImages(reply.text ?? '', shape)
-    } catch {
-      return []
-    }
-  }
-
-  /** The picture itself, as bytes. Swallows its own failures, for the same reason. */
-  async function fetchImage(url: string): Promise<Uint8Array | undefined> {
-    try {
-      const reply = await deps.fetch({ url, binary: true })
-      if (reply.status >= 400) return undefined
-      return reply.bytes && reply.bytes.length > 0 ? reply.bytes : undefined
-    } catch {
-      return undefined
-    }
-  }
+  const finder = artworkFinder({ host, settings, ...tmdbImages(settings, deps.fetch) })
 
   return {
     async stage(request) {
@@ -189,6 +151,13 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
        * Fetching one to throw away is a round trip for nothing.
        */
       if (request.targetContainer !== 'mp4') return undefined
+      /*
+       * Report-only mode promises that nothing is written. A hidden poster
+       * beside somebody's film is a thing written, whatever becomes of it
+       * afterwards, and the repair it was staged for is skipped the instant
+       * it is queued — so there is nothing to stage it for either.
+       */
+      if (request.mode === 'report') return undefined
 
       /*
        * A file that already has a picture keeps it. Whoever put it there knew

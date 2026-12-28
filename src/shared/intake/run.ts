@@ -24,7 +24,6 @@ import type { RepairHost } from '../host.js'
 import type {
   AnalysisResult,
   AppSettings,
-  ArtworkShape,
   EncoderCapabilities,
   Job,
   MetadataEdit,
@@ -39,10 +38,9 @@ import { probeFile } from '../plex/probe.js'
 import { resolveOutput } from '../plex/output.js'
 import { tagsFor, isEpisodeMatch, MEDIA_KIND } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
-import { authHeader, guessEpisode, guessTitle, readCredential, tmdbUrl } from '../tmdb.js'
+import { guessEpisode, guessTitle } from '../tmdb.js'
 import { bareNumber, hdVideoFor } from '../plex/metadata.js'
-import { parseImages, type ImageCandidate } from '../metadata/artwork.js'
-import { artworkFinder, type ArtworkAnswer, type ArtworkRequest } from '../plex/artwork-source.js'
+import { artworkFinder, tmdbImages, type ArtworkAnswer, type ArtworkRequest } from '../plex/artwork-source.js'
 import { readArtwork, writeArtwork } from '../plex/itunes-atoms.js'
 import {
   SERVICE_NAME,
@@ -653,50 +651,21 @@ export class IntakeRun {
    */
   private readonly pendingArtwork = new Map<string, ArtworkAnswer>()
 
+  /**
+   * The finder, with the database half taken from `tmdbImages`.
+   *
+   * Asking themoviedb.org for a picture is one policy — which credential,
+   * which address, and the rule that every refusal is "no picture" rather
+   * than an error — and the Library asks in exactly the same way. It is
+   * written once, where the ladder is defined, so the two cannot drift.
+   */
   private finder(): ReturnType<typeof artworkFinder> {
     this.artwork ??= artworkFinder({
       host: this.deps.host,
       settings: this.deps.settings,
-      ask: (path, shape) => this.askImages(path, shape),
-      get: (url) => this.fetchImage(url)
+      ...tmdbImages(this.deps.settings, this.deps.fetch)
     })
     return this.artwork
-  }
-
-  /**
-   * One TMDB images call, or nothing.
-   *
-   * Nothing is the answer to every way this can go wrong — no credential, a
-   * key the service rejected, a service that is down — because a picture is
-   * never worth failing an arrival over. The address comes from `tmdbUrl`, so
-   * the one decision about where a key goes and where a token goes is made in
-   * the one place that already makes it.
-   */
-  private async askImages(path: string, shape: ArtworkShape): Promise<readonly ImageCandidate[]> {
-    const credential = readCredential(this.deps.settings.tmdbCredential)
-    if (!credential) return []
-    const header = authHeader(credential)
-    try {
-      const reply = await this.deps.fetch({
-        url: tmdbUrl(path, credential),
-        headers: header ? { Authorization: header } : undefined
-      })
-      if (reply.status >= 400) return []
-      return parseImages(reply.text ?? '', shape)
-    } catch {
-      return []
-    }
-  }
-
-  /** The picture itself, as bytes. Swallows its own failures, for the same reason. */
-  private async fetchImage(url: string): Promise<Uint8Array | undefined> {
-    try {
-      const reply = await this.deps.fetch({ url, binary: true })
-      if (reply.status >= 400) return undefined
-      return reply.bytes && reply.bytes.length > 0 ? reply.bytes : undefined
-    } catch {
-      return undefined
-    }
   }
 
   /**

@@ -4,27 +4,35 @@
  * Arrivals does this on a conveyor; this is the other half of the app, where
  * somebody selects files and presses Repair. The rules are the same ones —
  * the neighbours first, a database only when nobody is in, and a file that
- * already carries a picture left alone — but three of the decisions are the
+ * already carries a picture left alone — but four of the decisions are the
  * Library's own and are what these pin down:
  *
  *   - **Where the ladder starts.** At the file's own parent folder. Not at
  *     the watch folder's series root, which is empty for everybody who has
  *     never switched Arrivals on; rooting there would leave the neighbour
- *     rung permanently dead for them, which is the bug this test exists to
- *     keep out.
+ *     rung permanently dead for them.
  *   - **A file that already has one.** Left alone, unless the checkbox on
  *     the metadata screen was ticked — and then the new picture replaces it
- *     rather than joining it, and the file's own picture is not allowed to
- *     answer as its own neighbour.
+ *     rather than joining it, the file's own picture is not allowed to
+ *     answer as its own neighbour, and ticking the box is a repair all by
+ *     itself that does not copy the film.
  *   - **A repair that writes nothing but tags.** There is no ffmpeg command
  *     for a poster to ride in on, so it goes into the header where the file
  *     lies — and where there is no room for it, the tags are written anyway
  *     and the picture is the only thing that did not happen.
+ *   - **When not to look at all.** The setting off, a file on its way to
+ *     Matroska, and report-only mode, which promises that nothing at all is
+ *     written and must not leave a hidden poster beside somebody's film.
  *
  * Over all of it, the rule that outranks every other: **artwork can never
  * hold up a repair.** No neighbour, no credential, a database that is down,
  * a header with no room — each of them is a file repaired exactly as it is
  * repaired today, with no picture.
+ *
+ * Most of what is below needs no ffmpeg: a `MediaFile` is a fixture and the
+ * database rung answers from a stub, so a bare machine still runs them. The
+ * ones that are skipped without real binaries are the ones that have to read
+ * a real `covr` out of a real file, which is the thing no fixture can fake.
  */
 
 import { execFile } from 'node:child_process'
@@ -36,13 +44,19 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
+import { lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
 import { libraryArtwork, posterStore } from '@shared/plex/library-artwork.js'
+import { changesAnything, isEmptyEdit } from '@shared/plex/metadata.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
-import type { AppSettings, Job, MediaFile, MetadataEdit } from '@shared/types.js'
+import type { MetadataSession } from '@shared/metadata/service.js'
+import type { MetadataMatch } from '@shared/metadata/providers/types.js'
+import type { AnalysisResult, AppSettings, Job, MediaFile, MetadataEdit } from '@shared/types.js'
 import type { HttpReply, HttpRequest } from '@shared/providers/http.js'
+import { coverArt, mainAudio, mp4, video } from './fixtures.js'
 import { localHost } from './node-host.js'
 
 const execFileAsync = promisify(execFile)
@@ -65,7 +79,6 @@ let dir: string
 let library: string
 
 beforeEach(async () => {
-  if (!enabled) return
   dir = await mkdtemp(join(tmpdir(), 'videofilefixer-library-artwork-'))
   library = join(dir, 'library')
   await mkdir(library, { recursive: true })
@@ -78,6 +91,34 @@ afterEach(async () => {
 /* ------------------------------------------------------------------ *
  * Files to work on
  * ------------------------------------------------------------------ */
+
+/**
+ * A file as the scan hands it over, without going near a disk.
+ *
+ * Enough for every question about *whether* to look for a picture and
+ * *where*; only the questions about reading a real `covr` need real bytes.
+ */
+function listed(fileName: string, extras: Partial<MediaFile> = {}): MediaFile {
+  return mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], {
+    faststart: true,
+    container: 'mp4',
+    extension: '.m4v',
+    path: join(library, fileName),
+    fileName,
+    ...extras
+  })
+}
+
+/** The same file, with a poster already muxed into it. */
+function listedWithArtwork(fileName: string): MediaFile {
+  return mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' }), coverArt()], {
+    faststart: true,
+    container: 'mp4',
+    extension: '.m4v',
+    path: join(library, fileName),
+    fileName
+  })
+}
 
 /** A JPEG on disk, for a file to carry. */
 async function poster(path: string, colour = 'red', size = '600x900'): Promise<string> {
@@ -172,6 +213,9 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
   }
 }
 
+/** Settings with a key in them, for the tests that reach the database rung. */
+const KEY = '0123456789abcdef0123456789abcdef'
+
 interface Net {
   /** What themoviedb.org says when asked for pictures. */
   images?: unknown
@@ -200,14 +244,35 @@ function kit(appSettings: AppSettings, net: Net = {}) {
   return { posters, store, asked: (): readonly string[] => asked }
 }
 
+/** Not a real picture, and not one anything here has to decode. */
+const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00])
+
+/** The one reply TMDB gives when it has a poster. */
+const ONE_POSTER = { posters: [{ file_path: '/dune.jpg', aspect_ratio: 0.667 }] }
+
 /** What the bridge builds out of the plan's edits and a staged picture. */
 function withPicture(edits: MetadataEdit | undefined, path: string | undefined): MetadataEdit | undefined {
   return path ? { ...(edits ?? {}), artworkPath: path } : edits
 }
 
+/** A metadata service that answers with exactly what it is handed. */
+function service(matches: MetadataMatch[]): MetadataSession {
+  return {
+    lookUp: async () => ({ provider: 'tmdb', matches }),
+    fillIn: async (one: MetadataMatch) => one,
+    tellTheLibrary: async () => undefined,
+    forget: () => undefined
+  } as unknown as MetadataSession
+}
+
+/** What themoviedb.org's own search would have produced for this film. */
+function dune(over: Partial<MetadataMatch> = {}): MetadataMatch {
+  return { provider: 'tmdb', kind: 'movie', id: '438631', title: 'Dune', year: '2021', tmdbId: 438631, ...over } as MetadataMatch
+}
+
 /** Run one job to its end, or say where it got to. */
 async function run(
-  result: ReturnType<typeof analyzeEditOnly>,
+  result: AnalysisResult,
   appSettings: AppSettings,
   edits: MetadataEdit | undefined,
   binaries: Record<string, string | undefined> = {}
@@ -240,6 +305,367 @@ const bridge = fileURLToPath(new URL('../src/renderer/src/bridge/tauri.ts', impo
 const dialog = fileURLToPath(new URL('../src/renderer/src/components/MetadataDialog.tsx', import.meta.url))
 
 /* ------------------------------------------------------------------ *
+ * When it looks, and when it does not
+ * ------------------------------------------------------------------ */
+
+describe('whether the Library goes looking at all', () => {
+  it('does nothing at all when the setting is off', async () => {
+    const { posters, asked } = kit(settings({ artwork: false, tmdbCredential: KEY }), {
+      images: ONE_POSTER,
+      image: JPEG
+    })
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      match: dune()
+    })
+
+    expect(staged).toBeUndefined()
+    expect(asked()).toEqual([])
+    expect(await readdir(library)).toEqual([])
+  })
+
+  it('asks nothing for a file on its way to Matroska', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listed('Dune (2021).mkv'),
+      targetContainer: 'mkv',
+      mode: 'safe-remux',
+      match: dune()
+    })
+
+    expect(staged).toBeUndefined()
+    expect(asked()).toEqual([])
+    expect(await readdir(library)).toEqual([])
+  })
+
+  /*
+   * Report-only mode says, in those words, that nothing was written. A
+   * hidden poster beside somebody's film is a thing written — and the repair
+   * it would have been staged for is skipped the instant it is queued, so
+   * there is nothing for it to be staged for either.
+   */
+  it('stages nothing in report-only mode, which promises it writes nothing', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'report',
+      match: dune()
+    })
+
+    expect(staged).toBeUndefined()
+    expect(asked(), 'report mode asks nothing of anybody').toEqual([])
+    expect(await readdir(library), 'and writes nothing beside the film').toEqual([])
+  })
+
+  it('leaves a file that already has artwork alone', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listedWithArtwork('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      match: dune()
+    })
+
+    expect(staged).toBeUndefined()
+    expect(asked()).toEqual([])
+    expect(await readdir(library)).toEqual([])
+  })
+
+  it('queues the repair anyway when no artwork could be found', async () => {
+    // Nobody in the folder, and a database that is down.
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { refuse: true })
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      match: dune()
+    })
+
+    expect(staged, 'the ladder refused').toBeUndefined()
+    expect(asked(), 'and it did try').toEqual([`https://api.themoviedb.org/3/movie/438631/images?api_key=${KEY}`])
+    // Nothing was written beside the film for a picture nobody found.
+    expect(await readdir(library)).toEqual([])
+  })
+
+  /*
+   * The same claim through the real runner, with real bytes: a repair whose
+   * ladder came back empty is the repair it is today.
+   */
+  it.skipIf(!tagsOnlyReady)('and the repair itself finishes exactly as it does today', async () => {
+    const path = await film(join(library, 'Dune (2021).m4v'))
+    const where = settings()
+    const edits: MetadataEdit = { tags: { title: 'Dune' } }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, withPicture(edits, undefined), {
+      mp4tagsPath: MP4TAGS!,
+      qtFaststartPath: QT_FASTSTART!
+    })
+
+    expect(job.state, said(job)).toBe('done')
+    expect((await probe(path)).tags.title).toBe('Dune')
+  }, 240_000)
+})
+
+/* ------------------------------------------------------------------ *
+ * The database rung, and the match that makes it reachable
+ * ------------------------------------------------------------------ */
+
+describe('asking themoviedb.org', () => {
+  it('carries the match the lookup settled, so there is something to ask about', async () => {
+    const outcome = await lookUpForRepair(listed('Dune.2021.1080p.WEB-DL.x264-GROUP.m4v'), service([dune()]), 'movie')
+    expect(wasFound(outcome)).toBe(true)
+    if (!wasFound(outcome)) return
+    // Not a literal written out here: what the app's own lookup hands back.
+    expect(outcome.match.tmdbId).toBe(438631)
+
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listed('Dune.2021.1080p.WEB-DL.x264-GROUP.m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      match: outcome.match
+    })
+
+    expect(staged?.from).toBe('themoviedb.org')
+    expect(same(new Uint8Array(await readFile(staged!.path)))).toEqual(same(JPEG))
+    expect(asked()).toContain('https://image.tmdb.org/t/p/w780/dune.jpg')
+  })
+
+  /*
+   * The other half, and the one that was unreachable: an edit made by hand
+   * means no lookup runs, so unless the match comes in on the edit there is
+   * nothing to ask the database about and the rung can never fire.
+   */
+  it('takes the match off an edit that was made by hand', async () => {
+    const outcome = await lookUpForRepair(listed('Dune.2021.m4v'), service([dune()]), 'movie')
+    expect(wasFound(outcome)).toBe(true)
+    if (!wasFound(outcome)) return
+    // What the metadata screen puts on the edit when somebody picks a match.
+    const edits: MetadataEdit = { tags: outcome.tags, tracks: {}, match: outcome.match }
+
+    const { posters } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listed('Dune.2021.m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      // Exactly what the bridge passes on the manual path: no lookup ran,
+      // so `identified` is undefined and the edit's own match is all there is.
+      edits,
+      match: edits.match
+    })
+
+    expect(staged?.from).toBe('themoviedb.org')
+  })
+
+  it('is how the bridge resolves it, on both paths', async () => {
+    const source = await readFile(bridge, 'utf8')
+    expect(source).toContain('identified = outcome.match')
+    expect(source).toContain('match: identified ?? planEdits?.match')
+  })
+
+  it('is put on the edit by both metadata screens', async () => {
+    expect(await readFile(dialog, 'utf8')).toContain('setIdentified(full)')
+    const bulk = fileURLToPath(new URL('../src/renderer/src/components/BulkMetadataDialog.tsx', import.meta.url))
+    expect(await readFile(bulk, 'utf8')).toContain('match: found.match')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * A file that already carries one
+ * ------------------------------------------------------------------ */
+
+describe('a file that already has artwork', () => {
+  /*
+   * The file is sitting in the folder the scan walks, and it is the only
+   * copy of itself in there. Left in the scan it answers as its own
+   * neighbour — the ladder stops on the first rung, the database is never
+   * asked, and "replace" writes back the picture it was asked to replace.
+   */
+  it.skipIf(!enabled)('does not let the file answer as its own neighbour', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const own = await readArtwork(path, localHost())
+    expect(own?.bytes.length, 'the premise: it carries one, and nobody else is in').toBeGreaterThan(0)
+
+    const { posters } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: await probe(path),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      edits: { replaceArtwork: true },
+      match: dune()
+    })
+
+    expect(staged?.from, 'the database was asked, because nobody was in').toBe('themoviedb.org')
+    const bytes = same(new Uint8Array(await readFile(staged!.path)))
+    expect(bytes).toEqual(same(JPEG))
+    expect(bytes).not.toEqual(same(own!.bytes))
+  }, 180_000)
+
+  it.skipIf(!enabled)('replaces it when the user asked', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green')
+    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue')
+    const neighbour = await film(join(library, 'Dune (2021) - Extended.m4v'), theirs)
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const next = await readArtwork(neighbour, localHost())
+    const own = await readArtwork(path, localHost())
+    expect(same(next!.bytes), 'the premise: the two differ').not.toEqual(same(own!.bytes))
+
+    const { posters } = kit(settings())
+    const staged = await posters.stage({
+      file: await probe(path),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      edits: { replaceArtwork: true }
+    })
+
+    expect(staged, 'the box was ticked, so a picture was found').toBeDefined()
+    const bytes = same(new Uint8Array(await readFile(staged!.path)))
+    expect(bytes).toEqual(same(next!.bytes))
+    // The one thing it must not do: hand the file back its own picture.
+    expect(bytes).not.toEqual(same(own!.bytes))
+  }, 180_000)
+})
+
+/* ------------------------------------------------------------------ *
+ * Ticking the box is a repair of its own
+ * ------------------------------------------------------------------ */
+
+describe('an edit whose only content is the picture', () => {
+  it('counts as having asked for something, so Save is offered', () => {
+    const file = listedWithArtwork('Dune (2021).m4v')
+    const edit: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true }
+    expect(isEmptyEdit(edit), 'it asks for something').toBe(false)
+    expect(changesAnything(edit, file), 'and it differs from the file').toBe(true)
+    // Which together are exactly the metadata screen's `worthDoing`.
+    expect(!isEmptyEdit(edit) && changesAnything(edit, file)).toBe(true)
+  })
+
+  it('is nothing at all when the box is not ticked', () => {
+    const file = listedWithArtwork('Dune (2021).m4v')
+    const edit: MetadataEdit = { tags: {}, tracks: {} }
+    expect(isEmptyEdit(edit)).toBe(true)
+    expect(changesAnything(edit, file)).toBe(false)
+  })
+
+  it('plans as work rather than as nothing to do', () => {
+    const file = listedWithArtwork('Dune (2021).m4v')
+    const plan = analyzeEditOnly(file, settings(), { tags: {}, tracks: {}, replaceArtwork: true }).plan
+    expect(plan.strategy).not.toBe('none')
+    expect(plan.actions[0]?.label).toContain('new artwork')
+    expect(plan.askedFor).toContain('the artwork this file already has to be replaced')
+    // No tags: there is nothing for mp4tags to do, which is why the runner
+    // needs a path of its own for this.
+    expect(plan.metadataTags).toBeUndefined()
+  })
+
+  /*
+   * And where it will not fit, the same answer the rest of the feature
+   * gives: the file is left exactly as it was, the log says a rewrite is
+   * what would carry one in, and the film is not copied on the off chance.
+   */
+  it.skipIf(!enabled)('says so, and copies nothing, when there is no room for it', async () => {
+    // Replacing a small picture with a much bigger one: the header would
+    // have to grow past the padding behind it.
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '120x180')
+    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue', '1400x2100')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const before = await readArtwork(path, localHost())
+    const sizeBefore = (await localHost().stat(path))!.sizeBytes
+
+    const where = settings()
+    const edits: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true, artworkPath: theirs }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome, 'not reported as a repair, because nothing was repaired').toBe('blocked')
+    expect(said(job)).toContain('no room for it beside the header')
+    expect(said(job)).toContain('waiting for a rewrite')
+    expect(job.command, 'and no film was copied to force it in').toBeUndefined()
+
+    // The file is exactly as it was.
+    expect(same((await readArtwork(path, localHost()))!.bytes)).toEqual(same(before!.bytes))
+    expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
+  }, 240_000)
+
+  /*
+   * And the whole of it, for real: tick the box, and the bytes go in without
+   * the film being copied.
+   */
+  it.skipIf(!enabled)('puts the new bytes in without copying the film', async () => {
+    // The picture it has is the big one, so the smaller replacement fits in
+    // the room the big one is already taking.
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '600x900')
+    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue', '200x300')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const before = await readArtwork(path, localHost())
+    const sizeBefore = (await localHost().stat(path))!.sizeBytes
+
+    const where = settings()
+    const edits: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true, artworkPath: theirs }
+    const result = analyzeEditOnly(await probe(path), where, edits)
+    const job = await run(result, where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(said(job)).toContain('artwork written in place')
+    // Not a copy: no ffmpeg command was ever built for this job.
+    expect(job.command, 'nothing was run').toBeUndefined()
+
+    const after = await readArtwork(path, localHost())
+    expect(same(after!.bytes)).toEqual(same(new Uint8Array(await readFile(theirs))))
+    expect(same(after!.bytes)).not.toEqual(same(before!.bytes))
+    expect((await probe(path)).faststart, 'the index is still at the front').toBe(true)
+    // The film was not rewritten: the header shrank, nothing else moved.
+    expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
+  }, 240_000)
+})
+
+/* ------------------------------------------------------------------ *
+ * An edit that is a tag and a picture at once
+ * ------------------------------------------------------------------ */
+
+describe.skipIf(!enabled)('an edit that patches the header and brings a picture', () => {
+  /*
+   * A language tag is patched into fixed-width fields where the file lies,
+   * which is cheaper than either of the other two header paths and is
+   * therefore the one such an edit takes. The picture has to go with it:
+   * dropping it there would mean an edit that asked for two things and did
+   * one, without saying so.
+   */
+  it('writes both, and copies nothing', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '600x900')
+    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue', '200x300')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const probed = await probe(path)
+    const audio = probed.streams.find((one) => one.kind === 'audio')!
+    expect(audio.language, 'the premise: it says English today').toBe('eng')
+
+    const where = settings()
+    const edits: MetadataEdit = {
+      tags: {},
+      tracks: { [audio.index]: { language: 'fra' } },
+      replaceArtwork: true,
+      artworkPath: theirs
+    }
+    const job = await run(analyzeEditOnly(probed, where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(said(job)).toContain('edited in place')
+    // The header patcher runs no binary at all, so it records an empty one.
+    expect(job.command ?? [], 'nothing was run').toEqual([])
+
+    const after = await probe(path)
+    // Stored as the /B code, which is the same language under another name.
+    expect(['fra', 'fre']).toContain(after.streams.find((one) => one.kind === 'audio')?.language)
+    expect(same((await readArtwork(path, localHost()))!.bytes)).toEqual(
+      same(new Uint8Array(await readFile(theirs)))
+    )
+  }, 240_000)
+})
+
+/* ------------------------------------------------------------------ *
  * The picture goes with the repair
  * ------------------------------------------------------------------ */
 
@@ -254,7 +680,11 @@ describe.skipIf(!enabled)('a repair queued from the Library', () => {
 
     const path = await film(join(library, 'Dune (2021).m4v'))
     const { posters } = kit(settings())
-    const staged = await posters.stage({ file: await probe(path), targetContainer: 'mp4' })
+    const staged = await posters.stage({
+      file: await probe(path),
+      targetContainer: 'mp4',
+      mode: 'safe-remux'
+    })
 
     expect(staged, 'a poster was staged').toBeDefined()
     expect(existsSync(staged!.path), 'the bytes are in it before the path is handed over').toBe(true)
@@ -267,22 +697,6 @@ describe.skipIf(!enabled)('a repair queued from the Library', () => {
       artworkPath: staged!.path
     })
   }, 180_000)
-
-  /*
-   * The wiring, which no test can reach: the batch loop lives in the Tauri
-   * bridge and is built out of `invoke`. What is asserted is the shape of
-   * the call — that the staged path is folded into the edits handed to
-   * `enqueue`, and that it is staged after the lookup, which is what puts
-   * the match in the ladder's hands.
-   */
-  it('hands the staged path to the runner as part of the edits', async () => {
-    const source = await readFile(bridge, 'utf8')
-    expect(source).toContain('posters.stage(')
-    expect(source).toContain('artworkPath: picture.path')
-    expect(source).toContain('edits: withPicture')
-    expect(source.indexOf('posters.stage(')).toBeGreaterThan(source.indexOf('lookUpForRepair'))
-    expect(source.indexOf('posters.stage(')).toBeLessThan(source.indexOf('edits: withPicture'))
-  })
 
   it('roots the search at the file’s own folder, not the watch folder', async () => {
     const picture = await poster(join(dir, 'poster.jpg'))
@@ -298,13 +712,19 @@ describe.skipIf(!enabled)('a repair queued from the Library', () => {
     expect(where.intakeEnabled).toBe(false)
 
     const { posters } = kit(where)
-    const staged = await posters.stage({ file: await probe(path), targetContainer: 'mp4' })
+    const staged = await posters.stage({
+      file: await probe(path),
+      targetContainer: 'mp4',
+      mode: 'safe-remux'
+    })
 
     expect(staged, 'the sibling beside the file answered').toBeDefined()
     expect(same(new Uint8Array(await readFile(staged!.path)))).toEqual(same(carried!.bytes))
     expect(staged!.from).toBe('the other files in Season 1')
   }, 180_000)
+})
 
+describe('how the bridge wires it up', () => {
   it('never reads the watch folder’s roots to decide where to look', async () => {
     const source = await readFile(
       fileURLToPath(new URL('../src/shared/plex/library-artwork.ts', import.meta.url)),
@@ -314,150 +734,133 @@ describe.skipIf(!enabled)('a repair queued from the Library', () => {
     expect(source).not.toContain('intakeMoviesRoot')
   })
 
-  it('queues the repair anyway when no artwork could be found', async () => {
-    // Nobody in the folder, and a database that answers nothing useful.
-    const path = await film(join(library, 'Dune (2021).m4v'))
-    const { posters, asked } = kit(
-      settings({ tmdbCredential: '0123456789abcdef0123456789abcdef' }),
-      { refuse: true }
-    )
-    const probed = await probe(path)
-    const staged = await posters.stage({
-      file: probed,
-      targetContainer: 'mp4',
-      // The lookup did identify it, so the database rung has everything it
-      // needs — and the database is the thing that is down.
-      match: { provider: 'tmdb', id: '438631', kind: 'movie', title: 'Dune', year: '2021', tmdbId: 438631, pathMatch: false }
-    })
-
-    expect(staged, 'the ladder refused').toBeUndefined()
-    expect(asked(), 'and it did try').toEqual(['https://api.themoviedb.org/3/movie/438631/images?api_key=0123456789abcdef0123456789abcdef'])
-    // Nothing was written beside the film for a picture nobody found.
-    expect((await readdir(library)).filter((name) => name.startsWith('.'))).toEqual([])
-
-    // And the repair is exactly the repair it is today.
-    const where = settings()
-    const result = analyzeEditOnly(probed, where, { tags: { title: 'Dune' } })
-    const job = await run(result, where, withPicture({ tags: { title: 'Dune' } }, staged?.path))
-    expect(job.state, said(job)).toBe('done')
-    expect((await probe(path)).tags.title).toBe('Dune')
-  }, 240_000)
-
   /*
-   * The second rung, and the reason the lookup's match is carried this far.
-   * A folder where nobody is in is the ordinary case for a film, and without
-   * the match in hand there would be nothing to ask a database about.
+   * The batch loop lives in the Tauri bridge and is built out of `invoke`,
+   * so what is asserted is the shape of the call: the staged path is folded
+   * into the edits handed to `enqueue`, and it is staged after the lookup,
+   * which is what puts the match in the ladder's hands.
    */
-  it('asks themoviedb.org about the film the lookup just identified', async () => {
-    const picture = new Uint8Array(await readFile(await poster(join(dir, 'fetched.jpg'))))
-    const path = await film(join(library, 'Dune (2021).m4v'))
-    const { posters, asked } = kit(
-      settings({ tmdbCredential: '0123456789abcdef0123456789abcdef' }),
-      { images: { posters: [{ file_path: '/dune.jpg', aspect_ratio: 0.667 }] }, image: picture }
-    )
-    const staged = await posters.stage({
-      file: await probe(path),
-      targetContainer: 'mp4',
-      match: { provider: 'tmdb', id: '438631', kind: 'movie', title: 'Dune', year: '2021', tmdbId: 438631, pathMatch: false }
-    })
+  it('hands the staged path to the runner as part of the edits', async () => {
+    const source = await readFile(bridge, 'utf8')
+    expect(source).toContain('posters.stage(')
+    expect(source).toContain('artworkPath: picture.path')
+    expect(source).toContain('edits: withPicture')
+    expect(source.indexOf('posters.stage(')).toBeGreaterThan(source.indexOf('lookUpForRepair'))
+    expect(source.indexOf('posters.stage(')).toBeLessThan(source.indexOf('edits: withPicture'))
+  })
 
-    expect(staged?.from).toBe('themoviedb.org')
-    expect(same(new Uint8Array(await readFile(staged!.path)))).toEqual(same(picture))
-    expect(asked()).toContain('https://image.tmdb.org/t/p/w780/dune.jpg')
-  }, 180_000)
-
-  it('does nothing at all when the setting is off', async () => {
-    const picture = await poster(join(dir, 'poster.jpg'))
-    await film(join(library, 'Dune (2021) - Extended.m4v'), picture)
-    const path = await film(join(library, 'Dune (2021).m4v'))
-
-    const { posters, asked } = kit(settings({ artwork: false }))
-    expect(await posters.stage({ file: await probe(path), targetContainer: 'mp4' })).toBeUndefined()
-    expect(asked()).toEqual([])
-    expect((await readdir(library)).filter((name) => name.startsWith('.'))).toEqual([])
-  }, 180_000)
-
-  it('asks nothing for a file on its way to Matroska', async () => {
-    const picture = await poster(join(dir, 'poster.jpg'))
-    await film(join(library, 'Dune (2021) - Extended.m4v'), picture)
-    const path = await film(join(library, 'Dune (2021).m4v'))
-
-    const { posters } = kit(settings())
-    expect(await posters.stage({ file: await probe(path), targetContainer: 'mkv' })).toBeUndefined()
-  }, 180_000)
+  it('stages against the mode the repair will actually run in', async () => {
+    const source = await readFile(bridge, 'utf8')
+    expect(source).toContain('const runAs = repairModeFor(')
+    expect(source).toContain('mode: runAs,')
+    // One answer, used for both: a picture staged for one mode and a repair
+    // queued in another is how report mode came to write a file.
+    expect(source.match(/repairModeFor\(/g)?.length).toBe(1)
+  })
 })
 
 /* ------------------------------------------------------------------ *
- * A file that already carries one
+ * Nothing is left behind
  * ------------------------------------------------------------------ */
 
-describe.skipIf(!enabled)('a file that already has artwork', () => {
-  it('leaves a file that already has artwork alone', async () => {
-    const mine = await poster(join(dir, 'mine.jpg'), 'green')
-    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue')
-    await film(join(library, 'Dune (2021) - Extended.m4v'), theirs)
-    const path = await film(join(library, 'Dune (2021).m4v'), mine)
-
-    const { posters } = kit(settings())
-    const probed = await probe(path)
-    expect(probed.streams.some((s) => s.disposition.attachedPic), 'the premise: it has one').toBe(true)
-
-    expect(await posters.stage({ file: probed, targetContainer: 'mp4' })).toBeUndefined()
-    expect((await readdir(library)).filter((name) => name.startsWith('.'))).toEqual([])
-  }, 180_000)
-
-  it('replaces it when the user asked', async () => {
-    const mine = await poster(join(dir, 'mine.jpg'), 'green')
-    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue')
-    const neighbour = await film(join(library, 'Dune (2021) - Extended.m4v'), theirs)
-    const path = await film(join(library, 'Dune (2021).m4v'), mine)
-    const next = await readArtwork(neighbour, localHost())
-    const own = await readArtwork(path, localHost())
-    expect(same(next!.bytes), 'the premise: the two differ').not.toEqual(same(own!.bytes))
-
-    const { posters } = kit(settings())
+describe('the file the picture waited in', () => {
+  async function stageOne(): Promise<{ store: ReturnType<typeof posterStore>; path: string }> {
+    const { posters, store } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
     const staged = await posters.stage({
-      file: await probe(path),
+      file: listed('Dune (2021).m4v'),
       targetContainer: 'mp4',
-      edits: { replaceArtwork: true }
+      mode: 'safe-remux',
+      match: dune()
     })
+    expect(staged).toBeDefined()
+    expect(existsSync(staged!.path)).toBe(true)
+    return { store, path: staged!.path }
+  }
 
-    expect(staged, 'the box was ticked, so a picture was found').toBeDefined()
-    const bytes = same(new Uint8Array(await readFile(staged!.path)))
-    expect(bytes).toEqual(same(next!.bytes))
-    // The one thing it must not do: hand the file back its own picture.
-    expect(bytes).not.toEqual(same(own!.bytes))
-  }, 180_000)
+  /** Give the removal, which is deliberately not awaited, a turn to happen. */
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 50))
+
+  it('goes when the repair that held it is done', async () => {
+    const { store, path } = await stageOne()
+    store.hold('job-1', path)
+    store.noteJob({ id: 'job-1', state: 'done' } as Job)
+    await settle()
+    expect(existsSync(path)).toBe(false)
+  })
+
+  it('goes when the repair failed, was skipped, or was cancelled before it started', async () => {
+    for (const state of ['failed', 'skipped', 'cancelled'] as const) {
+      const { store, path } = await stageOne()
+      store.hold(`job-${state}`, path)
+      store.noteJob({ id: `job-${state}`, state } as Job)
+      await settle()
+      expect(existsSync(path), `a ${state} repair leaves nothing behind`).toBe(false)
+    }
+  })
+
+  it('stays while the repair is still queued or running', async () => {
+    const { store, path } = await stageOne()
+    store.hold('job-2', path)
+    store.noteJob({ id: 'job-2', state: 'queued' } as Job)
+    store.noteJob({ id: 'job-2', state: 'running' } as Job)
+    await settle()
+    expect(existsSync(path)).toBe(true)
+  })
+
+  it('goes when no repair was ever queued for it', async () => {
+    const { store, path } = await stageOne()
+    // The throw path: `enqueue` refused, so nothing will ever read it.
+    store.drop(path)
+    await settle()
+    expect(existsSync(path)).toBe(false)
+  })
 
   /*
-   * The file is sitting in the folder the scan walks, and it is the only
-   * copy of itself in there. Left in the scan it answers as its own
-   * neighbour — the ladder stops on the first rung, the database is never
-   * asked, and "replace" writes back the picture it was asked to replace.
+   * The one that nearly got away.
+   *
+   * `enqueue` finishes some jobs where it stands and reports them *before*
+   * it returns — a file in a backup folder, report mode, a plan with nothing
+   * to do, one needing a re-encode a safe remux will not do. The update that
+   * would have cleaned the picture up has therefore already been and gone by
+   * the time there is anything to own it, and the poster used to stay beside
+   * the film for good.
    */
-  it('does not let the file answer as its own neighbour', async () => {
-    const fetched = new Uint8Array(await readFile(await poster(join(dir, 'fetched.jpg'), 'yellow')))
-    const mine = await poster(join(dir, 'mine.jpg'), 'green')
-    const path = await film(join(library, 'Dune (2021).m4v'), mine)
-    const own = await readArtwork(path, localHost())
-    expect(own?.bytes.length, 'the premise: it carries one, and nobody else is in').toBeGreaterThan(0)
-
-    const { posters } = kit(
-      settings({ tmdbCredential: '0123456789abcdef0123456789abcdef' }),
-      { images: { posters: [{ file_path: '/dune.jpg', aspect_ratio: 0.667 }] }, image: fetched }
-    )
-    const staged = await posters.stage({
-      file: await probe(path),
-      targetContainer: 'mp4',
-      edits: { replaceArtwork: true },
-      match: { provider: 'tmdb', id: '438631', kind: 'movie', title: 'Dune', year: '2021', tmdbId: 438631, pathMatch: false }
+  it('goes when the repair was finished the moment it was queued', async () => {
+    const { store, path } = await stageOne()
+    const inBackup = listed('Dune (2021).m4v', {
+      path: join(library, '.videofilefixer-backups', 'Dune (2021).m4v')
     })
+    const runner = new RepairRunner(
+      { ffmpegPath: '/nonexistent/ffmpeg', ffprobePath: '/nonexistent/ffprobe' },
+      1,
+      (job) => store.noteJob(job),
+      localHost()
+    )
+    const job = runner.enqueue({
+      result: analyzeFile(inBackup, settings()),
+      settings: settings(),
+      mode: 'safe-remux'
+    })
+    expect(job.state, 'the premise: it was over before enqueue returned').toBe('skipped')
 
-    expect(staged?.from, 'the database was asked, because nobody was in').toBe('themoviedb.org')
-    const bytes = same(new Uint8Array(await readFile(staged!.path)))
-    expect(bytes).toEqual(same(fetched))
-    expect(bytes).not.toEqual(same(own!.bytes))
-  }, 180_000)
+    // What the bridge does, in the order it does it.
+    store.hold(job.id, path)
+    store.noteJob(job)
+    await settle()
+    expect(existsSync(path), 'the poster went with it').toBe(false)
+  })
+
+  it('is handed to the queue to look after, and reconciled at once', async () => {
+    const source = await readFile(bridge, 'utf8')
+    expect(source).toContain('stagedPosters.hold(job.id, picture.path)')
+    expect(source).toContain('stagedPosters.drop(picture.path)')
+    // `noteJob` right after `hold`, for a job that already ended.
+    const hold = source.indexOf('stagedPosters.hold(job.id, picture.path)')
+    const after = source.indexOf('stagedPosters.noteJob(job)', hold)
+    expect(after, 'the reconciling call follows the hold').toBeGreaterThan(hold)
+    // And on every later update, which is the ordinary case.
+    expect(source.indexOf('stagedPosters.noteJob(job)')).toBeLessThan(hold)
+  })
 })
 
 /* ------------------------------------------------------------------ *
@@ -529,67 +932,6 @@ describe.skipIf(!tagsOnlyReady)('an edit that is the whole repair', () => {
 })
 
 /* ------------------------------------------------------------------ *
- * Nothing is left behind
- * ------------------------------------------------------------------ */
-
-describe.skipIf(!enabled)('the file the picture waited in', () => {
-  async function stageOne(): Promise<{ store: ReturnType<typeof posterStore>; path: string }> {
-    const picture = await poster(join(dir, 'poster.jpg'))
-    await film(join(library, 'Dune (2021) - Extended.m4v'), picture)
-    const path = await film(join(library, 'Dune (2021).m4v'))
-    const { posters, store } = kit(settings())
-    const staged = await posters.stage({ file: await probe(path), targetContainer: 'mp4' })
-    expect(staged).toBeDefined()
-    expect(existsSync(staged!.path)).toBe(true)
-    return { store, path: staged!.path }
-  }
-
-  it('goes when the repair that held it is done', async () => {
-    const { store, path } = await stageOne()
-    store.hold('job-1', path)
-    store.noteJob({ id: 'job-1', state: 'done' } as Job)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(existsSync(path)).toBe(false)
-  }, 180_000)
-
-  it('goes when the repair failed, was skipped, or was cancelled before it started', async () => {
-    for (const state of ['failed', 'skipped', 'cancelled'] as const) {
-      const { store, path } = await stageOne()
-      store.hold(`job-${state}`, path)
-      store.noteJob({ id: `job-${state}`, state } as Job)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(existsSync(path), `a ${state} repair leaves nothing behind`).toBe(false)
-      await rm(join(library, 'Dune (2021).m4v'), { force: true })
-      await rm(join(library, 'Dune (2021) - Extended.m4v'), { force: true })
-    }
-  }, 240_000)
-
-  it('stays while the repair is still queued or running', async () => {
-    const { store, path } = await stageOne()
-    store.hold('job-2', path)
-    store.noteJob({ id: 'job-2', state: 'queued' } as Job)
-    store.noteJob({ id: 'job-2', state: 'running' } as Job)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(existsSync(path)).toBe(true)
-  }, 180_000)
-
-  it('goes when no repair was ever queued for it', async () => {
-    const { store, path } = await stageOne()
-    // The throw path: `enqueue` refused, so nothing will ever read it.
-    store.drop(path)
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(existsSync(path)).toBe(false)
-  }, 180_000)
-
-  it('is handed to the queue to look after, and dropped when a repair ends', async () => {
-    const source = await readFile(bridge, 'utf8')
-    expect(source).toContain('stagedPosters.hold(job.id, picture.path)')
-    expect(source).toContain('stagedPosters.noteJob(job)')
-    expect(source).toContain('stagedPosters.drop(picture.path)')
-  })
-})
-
-/* ------------------------------------------------------------------ *
  * The control that asks for a replacement
  * ------------------------------------------------------------------ */
 
@@ -608,6 +950,6 @@ describe('the metadata screen', () => {
 
   it('puts it on the edit, and only when there is something to replace', async () => {
     const source = await readFile(dialog, 'utf8')
-    expect(source).toContain('hasArtwork && replaceArtwork ? { tags, tracks, replaceArtwork: true }')
+    expect(source).toContain('...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
   })
 })

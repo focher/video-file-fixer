@@ -299,7 +299,11 @@ export default function BulkMetadataDialog({
         } catch {
           /* genres are a nicety; the title and the date are already here */
         }
-        return { path: row.path, edit: { tags, tracks: {} } }
+        // The match goes with the tags it made, for the same reason it does
+        // on the single-file screen: an edit made here means no lookup runs
+        // later, and the artwork ladder's database rung has nothing to ask
+        // about without it.
+        return { path: row.path, edit: { tags, tracks: {}, match: found.match } }
       },
       (done) => setPhase({ state: 'applying', done, total: taking.length }),
       () => cancelled.current

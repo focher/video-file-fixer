@@ -23,9 +23,9 @@
  */
 
 import type { RepairHost } from '../host.js'
-import { imageRequests, imageUrl, pickImage, type ImageCandidate } from '../metadata/artwork.js'
-import type { MetadataMatch } from '../metadata/providers/types.js'
-import { guessEpisode } from '../tmdb.js'
+import { imageRequests, imageUrl, parseImages, pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import type { HttpReply, HttpRequest, MetadataMatch } from '../metadata/providers/types.js'
+import { authHeader, guessEpisode, readCredential, tmdbUrl } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
 import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
 
@@ -57,6 +57,51 @@ export interface ArtworkDeps {
   ask: (path: string, shape: ArtworkShape) => Promise<readonly ImageCandidate[]>
   /** The image itself. May refuse. */
   get: (url: string) => Promise<Uint8Array | undefined>
+}
+
+/**
+ * The database half of the ladder, as `artworkFinder` wants it handed over.
+ *
+ * One copy, because this is not a fetch helper — it is a *policy*, and the
+ * policy is that nothing here is ever worth failing a repair over. No
+ * credential, a key the service rejected, a service that is down, bytes that
+ * arrived empty: every one of them is "no picture", and both halves of the
+ * app have to answer them the same way. Two copies of that would agree today
+ * and disagree the first time either was edited.
+ *
+ * The address comes from `tmdbUrl`, so the one decision about where a key
+ * goes and where a token goes is made in the one place that already makes it.
+ */
+export function tmdbImages(
+  settings: AppSettings,
+  fetch: (request: HttpRequest) => Promise<HttpReply>
+): Pick<ArtworkDeps, 'ask' | 'get'> {
+  return {
+    async ask(path, shape) {
+      const credential = readCredential(settings.tmdbCredential)
+      if (!credential) return []
+      const header = authHeader(credential)
+      try {
+        const reply = await fetch({
+          url: tmdbUrl(path, credential),
+          headers: header ? { Authorization: header } : undefined
+        })
+        if (reply.status >= 400) return []
+        return parseImages(reply.text ?? '', shape)
+      } catch {
+        return []
+      }
+    },
+    async get(url) {
+      try {
+        const reply = await fetch({ url, binary: true })
+        if (reply.status >= 400) return undefined
+        return reply.bytes && reply.bytes.length > 0 ? reply.bytes : undefined
+      } catch {
+        return undefined
+      }
+    }
+  }
 }
 
 /** `from` completes "Took the artwork from …". */

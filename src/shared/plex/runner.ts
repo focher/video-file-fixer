@@ -42,7 +42,13 @@ import { HANDLER_NAMES } from './tracks.js'
 import { withQueuedOrder } from '../jobs.js'
 import { QtFaststartError, runQtFaststart } from './qt-faststart.js'
 import { indexMoveMismatch, isIndexMoveOnly } from './faststart.js'
-import { buildMp4TagsCommand, canWriteWithMp4Tags, isMp4Container, isTagEditOnly } from './mp4-tags.js'
+import {
+  buildMp4TagsCommand,
+  canWriteWithMp4Tags,
+  isArtworkEditOnly,
+  isMp4Container,
+  isTagEditOnly
+} from './mp4-tags.js'
 import {
   buildRepairCommand,
   buildSubtitleReadCommand,
@@ -1406,6 +1412,18 @@ export class RepairRunner {
       return false
     }
 
+    /*
+     * The other thing that goes into this header.
+     *
+     * An edit can ask for a language tag *and* a new picture, and the tag is
+     * the cheaper of the two — so it comes here rather than to the tag path
+     * or the picture path, and without this the picture would be silently
+     * dropped on its way through. After the verify, so the rebuilt header
+     * carries the patched fields; never able to fail the repair, because
+     * `putArtworkInPlace` answers everything with a line in the log.
+     */
+    if (isMp4Container(result.file.extension)) await this.putArtworkInPlace(id, options, result.file.path)
+
     // The edit is done and verified; the name is the last thing left. A
     // failure here leaves a correctly repaired file under its old name, which
     // is worth saying but is not a failed repair.
@@ -1482,24 +1500,24 @@ export class RepairRunner {
    * is deliberate: the caller's `false` means "rewrite the whole film", and a
    * poster that did not fit must never mean that.
    */
-  private async putArtworkInPlace(id: string, options: EnqueueOptions, path: string): Promise<void> {
+  private async putArtworkInPlace(id: string, options: EnqueueOptions, path: string): Promise<boolean> {
     const from = options.edits?.artworkPath
-    if (!from) return
+    if (!from) return false
     try {
       const stat = await this.host.stat(from)
       // A picture may have gone by the time a queued repair runs, and an
       // empty file is not a picture. Neither is worth a word in the log.
-      if (!stat || stat.sizeBytes === 0) return
+      if (!stat || stat.sizeBytes === 0) return false
       const bytes = await this.host.readRange(from, 0, stat.sizeBytes)
       const artwork = sniffArtwork(bytes)
       if (!artwork || artwork.bytes.length === 0) {
         this.log(id, 'info', 'No artwork: the picture that was found is not a JPEG or a PNG')
-        return
+        return false
       }
       const written = await writeArtwork(path, artwork, this.host)
       if (written.changed) {
         this.log(id, 'info', 'Wrote the artwork into the header', written.note)
-        return
+        return true
       }
       this.log(
         id,
@@ -1507,9 +1525,110 @@ export class RepairRunner {
         'No artwork: there is no room for it beside the header',
         `${written.note} It is waiting for a rewrite to carry one in — anything that converts this file will.`
       )
+      return false
     } catch (error) {
-      this.log(id, 'warn', 'The artwork could not be written; the tags were written anyway', String(error))
+      this.log(id, 'warn', 'The artwork could not be written; the rest of the edit stands', String(error))
+      return false
     }
+  }
+
+  /**
+   * A new picture, and nothing else, written where the file lies.
+   *
+   * The metadata screen's replace box can be the whole of an edit: nothing
+   * typed, no track touched, one `covr` to rewrite. `tryTagsOnly` cannot
+   * take it — there are no tags, so there is nothing for `mp4tags` to do —
+   * and without this it would fall through to the ordinary remux and copy a
+   * multi-gigabyte film to change a poster.
+   *
+   * Returns false for anything it will not do, and the ordinary remux
+   * follows. It returns *true* for a picture that would not fit, because
+   * there is a real answer in that case and it is already in the log: the
+   * file is unchanged and waiting for a rewrite to carry one in. Falling
+   * through to the remux there would be a copy of the film nobody asked for,
+   * which is exactly the thing being avoided.
+   */
+  private async tryArtworkOnly(id: string, options: EnqueueOptions, outputPath: string): Promise<boolean> {
+    const { result, settings } = options
+    if (!options.edits?.artworkPath) return false
+    if (this.host.kind === 'remote') return false
+    // Writing where the file lies is the whole point; somewhere else is a copy.
+    if (settings.outputPlacement !== 'in-place' || outputPath !== result.file.path) return false
+    if (!isMp4Container(result.file.extension)) return false
+    if (!isArtworkEditOnly(result)) return false
+    // A plan that asks for nothing at all is not this; it is "nothing to do",
+    // and `enqueue` has already answered it.
+    if (result.plan.strategy === 'none') return false
+
+    const job = this.jobs.get(id)
+    if (!job) return false
+
+    this.update({ ...job, state: 'running', stage: 'planning', startedAt: job.startedAt ?? Date.now() })
+    this.log(id, 'info', 'Planned actions', describePlan(result))
+
+    // The same instant clone the tag write takes: it shares the file's data,
+    // so it costs no time and almost no space.
+    let backupPath: string | undefined
+    try {
+      backupPath = await cloneToBackup(result.file.path, settings, this.host)
+    } catch (error) {
+      this.log(id, 'warn', 'Could not make an instant backup; writing the picture without one', String(error))
+    }
+    if (backupPath) this.noteBackup(backupPath, result.file.path, true)
+
+    const written = await this.putArtworkInPlace(id, options, result.file.path)
+    this.finishHeaderWrite(
+      id,
+      result.file.path,
+      written ? 'artwork written in place — nothing copied' : 'no artwork written; the file is unchanged',
+      backupPath,
+      // Not "repaired" when nothing was: the log already says there was no
+      // room and that a rewrite is what would carry one in, and a green row
+      // over a file that did not change is the one thing that would make
+      // that line easy to miss.
+      written ? 'repaired' : 'blocked'
+    )
+    return true
+  }
+
+  /**
+   * End a repair that was written into the header where the file lies.
+   *
+   * One shape for both of them — the tag write and the picture — so the two
+   * report their timings, their backup and their finish in the same words.
+   */
+  private finishHeaderWrite(
+    id: string,
+    path: string,
+    what: string,
+    backupPath?: string,
+    outcome: JobOutcome = 'repaired'
+  ): void {
+    const running = this.jobs.get(id)
+    if (!running) return
+    const elapsed = running.startedAt ? Date.now() - running.startedAt : 0
+    this.addPhase(id, 'in-place-edit', elapsed, { note: what })
+    this.addPhase(id, 'total', elapsed)
+    const finished = this.jobs.get(id) ?? running
+    const seconds = finished.startedAt ? ((Date.now() - finished.startedAt) / 1000).toFixed(1) : '?'
+    this.update({
+      ...finished,
+      state: 'done',
+      outcome,
+      stage: 'finished',
+      outputPath: path,
+      progress: { ...finished.progress, fraction: 1 },
+      message: [
+        what,
+        backupPath
+          ? `original kept in ${this.host.paths.join(BACKUP_LABEL, this.host.paths.basename(backupPath))}`
+          : undefined
+      ]
+        .filter(Boolean)
+        .join('; '),
+      finishedAt: Date.now(),
+      log: [...finished.log, { at: Date.now(), level: 'info', text: `Done in ${seconds}s` }]
+    })
   }
 
   /**
@@ -1647,32 +1766,7 @@ export class RepairRunner {
       }
     }
 
-    const running = this.jobs.get(id)
-    if (running) {
-      const elapsed = running.startedAt ? Date.now() - running.startedAt : 0
-      this.addPhase(id, 'in-place-edit', elapsed, { note: 'tags written into the header; nothing copied' })
-      this.addPhase(id, 'total', elapsed)
-      const finished = this.jobs.get(id) ?? running
-      const seconds = finished.startedAt ? ((Date.now() - finished.startedAt) / 1000).toFixed(1) : '?'
-      this.update({
-        ...finished,
-        state: 'done',
-        outcome: 'repaired',
-        stage: 'finished',
-        outputPath: result.file.path,
-        progress: { ...finished.progress, fraction: 1 },
-        message: [
-          'tags written in place — nothing copied',
-          backupPath
-            ? `original kept in ${this.host.paths.join(BACKUP_LABEL, this.host.paths.basename(backupPath))}`
-            : undefined
-        ]
-          .filter(Boolean)
-          .join('; '),
-        finishedAt: Date.now(),
-        log: [...finished.log, { at: Date.now(), level: 'info', text: `Done in ${seconds}s` }]
-      })
-    }
+    this.finishHeaderWrite(id, result.file.path, 'tags written in place — nothing copied', backupPath)
     return true
   }
 
@@ -1734,6 +1828,14 @@ export class RepairRunner {
     // repair that appears not to have started is usually one of these waiting
     // on a file server, and without this the log shows nothing at all.
     if (await timed('job', 'checking whether tags alone would do', () => this.tryTagsOnly(id, options, outputPath), id)) {
+      return
+    }
+    // And the other thing that goes into the header: a picture, where that is
+    // the only thing being asked for. Second, so that an edit with tags *and*
+    // a picture takes the tag path, which writes both in one go.
+    if (
+      await timed('job', 'checking whether the picture alone would do', () => this.tryArtworkOnly(id, options, outputPath), id)
+    ) {
       return
     }
     if (await timed('job', 'checking whether the header can be edited in place', () => this.tryInPlace(id, options, outputPath), id)) {

@@ -97,6 +97,8 @@ export default function MetadataDialog({
    */
   const hasArtwork = useMemo(() => coverArtStreams(file).length > 0, [file])
   const [replaceArtwork, setReplaceArtwork] = useState(false)
+  /** The match a lookup on this screen settled on, where one did. */
+  const [identified, setIdentified] = useState<MetadataMatch | undefined>(undefined)
   /*
    * What the file says comes before what its name suggests.
    *
@@ -150,8 +152,13 @@ export default function MetadataDialog({
   }, [onClose])
 
   const edit: MetadataEdit = useMemo(
-    () => (hasArtwork && replaceArtwork ? { tags, tracks, replaceArtwork: true } : { tags, tracks }),
-    [tags, tracks, hasArtwork, replaceArtwork]
+    () => ({
+      tags,
+      tracks,
+      ...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
+      ...(identified ? { match: identified } : {})
+    }),
+    [tags, tracks, hasArtwork, replaceArtwork, identified]
   )
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
@@ -256,6 +263,16 @@ export default function MetadataDialog({
     }
 
     setTags((previous) => ({ ...previous, ...tagsFor(full) }))
+    /*
+     * Kept whole alongside the tags it produced.
+     *
+     * Nothing writes it. It is what lets anything downstream ask the same
+     * service a second question about the same film — the artwork ladder
+     * asks themoviedb.org for this film's poster — which it cannot do from
+     * tags alone, and cannot do by searching again, because an edit made by
+     * hand is the answer to that search.
+     */
+    setIdentified(full)
     setLookup({ state: 'idle' })
   }
 
