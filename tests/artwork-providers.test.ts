@@ -64,9 +64,12 @@ const POSTERS = JSON.stringify({
 })
 
 describe('the register of services', () => {
-  it('holds themoviedb.org, and nothing has been added behind anyone’s back', () => {
+  it('holds Apple then themoviedb.org, and nothing has been added behind anyone’s back', () => {
+    // The order is the decision: Apple is what this library was tagged from,
+    // and TMDB answers for what Apple has never heard of. `tests/apple-artwork
+    // .test.ts` holds Apple itself; this is the register.
     const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
-    expect(providers.map((one) => one.name)).toEqual(['themoviedb.org'])
+    expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'themoviedb.org'])
   })
 })
 
@@ -182,8 +185,8 @@ describe('themoviedb.org as a provider', () => {
     // Two call sites build their own finder; neither may ask differently.
     const first = transport(() => ({ status: 200, text: POSTERS }))
     const second = transport(() => ({ status: 200, text: POSTERS }))
-    const a = artworkProviders(settingsWith(KEY), first.fetch)[0]
-    const b = artworkProviders(settingsWith(KEY), second.fetch)[0]
+    const a = artworkProviders(settingsWith(KEY), first.fetch)[1]
+    const b = artworkProviders(settingsWith(KEY), second.fetch)[1]
     expect(await a?.ask(film, 'poster')).toEqual(await b?.ask(film, 'poster'))
     expect(first.seen).toEqual(second.seen)
     expect(first.seen).toHaveLength(1)

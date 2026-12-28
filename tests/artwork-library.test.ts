@@ -385,7 +385,12 @@ describe('whether the Library goes looking at all', () => {
     })
 
     expect(staged, 'the ladder refused').toBeUndefined()
-    expect(asked(), 'and it did try').toEqual([`https://api.themoviedb.org/3/movie/438631/images?api_key=${KEY}`])
+    // Both rungs were climbed: Apple's handshake went unanswered by the
+    // transport above, and TMDB refused outright.
+    expect(asked(), 'and it did try').toEqual([
+      'https://uts-api.itunes.apple.com/uts/v3/configurations?caller=js&v=82&sf=143441&locale=en-US',
+      `https://api.themoviedb.org/3/movie/438631/images?api_key=${KEY}`
+    ])
     // Nothing was written beside the film for a picture nobody found.
     expect(await readdir(library)).toEqual([])
   })

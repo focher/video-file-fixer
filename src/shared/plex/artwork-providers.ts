@@ -15,6 +15,7 @@
  * picture cannot answer it differently.
  */
 
+import { appleImages } from '../metadata/apple-artwork.js'
 import { imageRequests, parseImages } from '../metadata/tmdb-artwork.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
 import { authHeader, readCredential, tmdbUrl } from '../tmdb.js'
@@ -68,11 +69,16 @@ export function tmdbImages(settings: AppSettings, fetch: Fetch): ArtworkProvider
 /**
  * Every service to ask, in the order to ask them.
  *
- * One entry today. Both halves of the app — the Arrivals conveyor and the
- * Library workbench — build their finder from this, so which services are
- * consulted and in what order is one decision in one place rather than two
- * that can drift.
+ * Apple first. This library was tagged from Apple years ago, so Apple's
+ * framing and Apple's sizes are what the files already in it look like; a
+ * TMDB poster is right in the abstract and wrong beside the eleven files it
+ * has to sit with. TMDB stays behind it, for everything Apple has never
+ * heard of and for the days Apple is not answering.
+ *
+ * Both halves of the app — the Arrivals conveyor and the Library workbench —
+ * build their finder from this, so which services are consulted and in what
+ * order is one decision in one place rather than two that can drift.
  */
 export function artworkProviders(settings: AppSettings, fetch: Fetch): readonly ArtworkProvider[] {
-  return [tmdbImages(settings, fetch)]
+  return [appleImages(fetch), tmdbImages(settings, fetch)]
 }

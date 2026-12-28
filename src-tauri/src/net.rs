@@ -55,6 +55,22 @@ const FIXED: &[&str] = &[
     // prefix above does not cover them. Cover art is fetched from here as bytes
     // through `net_fetch`; `tmdb_get` stays text-only and scoped to the API.
     "https://image.tmdb.org/t/p/",
+    // Apple's TV catalogue, which the artwork ladder asks ahead of TMDB. No
+    // key and no account: the first call hands back the query parameters every
+    // later one echoes, which is the whole of the handshake.
+    "https://uts-api.itunes.apple.com/uts/v3/",
+    // Apple's pictures, which come from neither of the above. There is no one
+    // image host to write down — Apple hands out `is1` through `is5` and picks
+    // between them per URL — so the pool is spelt out a host at a time rather
+    // than matched loosely by what the name ends with. Each still ends at a
+    // slash for the usual reason: without `/image/`,
+    // `https://is1-ssl.mzstatic.com` is a prefix of
+    // `https://is1-ssl.mzstatic.com.example.net`.
+    "https://is1-ssl.mzstatic.com/image/",
+    "https://is2-ssl.mzstatic.com/image/",
+    "https://is3-ssl.mzstatic.com/image/",
+    "https://is4-ssl.mzstatic.com/image/",
+    "https://is5-ssl.mzstatic.com/image/",
 ];
 
 /// Hosts a subtitle download may come from.
@@ -496,6 +512,27 @@ mod tests {
             "https://api.groq.com/openai/v1/audio/transcriptions",
         ] {
             assert!(is_allowed(url, &[], false), "{url} was refused");
+        }
+    }
+
+    /// Apple's catalogue and the pool its pictures come from.
+    ///
+    /// The pool is five named hosts rather than a pattern, so a sixth one
+    /// nobody has written down is refused rather than quietly allowed.
+    #[test]
+    fn apples_catalogue_and_its_image_hosts_are_allowed() {
+        let search = "https://uts-api.itunes.apple.com/uts/v3/search?caller=js&searchTerm=1917";
+        assert!(is_allowed(search, &[], false), "{search} was refused");
+        for host in 1..=5 {
+            let url = format!("https://is{host}-ssl.mzstatic.com/image/thumb/abc/1600x1600.jpg");
+            assert!(is_allowed(&url, &[], false), "{url} was refused");
+        }
+        for url in [
+            "https://is6-ssl.mzstatic.com/image/thumb/abc/1600x1600.jpg",
+            "https://is1-ssl.mzstatic.com.example.net/image/thumb/abc/1600x1600.jpg",
+            "https://uts-api.itunes.apple.com.example.net/uts/v3/search",
+        ] {
+            assert!(!is_allowed(url, &[], true), "{url} was let through");
         }
     }
 
