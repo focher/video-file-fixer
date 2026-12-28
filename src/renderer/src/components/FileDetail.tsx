@@ -20,6 +20,8 @@ import type { MetadataEdit } from '@shared/types.js'
 import { formatBitrate, formatBytes, formatDuration, parentDirectory, shortenPath } from '../format.js'
 import { mediaTitle } from '@shared/plex/title.js'
 import { CopyIcon, FolderIcon, PencilIcon } from './icons.js'
+import Artwork, { ArtworkRow } from './Artwork.js'
+import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 import TrackList from './TrackList.js'
 
 /** One mode picker. `inherited` is what "Inherit" would give. */
@@ -159,7 +161,8 @@ export default function FileDetail({
   onOpenSubtitles,
   onClose,
   outputOverride,
-  onSetOutput
+  onSetOutput,
+  artwork
 }: {
   result: AnalysisResult
   job?: Job
@@ -203,6 +206,14 @@ export default function FileDetail({
   /** Where this file's repair goes, when that is not what Settings says. */
   outputOverride?: OutputOverride
   onSetOutput?: (next: OutputOverride | undefined) => void
+  /**
+   * The picture this file carries, read by whoever owns the host call.
+   *
+   * A prop rather than a read of its own: this panel is presentation, and
+   * the one thing that must not happen when a row is clicked is a trip to
+   * the file system from four different places at once.
+   */
+  artwork?: ArtworkBytes
 }): React.JSX.Element {
   const { file, plan, findings } = result
   const [copied, setCopied] = useState(false)
@@ -350,6 +361,17 @@ export default function FileDetail({
           </button>
         ) : null}
       </div>
+
+      {/*
+        What this file carries, where there is something to show. No heading:
+        most files have no picture and a heading over nothing reads as a
+        feature that is broken rather than one that had nothing to say.
+      */}
+      {artwork ? (
+        <ArtworkRow>
+          <Artwork artwork={artwork} label="Artwork in this file" />
+        </ArtworkRow>
+      ) : null}
 
       {editingMetadata && settings && onApplyMetadata ? (
         <MetadataDialog

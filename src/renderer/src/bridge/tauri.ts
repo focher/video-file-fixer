@@ -64,6 +64,8 @@ import type {
   ScanProgressEvent
 } from '@shared/types.js'
 import { hostKeyTools, tauriHost } from './host.js'
+import { readArtwork } from '@shared/plex/itunes-atoms.js'
+import type { Artwork } from '@shared/plex/itunes-atoms.js'
 import { remoteHost, remoteTargetFor } from '@shared/plex/remote-host.js'
 import { checkRemote } from '@shared/plex/remote-check.js'
 import { trustHost } from '@shared/plex/hostkey.js'
@@ -858,7 +860,31 @@ function buildApi() {
      * let anything reach a different service on another.
      */
     metadata: {
-      fetch: (request: HttpRequest): Promise<HttpReply> => fetchThroughRust(request)
+      fetch: (request: HttpRequest): Promise<HttpReply> => fetchThroughRust(request),
+
+      /**
+       * The picture this file carries, as bytes, or nothing.
+       *
+       * One `covr` read and nothing else. `readArtwork` reads the header by
+       * range reads and never the film, so this is affordable over a share —
+       * and deliberately *only* this: the source ladder scans a folder and
+       * asks themoviedb.org, and neither belongs behind a click on a row.
+       *
+       * A file with no picture, a `covr` that does not hold up, a share that
+       * went away: all of them are "no picture". Nothing here is worth an
+       * error in a pane somebody opened to read the track list.
+       */
+      artwork: async (path: string): Promise<Artwork | undefined> => {
+        try {
+          const settings = await settingsFrom(invoke('settings_get'))
+          const local = tauriHost(await localPlatform())
+          const target = remoteTargetFor(settings)
+          const host = target ? remoteHost(target, local) : local
+          return await readArtwork(path, host)
+        } catch {
+          return undefined
+        }
+      }
     },
 
     subtitles: {

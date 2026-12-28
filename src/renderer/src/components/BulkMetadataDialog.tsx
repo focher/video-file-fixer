@@ -24,6 +24,8 @@ import { kindOf, proposalFor } from '@shared/plex/auto-metadata.js'
 import type { TmdbKind } from '@shared/tmdb.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { isProblem, type MetadataMatch } from '@shared/metadata/providers/types.js'
+import Artwork from './Artwork.js'
+import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 
 /**
  * What this screen searches for, which is not quite what a file is.
@@ -93,6 +95,16 @@ export default function BulkMetadataDialog({
   const [phase, setPhase] = useState<Phase>({ state: 'searching', done: 0, total: files.length })
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [busyRows, setBusyRows] = useState<ReadonlySet<string>>(new Set())
+  /**
+   * What each of these files already carries, by path.
+   *
+   * Not the thumbnails the library table is forbidden: these rows are a
+   * selection somebody made and is reading one by one, and every one of them
+   * has just cost a lookup over the network. One header read each, a few at a
+   * time, after the answers are in — so it never delays the thing the screen
+   * is for.
+   */
+  const [carried, setCarried] = useState<ReadonlyMap<string, ArtworkBytes>>(new Map())
   const cancelled = useRef(false)
   const closeButton = useRef<HTMLButtonElement>(null)
 
@@ -231,9 +243,33 @@ export default function BulkMetadataDialog({
       if (cancelled.current) return
       setProposals(found)
       setPhase({ state: 'reviewing' })
+      void readCarriedArtwork(found)
     } catch (error) {
       setPhase({ state: 'failed', message: error instanceof Error ? error.message : String(error) })
     }
+  }
+
+  /**
+   * Read the picture each row's file carries, a few at a time.
+   *
+   * After the answers, never before: this is the nice-to-have on a screen
+   * whose job is the lookup, and a row that shows no picture is a row that
+   * looks exactly as it did before there were any. A file with none, a
+   * container that cannot hold one and a share that went away are all the
+   * same answer, so none of them is reported.
+   */
+  async function readCarriedArtwork(rows: readonly Proposal[]): Promise<void> {
+    const found = new Map<string, ArtworkBytes>()
+    await eachInTurn(
+      rows,
+      async (row) => {
+        const picture = await window.videofilefixer.metadata.artwork(row.path).catch(() => undefined)
+        if (picture) found.set(row.path, picture)
+      },
+      () => undefined,
+      () => cancelled.current
+    )
+    if (!cancelled.current) setCarried(found)
   }
 
   useEffect(() => {
@@ -384,6 +420,7 @@ export default function BulkMetadataDialog({
               <BulkRow
                 key={row.path}
                 row={row}
+                artwork={carried.get(row.path)}
                 busy={busyRows.has(row.path)}
                 onChange={(patch) => setRow(row.path, patch)}
                 onLookUp={() => void lookUpAgain(row)}
@@ -412,11 +449,14 @@ export default function BulkMetadataDialog({
 /** One file: what was asked, what came back, and a way to ask again. */
 function BulkRow({
   row,
+  artwork,
   busy,
   onChange,
   onLookUp
 }: {
   row: Proposal
+  /** The picture this file carries, where it carries one. */
+  artwork?: ArtworkBytes
   busy: boolean
   onChange: (patch: Partial<Proposal>) => void
   onLookUp: () => void
@@ -433,6 +473,12 @@ function BulkRow({
         disabled={!row.found}
         onChange={(event) => onChange({ take: event.target.checked })}
       />
+      {/*
+        Small, and captionless: the row beside it already says which file this
+        is, and a caption under every one of them would be three lines of the
+        same four words down the whole list.
+      */}
+      <Artwork artwork={artwork} label={`The picture ${row.fileName} carries`} size="thumb" />
       <div className="bulk-metadata-body">
         <div className="mono bulk-metadata-file">{row.fileName}</div>
 

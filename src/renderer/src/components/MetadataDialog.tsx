@@ -32,6 +32,8 @@ import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { tagsFor } from '@shared/metadata/tags.js'
 import { isProblem, type MetadataMatch, type MetadataProvider } from '@shared/metadata/providers/types.js'
 import { TrashIcon, UndoIcon } from './icons.js'
+import Artwork, { ArtworkRow } from './Artwork.js'
+import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 
 type Lookup =
   | { state: 'idle' }
@@ -97,6 +99,27 @@ export default function MetadataDialog({
    */
   const hasArtwork = useMemo(() => coverArtStreams(file).length > 0, [file])
   const [replaceArtwork, setReplaceArtwork] = useState(false)
+  /*
+   * The picture itself, beside the tick that offers to replace it.
+   *
+   * The probe already says whether there is one; this is what it looks like,
+   * which is the only way to answer "is the picture wrong" without opening
+   * the file somewhere else. One `covr` read, on the file this screen is
+   * already about — no folder scan, no network.
+   */
+  const [carried, setCarried] = useState<ArtworkBytes>()
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      // No picture, an unreadable one and a share that went away are the same
+      // answer here, and none of them is worth a message on this screen.
+      const found = await window.videofilefixer.metadata.artwork(file.path).catch(() => undefined)
+      if (live) setCarried(found)
+    })()
+    return () => {
+      live = false
+    }
+  }, [file.path])
   /** The match a lookup on this screen settled on, where one did. */
   const [identified, setIdentified] = useState<MetadataMatch | undefined>(undefined)
   /*
@@ -338,6 +361,16 @@ export default function MetadataDialog({
                 This is an episode — show series, season and episode
               </button>
             )}
+            {/*
+              The picture, above the tick that offers to replace it: "replace
+              the artwork this file already has" is a much easier question to
+              answer with the artwork in front of you.
+            */}
+            {carried ? (
+              <ArtworkRow>
+                <Artwork artwork={carried} label="What this file carries" />
+              </ArtworkRow>
+            ) : null}
             {/*
               * Only where there is a picture to replace. A file with none is
               * given one without being asked, so an unticked box offering to

@@ -923,7 +923,9 @@ export function installPreviewBridge(): void {
       fetch: async (): Promise<{ status: number; text: string }> => ({
         status: 503,
         text: 'The preview does not reach the network.'
-      })
+      }),
+      /** No files, so no headers to read one out of — which the panes draw as no picture. */
+      artwork: async (): Promise<undefined> => undefined
     },
 
     subtitles: {

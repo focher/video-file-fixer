@@ -1,0 +1,159 @@
+/**
+ * Showing the picture a file carries.
+ *
+ * Nine tasks put artwork *into* files; this is the one that shows it. The
+ * rules it has to keep are cheap to state and easy to break by accident, so
+ * they are pinned here rather than left to a reviewer's memory:
+ *
+ * - **One `covr` read, and nothing else.** Opening a pane must not set off the
+ *   source ladder — no folder scan over SMB, no TMDB round trip. The bridge
+ *   call is `readArtwork` and only `readArtwork`.
+ * - **Never from a list row.** Two thousand files in the library table means
+ *   two thousand header reads to paint one column, which is not worth it. The
+ *   detail pane is where somebody is looking at one file.
+ * - **The object URL is released.** `URL.createObjectURL` hands out a
+ *   document-lifetime reference to the blob; these panes are clicked
+ *   constantly, so one that is never revoked is a leak per click. The test
+ *   below asserts the revoke sits *in the cleanup of the effect that made it*,
+ *   because a call in the right file and the wrong place reads the same to a
+ *   grep and leaks just as badly.
+ *
+ * These are source assertions, which is the house pattern for the renderer:
+ * Vitest runs `environment: 'node'` over `tests/**\/*.test.ts`, so there is no
+ * DOM to mount a component in. See `tests/lookup-kind.test.ts`.
+ */
+
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+
+const read = (relative: string): string =>
+  readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
+
+const bridge = read('../src/renderer/src/bridge/tauri.ts')
+const preview = read('../src/renderer/src/bridge/preview.ts')
+const app = read('../src/renderer/src/App.tsx')
+const artwork = read('../src/renderer/src/components/Artwork.tsx')
+const fileDetail = read('../src/renderer/src/components/FileDetail.tsx')
+const intake = read('../src/renderer/src/components/IntakePanel.tsx')
+const metadata = read('../src/renderer/src/components/MetadataDialog.tsx')
+const bulk = read('../src/renderer/src/components/BulkMetadataDialog.tsx')
+const results = read('../src/renderer/src/components/ResultsTable.tsx')
+const styles = read('../src/renderer/src/styles.css')
+
+/**
+ * The whole `useEffect(…)` call containing `needle`, parentheses matched.
+ *
+ * Reaching for the text of one effect rather than the whole file is what lets
+ * the revoke test say *where* the call is, which is the only thing that makes
+ * it a test of the leak rather than a test of the spelling.
+ */
+function effectAround(source: string, needle: string): string {
+  const at = source.indexOf(needle)
+  expect(at, `expected to find ${needle}`).toBeGreaterThan(-1)
+  const start = source.lastIndexOf('useEffect(', at)
+  expect(start, `expected ${needle} to sit inside a useEffect`).toBeGreaterThan(-1)
+  let depth = 0
+  for (let index = start; index < source.length; index++) {
+    if (source[index] === '(') depth++
+    else if (source[index] === ')') {
+      depth--
+      if (depth === 0) return source.slice(start, index + 1)
+    }
+  }
+  throw new Error(`unterminated useEffect around ${needle}`)
+}
+
+describe('showing the artwork a file carries', () => {
+  it('offers the artwork read on the bridge, and in the preview harness', () => {
+    // In the metadata block, as the plan's interface says, so
+    // `VideoFileFixerApi` picks the type up with no declaration to keep in step.
+    const block = bridge.slice(bridge.indexOf('    metadata: {'))
+    expect(block).toMatch(/artwork: async \(path: string\): Promise<Artwork \| undefined>/)
+    expect(bridge).toMatch(/import type \{ Artwork \}/)
+    expect(bridge).toMatch(/readArtwork/)
+
+    // The harness has no machine behind it, so it answers "no picture" rather
+    // than throwing the way an unstubbed call does.
+    expect(preview).toMatch(/artwork: async \(\): Promise<undefined> => undefined/)
+  })
+
+  it('reads one covr and never the ladder', () => {
+    const call = bridge.slice(
+      bridge.indexOf('artwork: async (path: string)'),
+      bridge.indexOf('subtitles: {')
+    )
+    expect(call).toContain('readArtwork(path, host)')
+    // The ladder scans a folder and asks themoviedb.org. Neither belongs
+    // behind a click on a row.
+    expect(call).not.toContain('artworkFinder')
+    expect(call).not.toContain('tmdbImages')
+    expect(call).not.toContain('host.list')
+  })
+
+  it('shows it in the file detail pane', () => {
+    // The host call is the app's; the pane is presentation and takes bytes.
+    expect(app).toMatch(/window\.videofilefixer\.metadata\.artwork\(/)
+    expect(app).toMatch(/artwork=\{openArtwork\}/)
+    expect(fileDetail).toMatch(/artwork\?: ArtworkBytes/)
+    expect(fileDetail).toMatch(/<Artwork /)
+    expect(fileDetail).not.toMatch(/window\.videofilefixer\.metadata\.artwork/)
+  })
+
+  it('shows it in the arrivals detail pane', () => {
+    expect(intake).toMatch(/window\.videofilefixer\.metadata\.artwork\(/)
+    expect(intake).toMatch(/<Artwork /)
+    // Only for the row that is open: the read is keyed to it, so a list of
+    // sixty arrivals costs nothing until one is clicked.
+    expect(intake).toMatch(/items\.find\(\(item\) => item\.id === open\)/)
+    const effect = effectAround(intake, 'metadata.artwork(')
+    expect(effect).toMatch(/\}, \[source, written\]\)$/)
+  })
+
+  it('shows it in both metadata dialogs', () => {
+    expect(metadata).toMatch(/window\.videofilefixer\.metadata\.artwork\(/)
+    expect(metadata).toMatch(/<Artwork /)
+    expect(bulk).toMatch(/window\.videofilefixer\.metadata\.artwork\(/)
+    expect(bulk).toMatch(/<Artwork /)
+  })
+
+  it('shows what is there beside what would be written', () => {
+    // The arrival is the one screen where a second picture really is in hand:
+    // the converted copy is a file on disk, so this is a second covr read and
+    // not a guess at what the ladder would pick.
+    const detail = intake.slice(intake.indexOf('intake-detail'))
+    expect(detail).toMatch(/<ArtworkRow>/)
+    expect(detail).toMatch(/label="What it carries now"/)
+    expect(detail).toMatch(/What was written|What will be written/)
+    expect(intake).toMatch(/artwork=\{art\.carries\}/)
+    expect(intake).toMatch(/artwork=\{art\.written\}/)
+  })
+
+  it('never asks for artwork from a list row', () => {
+    expect(results).not.toMatch(/artwork/i)
+    // The arrivals table is the other list of two thousand things. Its rows
+    // are the block above the detail, and they ask for nothing.
+    const rows = intake.slice(intake.indexOf('<div className="results arrivals"'), intake.indexOf('intake-detail'))
+    expect(rows).not.toMatch(/artwork/i)
+  })
+
+  it('releases the object URL when the pane changes', () => {
+    const effect = effectAround(artwork, '= URL.createObjectURL(')
+    const made = /const (\w+) = URL\.createObjectURL\(/.exec(effect)
+    expect(made, 'the object URL should be held in a const the cleanup can close over').not.toBeNull()
+    const cleanupAt = effect.indexOf('return () =>')
+    expect(cleanupAt, 'the effect should return a cleanup').toBeGreaterThan(-1)
+    // Revoking anywhere but the cleanup either leaks or kills the live <img>.
+    expect(effect.slice(0, cleanupAt)).not.toContain('revokeObjectURL')
+    expect(effect.slice(cleanupAt)).toContain(`URL.revokeObjectURL(${made?.[1]})`)
+  })
+
+  it('lays two pictures out side by side without stretching either', () => {
+    const row = styles.slice(styles.indexOf('.artwork-row {'), styles.indexOf('.artwork-row {') + 220)
+    expect(row).toMatch(/display: flex/)
+    expect(row).toMatch(/flex-wrap: wrap/)
+    const image = styles.slice(styles.indexOf('.artwork img {'), styles.indexOf('.artwork img {') + 220)
+    expect(image).toMatch(/width: 120px/)
+    expect(image).toMatch(/height: auto/)
+  })
+})

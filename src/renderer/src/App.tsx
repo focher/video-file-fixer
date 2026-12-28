@@ -22,6 +22,7 @@ import { isLatest, newLedger, noteWrite, reconcile } from '@shared/settings-writ
 import { DEFAULT_SORT, nextSort, sortResults, type SortState } from '@shared/sort.js'
 import ResultsTable from './components/ResultsTable.js'
 import FileDetail from './components/FileDetail.js'
+import type { Artwork } from '@shared/plex/itunes-atoms.js'
 import { FilterMenu, HidePassed, SearchBox } from './components/LibraryControls.js'
 import MenuButton from './components/MenuButton.js'
 import BulkMetadataDialog from './components/BulkMetadataDialog.js'
@@ -1213,6 +1214,32 @@ export default function App(): React.JSX.Element {
     return found ?? lastOpen.current
   }, [openPath, resultsByPath, library])
 
+  /*
+   * The picture the open file carries.
+   *
+   * Owned here rather than in `FileDetail`, which stays presentation, and
+   * read only while a row is open: one `covr` out of one header, never a
+   * column of them out of the list. Keyed on the size as well as the path so
+   * that a repair which rewrites the file — and may have just given it a
+   * poster — is shown rather than leaving the old picture on screen.
+   */
+  const [openArtwork, setOpenArtwork] = useState<Artwork>()
+  const openSize = openResult?.file.sizeBytes
+  useEffect(() => {
+    setOpenArtwork(undefined)
+    if (!openPath) return
+    let live = true
+    void (async () => {
+      // A picture is never worth an error in a pane somebody opened to read
+      // the track list.
+      const found = await window.videofilefixer.metadata.artwork(openPath).catch(() => undefined)
+      if (live) setOpenArtwork(found)
+    })()
+    return () => {
+      live = false
+    }
+  }, [openPath, openSize])
+
   // The search narrows first, so the chips count what the search left.
   const searched = useMemo(
     () => (query.trim() ? results.filter((entry) => matchesSearch(entry.file.path, query)) : results),
@@ -1742,6 +1769,7 @@ export default function App(): React.JSX.Element {
                       setSubtitlesAside(false)
                     }}
                     onClose={() => setOpenPath(undefined)}
+                    artwork={openArtwork}
                     outputOverride={outputOverrides[openResult.file.path]}
                     onSetOutput={(next) =>
                       setOutputOverrides((previous) => {

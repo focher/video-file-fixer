@@ -16,13 +16,15 @@
  * for no reason are two lists to learn.
  */
 
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import type { IntakeItem } from '@shared/intake/types.js'
+import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { describeStage, isDismissed, isIdentified, isSettled } from '@shared/intake/types.js'
 import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
 import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
 import { useColumns } from '../columns.js'
+import Artwork, { ArtworkRow } from './Artwork.js'
 import MenuButton from './MenuButton.js'
 import SortHeader from './SortHeader.js'
 import { shiftHeld } from '../shift.js'
@@ -157,6 +159,34 @@ export default function IntakePanel({
 }): React.JSX.Element {
   const [open, setOpen] = useState<string>()
   const { style, Grip } = useColumns('videofilefixer.columns.arrivals', 7)
+
+  /*
+   * The pictures for the one row that is open.
+   *
+   * Two `covr` reads and only when a row is clicked: the arrival as it landed,
+   * and — once there is one — the converted copy, which is the file that will
+   * go into the library. No row in the list above asks for anything, which is
+   * the whole reason this is affordable: sixty arrivals cost nothing until one
+   * of them is opened.
+   */
+  const openItem = items.find((item) => item.id === open)
+  const source = openItem?.sourcePath
+  const written = openItem && hasConverted(openItem) ? openItem.writtenTo : undefined
+  const [art, setArt] = useState<{ carries?: ArtworkBytes; written?: ArtworkBytes }>({})
+  useEffect(() => {
+    setArt({})
+    if (!source) return
+    let live = true
+    // A picture is never worth an error in a pane opened to read the log.
+    const read = (path?: string): Promise<ArtworkBytes | undefined> =>
+      path ? window.videofilefixer.metadata.artwork(path).catch(() => undefined) : Promise.resolve(undefined)
+    void Promise.all([read(source), read(written)]).then(([carries, made]) => {
+      if (live) setArt({ carries, written: made })
+    })
+    return () => {
+      live = false
+    }
+  }, [source, written])
   const settled = items.filter((item) => isSettled(item.stage) && !isDismissed(item)).length
   const allSelected = items.length > 0 && items.every((item) => selected.has(item.id))
 
@@ -505,6 +535,22 @@ export default function IntakePanel({
                           ))}
                         </ul>
                       </>
+                    ) : null}
+
+                    {/*
+                      What arrived, and what the converted copy carries, side
+                      by side — the one screen where the second picture is a
+                      fact rather than a guess, because the converted file is
+                      on disk and its header can be read like any other.
+                    */}
+                    {art.carries || art.written ? (
+                      <ArtworkRow>
+                        <Artwork artwork={art.carries} label="What it carries now" />
+                        <Artwork
+                          artwork={art.written}
+                          label={item.stage === 'done' ? 'What was written' : 'What will be written'}
+                        />
+                      </ArtworkRow>
                     ) : null}
 
                     <dl className="intake-facts">
