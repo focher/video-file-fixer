@@ -30,6 +30,7 @@ import { isImageSubtitle } from '@shared/plex/rules.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { languageName } from '@shared/languages.js'
 import { adviseCopyBack, copyBackWidth } from '@shared/plex/copy-back.js'
+import { ARTWORK_REFUSED } from '@shared/plex/pasted-artwork.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import type {
   AboutInfo,
@@ -925,7 +926,14 @@ export function installPreviewBridge(): void {
         text: 'The preview does not reach the network.'
       }),
       /** No files, so no headers to read one out of — which the panes draw as no picture. */
-      artwork: async (): Promise<undefined> => undefined
+      artwork: async (): Promise<undefined> => undefined,
+      /*
+       * The harness has no disk, so there is nowhere for a pasted picture to
+       * wait. It answers with the refusal a read-only volume gives, which is
+       * the one path through the dialog that is otherwise hard to look at.
+       */
+      stageArtwork: async (): Promise<{ problem: string }> => ({ problem: ARTWORK_REFUSED.notStaged }),
+      dropArtwork: (): void => undefined
     },
 
     subtitles: {

@@ -206,7 +206,10 @@ describe('saying where artwork comes from', () => {
   it('does not name one database in the metadata dialog notes', () => {
     expect(notes()).toEqual([
       'Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online.',
-      'This file carries no picture. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online — written into the header where the file lies, without copying the film.'
+      'This file carries no picture. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online — written into the header where the file lies, without copying the film.',
+      // The correction both of the above need once a picture has been
+      // pasted in, and the one that must not name a database either.
+      'The picture pasted in above is the one that will be written. Nothing is looked for in the folder or online while it is there.'
     ])
   })
 

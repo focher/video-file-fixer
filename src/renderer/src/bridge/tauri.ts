@@ -33,6 +33,7 @@ import { loadLibrary } from '../library.js'
 import { RepairRunner, type CopyBackReport, type LookupNote } from '@shared/plex/runner.js'
 import { kindOf, lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
 import { libraryArtwork, posterStore } from '@shared/plex/library-artwork.js'
+import { ARTWORK_REFUSED, type StagedPaste, stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
@@ -867,8 +868,9 @@ function buildApi() {
        *
        * One `covr` read and nothing else. `readArtwork` reads the header by
        * range reads and never the film, so this is affordable over a share —
-       * and deliberately *only* this: the source ladder scans a folder and
-       * asks themoviedb.org, and neither belongs behind a click on a row.
+       * and deliberately *only* this: the source ladder walks a folder and
+       * then goes out to Apple and the databases behind it, and none of that
+       * belongs behind a click on a row.
        *
        * A file with no picture, a `covr` that does not hold up, a share that
        * went away: all of them are "no picture". Nothing here is worth an
@@ -884,7 +886,49 @@ function buildApi() {
         } catch {
           return undefined
         }
-      }
+      },
+
+      /**
+       * The mirror of `artwork`: a picture handed in, written down, and
+       * named back as a path.
+       *
+       * The metadata screen has no host of its own — it reads the file's
+       * picture through one call and this is the other direction, for a
+       * picture somebody pasted in. It writes to the same hidden file beside
+       * the media the ladder stages into, by the same name, and registers it
+       * with the same store, so a pasted poster and a found one are cleaned
+       * up by the same code when the repair they were staged for ends.
+       *
+       * Nothing here throws. A volume that will not take the file comes back
+       * as the refusal `stagePastedArtwork` worded, which the dialog shows:
+       * the ladder may shrug at a failed write because nobody asked it to
+       * run, but a paste is a deliberate act and silence is the wrong answer.
+       */
+      stageArtwork: async (path: string, artwork: Artwork): Promise<StagedPaste> => {
+        try {
+          const settings = await settingsFrom(invoke('settings_get'))
+          const local = tauriHost(await localPlatform())
+          const target = remoteTargetFor(settings)
+          const host = target ? remoteHost(target, local) : local
+          const staged = await stagePastedArtwork(host, path, artwork)
+          if ('path' in staged) stagedPosters.keep(staged.path, () => host.remove(staged.path))
+          return staged
+        } catch {
+          return { problem: ARTWORK_REFUSED.notStaged }
+        }
+      },
+
+      /**
+       * Throw away a picture that was staged and then not used.
+       *
+       * A paste writes the file the moment it happens, so that the preview
+       * on screen is the bytes that would actually be written rather than a
+       * promise about them. Close the dialog without saving and nobody will
+       * ever read it, and a hidden poster left beside a film for every
+       * paste somebody thought better of is litter — the same litter the
+       * batch loop is careful about when a repair fails to queue.
+       */
+      dropArtwork: (path: string): void => stagedPosters.drop(path)
     },
 
     subtitles: {
@@ -1709,15 +1753,31 @@ function buildApi() {
               // mode writes nothing, and a poster beside the film would be
               // something written.
               const runAs = repairModeFor(probed.path, overrides, settings.defaultMode, mode)
-              const picture = await timed('batch', `artwork for ${probed.fileName}`, () =>
-                posters.stage({
-                  file: probed,
-                  targetContainer: analysed.plan.targetContainer,
-                  mode: runAs,
-                  edits: planEdits,
-                  match: identified ?? planEdits?.match
-                })
-              )
+              /*
+               * A picture chosen by hand outranks the ladder, and the ladder
+               * is not even asked.
+               *
+               * `artworkPath` is already set when somebody pasted a picture
+               * on the metadata screen. Running the ladder anyway would find
+               * a neighbour's poster and overwrite the answer with it, which
+               * is the one outcome nobody could want — and it would do it
+               * most reliably in exactly the case the paste exists for, a
+               * file with no picture in a folder where the neighbours have
+               * one that is wrong. Skipping the rung altogether also means
+               * no second poster is written beside the film to be cleaned up.
+               */
+              const pasted = planEdits?.artworkPath
+              const picture = pasted
+                ? { path: pasted, from: 'a picture pasted in by hand' }
+                : await timed('batch', `artwork for ${probed.fileName}`, () =>
+                    posters.stage({
+                      file: probed,
+                      targetContainer: analysed.plan.targetContainer,
+                      mode: runAs,
+                      edits: planEdits,
+                      match: identified ?? planEdits?.match
+                    })
+                  )
               const withPicture = picture ? { ...(planEdits ?? {}), artworkPath: picture.path } : planEdits
 
               let job: Job

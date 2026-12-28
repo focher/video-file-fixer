@@ -24,7 +24,7 @@
  * picture", and the repair is queued exactly as it is queued today.
  */
 
-import type { RepairHost } from '../host.js'
+import type { HostPaths, RepairHost } from '../host.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
 import { guessEpisode } from '../tmdb.js'
@@ -93,6 +93,21 @@ export function posterStore(): PosterStore {
     },
     drop: remove
   }
+}
+
+/**
+ * Where a picture waits for the repair it was staged for.
+ *
+ * One hidden file beside the media, named after it, so that two repairs in
+ * one folder cannot collide and so that anything left behind by a crash is
+ * obviously this app's and obviously about that film. It is shared with the
+ * paste on the metadata screen deliberately: a file is only ever waiting on
+ * one picture, and one name for it means one thing to clean up.
+ */
+export function stagedArtworkPathFor(filePath: string, kind: 'jpeg' | 'png', paths: HostPaths): string {
+  const directory = paths.dirname(filePath)
+  const stem = paths.basename(filePath, paths.extname(filePath))
+  return paths.join(directory, `.${stem}.artwork.${kind === 'png' ? 'png' : 'jpg'}`)
 }
 
 /* ------------------------------------------------------------------ *
@@ -207,7 +222,7 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
        * picture — which is correct — but handing one over before the write
        * would make that the normal case rather than the unlucky one.
        */
-      const path = host.paths.join(directory, `.${stem}.artwork.${found.artwork.kind === 'png' ? 'png' : 'jpg'}`)
+      const path = stagedArtworkPathFor(file.path, found.artwork.kind, host.paths)
       try {
         await host.writeFile(path, found.artwork.bytes)
       } catch {

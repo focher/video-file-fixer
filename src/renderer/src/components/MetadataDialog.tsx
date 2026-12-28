@@ -35,6 +35,38 @@ import { isProblem, type MetadataMatch, type MetadataProvider } from '@shared/me
 import { TrashIcon, UndoIcon } from './icons.js'
 import Artwork, { ArtworkRow } from './Artwork.js'
 import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
+import {
+  ARTWORK_REFUSED,
+  acceptPastedArtwork,
+  artworkControls
+} from '@shared/plex/pasted-artwork.js'
+
+/**
+ * A picture as PNG bytes, for the clipboard.
+ *
+ * WebKit takes a short list of types on the clipboard and `image/jpeg` is
+ * not among them, while most of what a file carries is a JPEG — so writing
+ * the bytes as they are fails on exactly the platform this app ships for. A
+ * JPEG is drawn once into a canvas and read back out instead. A poster is a
+ * few hundred kilobytes and this happens on a click, so the round trip costs
+ * nothing anybody can see.
+ */
+async function asPngBlob(artwork: ArtworkBytes): Promise<Blob> {
+  // Copied into a buffer of its own for the reason `Artwork` copies: as far
+  // as the types know a `Uint8Array` may be backed by a `SharedArrayBuffer`,
+  // and `Blob` will not take one.
+  const copy = new Uint8Array(artwork.bytes)
+  if (artwork.kind === 'png') return new Blob([copy], { type: 'image/png' })
+  const bitmap = await createImageBitmap(new Blob([copy], { type: 'image/jpeg' }))
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d')?.drawImage(bitmap, 0, 0)
+  const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+  bitmap.close()
+  if (!png) throw new Error('the picture could not be converted')
+  return png
+}
 
 type Lookup =
   | { state: 'idle' }
@@ -151,6 +183,41 @@ export default function MetadataDialog({
       live = false
     }
   }, [file.path])
+  /*
+   * A picture handed in rather than found.
+   *
+   * Three pieces of state, because they answer three questions and go stale
+   * at different moments: the bytes, which are the preview on screen; the
+   * path they were written to, which is what reaches the writer; and why the
+   * last paste was refused, which is the only thing this screen says about a
+   * clipboard it cannot otherwise comment on.
+   *
+   * The bytes are held rather than rebuilt so that `Artwork` is handed the
+   * same object on every render — a fresh one each time would rebuild the
+   * object URL each time, which is the one thing that component exists to
+   * prevent.
+   */
+  const [pasted, setPasted] = useState<ArtworkBytes>()
+  const [pastedPath, setPastedPath] = useState<string>()
+  const [pasteProblem, setPasteProblem] = useState<string>()
+  const controls = artworkControls(canCarryArtwork, carried !== undefined)
+  /*
+   * Where the staged picture is, and whether anybody still owns it.
+   *
+   * A paste writes the file the moment it happens, so that what is on screen
+   * is the bytes that would actually be written rather than a promise about
+   * them. Close without saving and nobody will ever read it, so the unmount
+   * below throws it away — unless the edit went out, from which point the
+   * repair owns the picture and removes it when it ends.
+   */
+  const staged = useRef<string>(undefined)
+  const handedOver = useRef(false)
+  useEffect(
+    () => () => {
+      if (!handedOver.current && staged.current) window.videofilefixer.metadata.dropArtwork(staged.current)
+    },
+    []
+  )
   /** The match a lookup on this screen settled on, where one did. */
   const [identified, setIdentified] = useState<MetadataMatch | undefined>(undefined)
   /*
@@ -211,9 +278,18 @@ export default function MetadataDialog({
       tracks,
       ...(hasArtwork && canCarryArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
       ...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {}),
+      /*
+       * A pasted picture, as a path — the same field the ladder's own answer
+       * lands on. It is deliberately not a new route through the writer: a
+       * picture handed in and a picture found are the same thing from here
+       * on, so the guards already built for one apply to both. The ladder is
+       * not asked at all for a file whose edit already names a picture, so
+       * this cannot be overwritten by a neighbour's poster on the way out.
+       */
+      ...(pastedPath ? { artworkPath: pastedPath } : {}),
       ...(identified ? { match: identified } : {})
     }),
-    [tags, tracks, hasArtwork, canCarryArtwork, replaceArtwork, setArtwork, identified]
+    [tags, tracks, hasArtwork, canCarryArtwork, replaceArtwork, setArtwork, pastedPath, identified]
   )
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
@@ -243,6 +319,113 @@ export default function MetadataDialog({
   const editTag = (key: string, value: string): void => {
     setTags((previous) => ({ ...previous, [key]: value }))
     setIdentified(undefined)
+  }
+
+  /**
+   * One picture in, however it arrived.
+   *
+   * The button and ⌘V are two routes to the same place and neither is
+   * reliable on its own: `navigator.clipboard.read()` needs a permission
+   * WKWebView grants unevenly and a gesture it does not always recognise,
+   * and a `paste` event only fires when something inside the dialog has
+   * focus. Both hand their bytes here, so the refusals, the staging and the
+   * preview are written once and behave the same whichever way the picture
+   * came in.
+   *
+   * Nothing below throws. Every way this can go wrong is a sentence on the
+   * screen and a file that is exactly as it was.
+   */
+  const takePicture = async (bytes: Uint8Array | undefined): Promise<void> => {
+    const taken = acceptPastedArtwork(bytes)
+    if ('problem' in taken) {
+      setPasteProblem(taken.problem)
+      return
+    }
+    const written = await window.videofilefixer.metadata.stageArtwork(file.path, taken.artwork)
+    if ('problem' in written) {
+      setPasteProblem(written.problem)
+      return
+    }
+    // The one before it, where the name differs: a JPEG pasted over a PNG
+    // stages beside the first rather than on top of it, and the first is
+    // then a hidden file nothing will ever read.
+    const before = staged.current
+    if (before && before !== written.path) window.videofilefixer.metadata.dropArtwork(before)
+    staged.current = written.path
+    setPasted(taken.artwork)
+    setPastedPath(written.path)
+    setPasteProblem(undefined)
+    /*
+     * And the box that asks for a picture is ticked, rather than left for
+     * somebody to find.
+     *
+     * Pasting one *is* asking for one. Without this the edit holds a path
+     * and nothing that says to use it, so it counts as empty, both Save
+     * buttons stay disabled and the paste reads as having done nothing at
+     * all — which is the same trap the empty-slot checkbox was added for.
+     */
+    if (hasArtwork) setReplaceArtwork(true)
+    else setSetArtwork(true)
+  }
+
+  /** The button: ask the clipboard what it is holding. */
+  const pasteFromClipboard = async (): Promise<void> => {
+    let bytes: Uint8Array | undefined
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((one) => one.startsWith('image/'))
+        if (!type) continue
+        bytes = new Uint8Array(await (await item.getType(type)).arrayBuffer())
+        break
+      }
+    } catch {
+      // A refused permission, a clipboard this engine will not hand over,
+      // nothing copied yet: all of them are "no picture to paste", which is
+      // what `takePicture` says about no bytes.
+      bytes = undefined
+    }
+    await takePicture(bytes)
+  }
+
+  /**
+   * ⌘V, which is the route that actually works.
+   *
+   * A text paste is left alone — somebody pasting a title into a field means
+   * the field — so only an image item is taken, and only where there is
+   * somewhere to put one.
+   */
+  const pasteFromEvent = (event: React.ClipboardEvent): void => {
+    if (!controls.paste) return
+    const item = Array.from(event.clipboardData.items).find(
+      (one) => one.kind === 'file' && one.type.startsWith('image/')
+    )
+    if (!item) return
+    event.preventDefault()
+    // Read out while the event is still live; everything after is async.
+    const blob = item.getAsFile()
+    void (async () => {
+      await takePicture(blob ? new Uint8Array(await blob.arrayBuffer()) : undefined)
+    })().catch(() => setPasteProblem(ARTWORK_REFUSED.empty))
+  }
+
+  /** The other direction: the file's own picture, onto the clipboard. */
+  const copyPictureOut = async (): Promise<void> => {
+    if (!carried) return
+    try {
+      // The blob is handed over as a promise rather than awaited first:
+      // Safari requires the `ClipboardItem` to be built in the same turn as
+      // the click that asked for it, and awaiting loses the gesture.
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': asPngBlob(carried) })])
+      setPasteProblem(undefined)
+    } catch {
+      setPasteProblem(ARTWORK_REFUSED.notCopied)
+    }
+  }
+
+  /** Hand the edit over, and with it whatever picture was staged for it. */
+  const apply = (onlyThis: boolean): void => {
+    handedOver.current = true
+    onApply(edit, onlyThis)
   }
 
   const setTrack = (index: number, patch: TrackEdit): void => {
@@ -358,6 +541,7 @@ export default function MetadataDialog({
         aria-modal="true"
         aria-label="Edit metadata"
         onMouseDown={(event) => event.stopPropagation()}
+        onPaste={pasteFromEvent}
       >
         <h2>Metadata</h2>
         <div className="about-version mono">{file.fileName}</div>
@@ -418,8 +602,31 @@ export default function MetadataDialog({
               answer with the artwork in front of you.
             */}
             <ArtworkRow>
-              <Artwork artwork={carried} label="What this file carries" />
+              <Artwork artwork={carried} label="What this file carries">
+                {controls.copy || controls.paste ? (
+                  <div className="artwork-controls">
+                    {controls.copy ? (
+                      <button className="ghost" onClick={() => void copyPictureOut()}>
+                        Copy
+                      </button>
+                    ) : null}
+                    {controls.paste ? (
+                      <button className="ghost" onClick={() => void pasteFromClipboard()}>
+                        Paste
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </Artwork>
+              {/*
+                * The second slot, which is what every other pane showing two
+                * pictures means by it: what is there, and what would be
+                * written. The object URL for it is `Artwork`'s to make and
+                * revoke, as it is for the first — nothing here touches one.
+                */}
+              {pasted ? <Artwork artwork={pasted} label="What would be written" /> : null}
             </ArtworkRow>
+            {pasteProblem ? <p className="metadata-problem">{pasteProblem}</p> : null}
             {/*
               * One box or the other, never both, and neither where the
               * container has nowhere to put a picture. "Replace the artwork
@@ -461,6 +668,19 @@ export default function MetadataDialog({
                 </p>
               </>
             )}
+            {/*
+              * And the one correction both of those notes need once a
+              * picture has been pasted in. Each of them describes the
+              * ladder — the neighbours, then online — and neither is true
+              * any more: the ladder is not asked at all for a file whose
+              * edit already names a picture.
+              */}
+            {pasted ? (
+              <p className="block-note">
+                The picture pasted in above is the one that will be written. Nothing is looked for in the
+                folder or online while it is there.
+              </p>
+            ) : null}
           </section>
 
           <section className="metadata-lookup">
@@ -720,15 +940,15 @@ export default function MetadataDialog({
              * somewhere else, and confirming what an arrival already says is
              * a real thing to want to do.
              */
-            <button className="primary" onClick={() => onApply(edit, false)}>
+            <button className="primary" onClick={() => apply(false)}>
               {intent.label}
             </button>
           ) : (
             <>
-              <button disabled={!worthDoing} onClick={() => onApply(edit, false)}>
+              <button disabled={!worthDoing} onClick={() => apply(false)}>
                 Save and repair
               </button>
-              <button className="primary" disabled={!worthDoing} onClick={() => onApply(edit, true)}>
+              <button className="primary" disabled={!worthDoing} onClick={() => apply(true)}>
                 Save this alone
               </button>
             </>

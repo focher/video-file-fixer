@@ -1604,6 +1604,26 @@ button.expander:hover:not(:disabled) {
   height: 44px;
 }
 
+/*
+ * Copy and Paste, under the caption.
+ *
+ * In the slot rather than beside it, because they are about that picture and
+ * nothing else on the screen. Narrow by design: the slot is 120px wide and
+ * two buttons have to live inside it without widening the row, so they sit
+ * on one line and shrink rather than pushing the lookup pane sideways.
+ */
+.artwork-controls {
+  display: flex;
+  gap: 4px;
+}
+
+.artwork-controls button {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
 /* In a list row, where the row itself says which file this is. */
 .artwork.thumb {
   max-width: 44px;
