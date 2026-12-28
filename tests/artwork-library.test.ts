@@ -686,7 +686,14 @@ describe('an edit whose only content is the picture', () => {
     const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
 
     expect(job.state, said(job)).toBe('done')
-    expect(job.outcome, 'not reported as a repair, because nothing was repaired').toBe('blocked')
+    /*
+     * Not a repair, because nothing was repaired — and not a fault either.
+     * Nothing is wrong with this file: it plays, it needs nothing, and it
+     * has nowhere to put a poster without being rewritten end to end. A red
+     * "nothing can fix this" over it would be failing a repair over a
+     * picture, which is the one thing the artwork path never does.
+     */
+    expect(job.outcome, 'nothing is wrong with this file, so nothing is blocked').toBe('already-right')
     expect(said(job)).toContain('no room for it beside the header')
     expect(said(job)).toContain('Nothing else about this file needs changing, so nothing is going to rewrite it')
     expect(said(job), 'no promise of a rewrite nobody will perform').not.toContain('waiting for a rewrite')

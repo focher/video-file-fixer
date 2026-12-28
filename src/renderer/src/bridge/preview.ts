@@ -933,7 +933,17 @@ export function installPreviewBridge(): void {
        * the one path through the dialog that is otherwise hard to look at.
        */
       stageArtwork: async (): Promise<{ problem: string }> => ({ problem: ARTWORK_REFUSED.notStaged }),
-      dropArtwork: (): void => undefined
+      dropArtwork: (): void => undefined,
+
+      /*
+       * The run over a selection, which the harness has no disk to do. It
+       * answers as a run that reached nobody, which is the one answer that
+       * cannot mislead: no rows, so nothing is queued and nothing is
+       * claimed to have been written.
+       */
+      onArtworkProgress: (): (() => void) => () => undefined,
+      stopArtworkRun: (): void => undefined,
+      giveArtwork: async (files: { path: string }[]) => ({ rows: [], stopped: false, notReached: files.length })
     },
 
     subtitles: {

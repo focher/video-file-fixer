@@ -32,7 +32,13 @@ import { runScan, type KnownFile } from '@shared/plex/scan.js'
 import { loadLibrary } from '../library.js'
 import { RepairRunner, type CopyBackReport, type LookupNote } from '@shared/plex/runner.js'
 import { kindOf, lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
-import { libraryArtwork, posterStore } from '@shared/plex/library-artwork.js'
+import {
+  artworkForSelection,
+  libraryArtwork,
+  posterStore,
+  type ArtworkRunReport,
+  type ArtworkRunRow
+} from '@shared/plex/library-artwork.js'
 import { ARTWORK_REFUSED, type StagedPaste, stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
@@ -52,6 +58,7 @@ import type {
   EnvironmentInfo,
   HostKeyFingerprint,
   Job,
+  MediaFile,
   MediaStream,
   MetadataEdit,
   ModeOverrides,
@@ -200,6 +207,18 @@ const activeScans = new Map<string, AbortController>()
  * listens on rather than to the end of anything.
  */
 const stagedPosters = posterStore()
+
+/**
+ * How far a run over a selection has got, and which of them can be stopped.
+ *
+ * The same shape the subtitle work uses, and for the same reasons: the work
+ * runs in this page so there is no boundary to cross, and a run over four
+ * hundred files on a share has to be able to say where it is and be told to
+ * stop. The flag is read between files, so Stop takes effect within one file
+ * rather than within a selection.
+ */
+const artworkProgress = emitter<{ runId: string; seen: number; total: number; row: ArtworkRunRow }>()
+const artworkRuns = new Map<string, { stopped: boolean }>()
 
 /**
  * The repair runner, built once and kept.
@@ -928,7 +947,62 @@ function buildApi() {
        * paste somebody thought better of is litter — the same litter the
        * batch loop is careful about when a repair fails to queue.
        */
-      dropArtwork: (path: string): void => stagedPosters.drop(path)
+      dropArtwork: (path: string): void => stagedPosters.drop(path),
+
+      /** How far the run started under this id has got. */
+      onArtworkProgress: artworkProgress.on,
+
+      /**
+       * Stop the run started under this id, between files.
+       *
+       * Not an abort: the file being looked at now is finished properly, so
+       * a picture is never half-written beside somebody's film. What it
+       * guarantees is that nothing after it is touched at all.
+       */
+      stopArtworkRun: (runId: string): void => {
+        const run = artworkRuns.get(runId)
+        if (run) run.stopped = true
+      },
+
+      /**
+       * Find a picture for every file in a selection that has none.
+       *
+       * The resolving half of the Library's artwork button, and only that
+       * half: it stages pictures beside the films and says what happened to
+       * each file. The caller queues one artwork-only repair per `given`
+       * row, which is how the bytes actually go in — through the same
+       * writer, with the same instant backup, that one file gets from the
+       * metadata screen.
+       *
+       * One `artworkForSelection`, so one finder, so one folder scan for a
+       * whole season. Report mode is not consulted: pressing the button is
+       * the instruction, exactly as pressing Save on the metadata screen is.
+       */
+      giveArtwork: async (files: MediaFile[], runId: string): Promise<ArtworkRunReport> => {
+        const run = { stopped: false }
+        artworkRuns.set(runId, run)
+        try {
+          const ready = await toolchain()
+          if ('problem' in ready) throw new Error(ready.problem)
+          return await timed('batch', `artwork for ${files.length} files`, () =>
+            artworkForSelection(
+              {
+                host: ready.host,
+                settings: ready.settings,
+                fetch: (request: HttpRequest) => fetchThroughRust(request),
+                store: stagedPosters
+              },
+              files,
+              {
+                onProgress: (seen, total, row) => artworkProgress.emit({ runId, seen, total, row }),
+                stopped: () => run.stopped
+              }
+            )
+          )
+        } finally {
+          artworkRuns.delete(runId)
+        }
+      }
     },
 
     subtitles: {

@@ -39,6 +39,7 @@ import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
 import { looksLikeEpisode } from '@shared/plex/naming.js'
 import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
+import { describeArtworkRun, type ArtworkRunReport } from '@shared/plex/library-artwork.js'
 import { anythingAskable, metadataSession, type MetadataSession } from '@shared/metadata/service.js'
 import { isProblem, type HttpRequest } from '@shared/metadata/providers/types.js'
 import type { FileStatus, ResultFacet } from '@shared/plex/facets.js'
@@ -251,6 +252,17 @@ export default function App(): React.JSX.Element {
   const [refreshing, setRefreshing] = useState<Set<string>>(new Set())
   const [removingBackups, setRemovingBackups] = useState(false)
   const [removingDuplicates, setRemovingDuplicates] = useState(false)
+  /**
+   * The run over a selection that is giving files artwork, while it runs.
+   *
+   * Held here rather than inside a dialog because it has none: the action
+   * is a menu item and a banner, and the banner is where both the count and
+   * the Stop live. `id` is what Stop is addressed to, so a run that has
+   * already ended cannot be stopped by a click that arrived late.
+   */
+  const [artworkRun, setArtworkRun] = useState<{ id: string; seen: number; total: number }>()
+  /** What the last one did, per file, until it is dismissed. */
+  const [artworkReport, setArtworkReport] = useState<ArtworkRunReport>()
   /** The arrival whose file is being read, before its metadata screen opens. */
   const [identifyingArrival, setIdentifyingArrival] = useState<string>()
   /** Which arrivals are ticked, for Bulk to act on. */
@@ -1096,6 +1108,91 @@ export default function App(): React.JSX.Element {
     [absorbProbes]
   )
 
+  /**
+   * Give every selected file that has none a picture.
+   *
+   * Two halves, deliberately. The first resolves: one pass over the
+   * selection, one finder for the lot of it, a picture written out beside
+   * each film it found one for, and a row saying what happened to every
+   * file. The second queues: one artwork-only repair per file that was
+   * given a picture, which is what actually puts the bytes in — through the
+   * same writer, with the same instant backup, that one file gets from the
+   * metadata screen.
+   *
+   * Only the files that were given a picture are queued. A file the ladder
+   * had no answer for, and a file that already carries one, are left
+   * exactly as they were rather than queued for a repair whose whole
+   * content would be a row saying it did nothing.
+   *
+   * Nothing is written during the first half that nobody owns afterwards.
+   * A picture staged for a file whose row went away, and one staged for a
+   * file the queue never reached because somebody pressed Cancel all, are
+   * both dropped at the end — the queue is what takes ownership, and what
+   * it did not take has to go.
+   */
+  const giveArtwork = useCallback(
+    async (paths: string[]) => {
+      const files = paths.flatMap((path) => {
+        const entry = libraryRef.current.get(path)
+        return entry ? [entry.file] : []
+      })
+      if (files.length === 0) return
+      const id = newId()
+      setArtworkReport(undefined)
+      setArtworkRun({ id, seen: 0, total: files.length })
+
+      let report: ArtworkRunReport | undefined
+      try {
+        report = await window.videofilefixer.metadata.giveArtwork(files, id)
+      } finally {
+        setArtworkRun(undefined)
+      }
+      setArtworkReport(report)
+
+      const given = report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)
+      const items = given.flatMap((row) => {
+        const entry = libraryRef.current.get(row.path)
+        return entry
+          ? [
+              {
+                file: entry.file,
+                scanRoot: entry.scanRoot,
+                edits: { setArtwork: true, artworkPath: row.artworkPath },
+                editsOnly: true
+              }
+            ]
+          : []
+      })
+
+      let queued: Job[] = []
+      try {
+        if (items.length > 0) {
+          setTab('jobs')
+          queued = await window.videofilefixer.jobs.enqueue(items, 'safe-remux')
+          absorbProbes(queued)
+          // The edit is a picture and nothing else, so the row's own verdict
+          // is unchanged by it — but the picture is, and the row shows it.
+          for (const job of queued) rescanAfterRef.current.add(job.id)
+        }
+      } finally {
+        const owned = new Set(queued.map((job) => job.sourcePath))
+        for (const row of given) {
+          if (!owned.has(row.path) && row.artworkPath) window.videofilefixer.metadata.dropArtwork(row.artworkPath)
+        }
+      }
+    },
+    [absorbProbes]
+  )
+
+  /** How far the run has got, while it is going. */
+  useEffect(
+    () =>
+      window.videofilefixer.metadata.onArtworkProgress(({ runId, seen, total }) => {
+        setArtworkRun((now) => (now && now.id === runId ? { ...now, seen, total } : now))
+      }),
+    []
+  )
+
   /* --- drag and drop ---------------------------------------------------- */
 
   /**
@@ -1443,6 +1540,20 @@ export default function App(): React.JSX.Element {
                       onSelect: () => setEditingTracks(selectedPaths)
                     },
                     {
+                      key: 'artwork',
+                      label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
+                      hint: 'Find a picture for every selected file that has none \u2014 from the files beside it first \u2014 and write it into the header without copying the film',
+                      // Gated on the one setting that decides whether this
+                      // app looks for pictures at all, and on nothing else.
+                      // In particular not on a themoviedb.org key: the
+                      // ladder reaches Apple first and Apple asks for none.
+                      disabled: !settings || !settings.artwork || artworkRun !== undefined,
+                      disabledHint: artworkRun
+                        ? 'One run at a time \u2014 stop the one going before starting another'
+                        : 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Metadata first',
+                      onSelect: () => void giveArtwork(selectedPaths)
+                    },
+                    {
                       key: 'metadata',
                       label: 'Metadata lookup',
                       hint: 'Ask Radarr or Sonarr where they know the file, themoviedb.org otherwise, and review the answers before writing',
@@ -1530,6 +1641,44 @@ export default function App(): React.JSX.Element {
                     {scanProgress?.total ? ` of ${scanProgress.total}` : ''}
                   </strong>
                   {scanProgress?.currentPath ? <div className="muted mono">{scanProgress.currentPath}</div> : null}
+                </div>
+              ) : null}
+
+              {artworkRun ? (
+                <div className="banner">
+                  <strong>
+                    Finding artwork… {artworkRun.seen} of {artworkRun.total}
+                  </strong>{' '}
+                  <span className="muted">
+                    Each file is finished before the next is started, so stopping never leaves one half done.
+                  </span>
+                  <button
+                    className="ghost"
+                    style={{ marginLeft: 8 }}
+                    onClick={() => window.videofilefixer.metadata.stopArtworkRun(artworkRun.id)}
+                  >
+                    Stop
+                  </button>
+                </div>
+              ) : null}
+
+              {artworkReport ? (
+                <div className="banner">
+                  <strong>Artwork: {describeArtworkRun(artworkReport)}.</strong>{' '}
+                  {artworkReport.stopped
+                    ? `Stopped \u2014 ${artworkReport.notReached} not looked at, and untouched. `
+                    : ''}
+                  <span className="muted">
+                    {artworkReport.rows.some((row) => row.outcome === 'given')
+                      ? 'Each file given one has a repair on the Jobs tab, which writes the picture into the header without copying the film. '
+                      : ''}
+                    {artworkReport.rows.some((row) => row.outcome !== 'given')
+                      ? 'The rest were left exactly as they were. Nothing found and nothing to put it in are not faults \u2014 those files are fine and are missing only a picture.'
+                      : ''}
+                  </span>
+                  <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setArtworkReport(undefined)}>
+                    Dismiss
+                  </button>
                 </div>
               ) : null}
 

@@ -32,6 +32,7 @@ import type { AppSettings, Job, MediaFile, MetadataEdit, RepairMode } from '../t
 import { artworkProviders } from './artwork-providers.js'
 import { artworkFinder } from './artwork-source.js'
 import { bareNumber, tagsOf } from './metadata.js'
+import { isMp4Container } from './mp4-tags.js'
 import { looksLikeEpisode } from './naming.js'
 import { coverArtStreams } from './tracks.js'
 
@@ -256,4 +257,184 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
       return { path, from: found.from }
     }
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * A whole selection at once
+ * ------------------------------------------------------------------ */
+
+/**
+ * What became of one file in a run over a selection.
+ *
+ * Three of the four answers the Library owes somebody who pressed the
+ * button, and all three are known before anything is written — which is the
+ * point of deciding them here rather than in the queue. A file this run
+ * cannot answer for is never queued at all, so it is left exactly as it was
+ * rather than queued for a repair that will report having done nothing.
+ *
+ * The fourth answer, **no room beside the header**, is not here and cannot
+ * be: it is the writer's, discovered while putting the bytes in, and it
+ * comes back on the job the picture was handed to. See `ArtworkWrite` in
+ * `runner.ts`.
+ *
+ * Only `could-not-look` is a failure. `nothing-found` and `cannot-carry`
+ * are ordinary answers about an ordinary file — the ladder had nothing to
+ * say, or there is no slot in the container to say it into — and reporting
+ * either as a fault would put a red mark against a file that plays
+ * perfectly and is missing nothing but a picture.
+ */
+export type ArtworkRunOutcome =
+  /** A picture was found and written out; a repair will carry it in. */
+  | 'given'
+  /** The file already carries one. Nothing was asked and nothing was read. */
+  | 'already-there'
+  /** The ladder had no answer. The file is untouched. */
+  | 'nothing-found'
+  /** Not an MP4: no `covr`, nowhere to put a picture. The file is untouched. */
+  | 'cannot-carry'
+  /** The one failure: this file could not be looked at. The rest still were. */
+  | 'could-not-look'
+
+/**
+ * How each outcome is said, in one place.
+ *
+ * A `Record` over the union rather than a chain of comparisons, so that a
+ * sixth outcome fails to compile here instead of quietly going unnamed in
+ * the sentence somebody reads — the same discipline `PLAN_FIELDS` enforces
+ * on the plan. The order is the order they are counted in.
+ */
+export const ARTWORK_RUN_WORDS: Record<ArtworkRunOutcome, string> = {
+  given: 'given a picture',
+  'already-there': 'already had one',
+  'nothing-found': 'nothing found',
+  'cannot-carry': 'cannot carry one',
+  'could-not-look': 'could not be looked at'
+}
+
+export interface ArtworkRunRow {
+  path: string
+  fileName: string
+  outcome: ArtworkRunOutcome
+  /** Completes "Taking the artwork from …". Only for `given`. */
+  from?: string
+  /** The picture waiting on disk, for the repair to be queued with. Only for `given`. */
+  artworkPath?: string
+  /** Why this one could not be looked at. Only for `could-not-look`. */
+  problem?: string
+}
+
+export interface ArtworkRunReport {
+  /** One row per file the run reached, in the order it reached them. */
+  rows: ArtworkRunRow[]
+  /** True when it was asked to stop before it had looked at everything. */
+  stopped: boolean
+  /** How many of the selection it never reached, and so never touched. */
+  notReached: number
+}
+
+/**
+ * Go through a selection, find each file a picture, and say what happened.
+ *
+ * The whole of the resolving half of the Library's artwork button. It does
+ * not write into anybody's film: it stages pictures beside them and hands
+ * back what it staged, and the caller queues one artwork-only repair per
+ * `given` row — the same repair, through the same writer, that one file
+ * gets from the metadata screen.
+ *
+ * **One finder for the whole run**, which is the economy of the feature and
+ * not a detail: a season of forty episodes shares one folder scan, so it
+ * reads one neighbour between them rather than forty. Building it here,
+ * once, is the only reason this function exists rather than the caller
+ * looping over `libraryArtwork(...).stage`.
+ *
+ * **Bounded and interruptible**, because this library is on a share and the
+ * window has gone unresponsive before. One file at a time, so exactly one
+ * picture is ever in memory and each is on disk before the next is fetched;
+ * `onProgress` after every file rather than a count at the end; and
+ * `stopped` asked before every file, so pressing the button stops it within
+ * one file rather than within a selection.
+ *
+ * Nothing here throws. A file that cannot be looked at is one row saying so
+ * and a run that carries on, because the alternative — one unreadable file
+ * ending a run over four hundred — is the failure mode this is for.
+ */
+export async function artworkForSelection(
+  deps: LibraryArtworkDeps,
+  files: readonly MediaFile[],
+  options: {
+    /** Called after each file, with how many have been looked at of how many. */
+    onProgress?: (seen: number, total: number, row: ArtworkRunRow) => void
+    /** Asked before each file. True stops the run where it stands. */
+    stopped?: () => boolean
+  } = {}
+): Promise<ArtworkRunReport> {
+  const rows: ArtworkRunRow[] = []
+  /*
+   * With the setting off, nothing: not a folder read, not a request, not a
+   * row. Reported as "never reached" rather than as a selection of refusals,
+   * because the run did not happen at all and a list of five hundred files
+   * that were each individually declined says the opposite.
+   */
+  if (!deps.settings.artwork) return { rows, stopped: false, notReached: files.length }
+
+  const picker = libraryArtwork(deps)
+  let seen = 0
+  for (const file of files) {
+    if (options.stopped?.()) return { rows, stopped: true, notReached: files.length - seen }
+    seen += 1
+    const row = await oneFileInTheRun(picker, file)
+    rows.push(row)
+    options.onProgress?.(seen, files.length, row)
+  }
+  return { rows, stopped: false, notReached: 0 }
+}
+
+/** One file's turn, which never throws however it goes. */
+async function oneFileInTheRun(
+  picker: { stage: (request: LibraryArtworkRequest) => Promise<StagedArtwork | undefined> },
+  file: MediaFile
+): Promise<ArtworkRunRow> {
+  const where = { path: file.path, fileName: file.fileName }
+  try {
+    /*
+     * Asked before anything is read, and separately from the ladder's own
+     * two guards, because the answers are different sentences. `stage`
+     * declines a Matroska file and a file that already has a picture with
+     * the same silence, and somebody reading a list of four hundred rows
+     * needs to know which of the two their file was.
+     */
+    if (!isMp4Container(file.extension)) return { ...where, outcome: 'cannot-carry' }
+    if (coverArtStreams(file).length > 0) return { ...where, outcome: 'already-there' }
+    /*
+     * Always as a repair that writes, whatever this file's own mode says.
+     * Pressing the button is the instruction, exactly as pressing Save on
+     * the metadata screen is, and a file sitting in Report only is not a
+     * reason to drop it on the floor. See `applyMetadata`.
+     */
+    const staged = await picker.stage({ file, targetContainer: 'mp4', mode: 'safe-remux' })
+    if (!staged) return { ...where, outcome: 'nothing-found' }
+    return { ...where, outcome: 'given', from: staged.from, artworkPath: staged.path }
+  } catch (error) {
+    return { ...where, outcome: 'could-not-look', problem: error instanceof Error ? error.message : String(error) }
+  }
+}
+
+/** The rows that are a failure, which is only ever the one kind. */
+export function artworkRunProblems(report: ArtworkRunReport): ArtworkRunRow[] {
+  return report.rows.filter((row) => row.outcome === 'could-not-look')
+}
+
+/**
+ * What the run did, in one line, in the order the outcomes are declared.
+ *
+ * Empty outcomes are left out, so a run where every file was given a
+ * picture says that and nothing else.
+ */
+export function describeArtworkRun(report: ArtworkRunReport): string {
+  const counted = (Object.keys(ARTWORK_RUN_WORDS) as ArtworkRunOutcome[])
+    .map((outcome) => ({ outcome, count: report.rows.filter((row) => row.outcome === outcome).length }))
+    .filter((one) => one.count > 0)
+    .map((one) => `${one.count} ${ARTWORK_RUN_WORDS[one.outcome]}`)
+  if (counted.length === 0) return 'nothing was looked at'
+  return counted.join(' · ')
 }

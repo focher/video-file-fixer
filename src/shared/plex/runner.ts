@@ -114,12 +114,42 @@ export type LookupNote =
 /**
  * What became of a picture offered to a header that is already in place.
  *
- * `already-there` is its own answer and not a flavour of failure: the file
- * carries that exact image byte for byte, which is the thing that was asked
- * for. Reporting it as a failure — which is what two outcomes forced —
- * meant the one benign result wore the one hopeless heading.
+ * Four answers, because there are four and collapsing any of them put a
+ * benign result under a hopeless heading:
+ *
+ *   * `already-there` — the file carries that exact image byte for byte,
+ *     which is the thing that was asked for.
+ *   * `no-room` — the picture will not fit beside the header, and only a
+ *     rewrite of the whole film could make room. Nothing is wrong with the
+ *     file; it simply has nowhere to put a poster. This is the one answer
+ *     the run over a selection cannot work out in advance — the other three
+ *     it reports for itself, before anything is written — so it is carried
+ *     from here, which is where it is discovered.
+ *   * `not-written` — the only one that is a fault: the picture has gone,
+ *     is empty, is not an image, or the header would not take a write.
+ *
+ * `ARTWORK_ROW` is the single reading of this, and a fifth answer fails to
+ * compile there until it has been classified — the discipline `PLAN_FIELDS`
+ * enforces on the plan, for the same reason.
  */
-type ArtworkWrite = 'written' | 'already-there' | 'not-written'
+type ArtworkWrite = 'written' | 'already-there' | 'no-room' | 'not-written'
+
+/**
+ * How each answer is reported on a repair whose whole content was a picture.
+ *
+ * Only `not-written` is `blocked`. A picture that did not fit leaves a file
+ * that plays, needs nothing and is missing only a poster, and a red "nothing
+ * can fix this" over it would be failing a repair over a picture — which is
+ * the one thing this app's artwork path is never allowed to do. The row's
+ * own sentence, and the line in the log beneath it, say what actually
+ * happened; the heading only has to stop saying something false.
+ */
+const ARTWORK_ROW: Record<ArtworkWrite, { what: string; outcome: JobOutcome }> = {
+  written: { what: 'artwork written in place — nothing copied', outcome: 'repaired' },
+  'already-there': { what: 'the file already carried this picture — nothing to write', outcome: 'already-right' },
+  'no-room': { what: 'no room beside the header for a picture; the file is unchanged', outcome: 'already-right' },
+  'not-written': { what: 'no artwork written; the file is unchanged', outcome: 'blocked' }
+}
 
 export interface EnqueueOptions {
   result: AnalysisResult
@@ -1570,7 +1600,7 @@ export class RepairRunner {
           'No artwork: there is no room for it beside the header',
           `${written.note} ${noRoomNext}`
         )
-        return 'not-written'
+        return 'no-room'
       }
       // The note says which of the remaining three it is — the file is gone,
       // it has no MP4 header, or the header would not read. None of them is
@@ -1661,30 +1691,16 @@ export class RepairRunner {
       'Nothing else about this file needs changing, so nothing is going to rewrite it, and only a rewrite could make room.'
     )
     /*
-     * Three outcomes, three rows.
+     * Four answers, four rows, read out of one table.
      *
-     * `blocked` is a red row meaning something is wrong that this app cannot
-     * fix, and it was the only thing this path could report when the picture
-     * did not go in — including when the file already carried that exact
-     * picture, which is not a fault at all. `already-right` is what the rest
-     * of the app says for "it already said so", and it is what this is.
-     *
-     * Genuinely nothing written is still `blocked`: the log says there was
-     * no room and that nothing is going to make any, and a green row over a
-     * file that did not change is the one thing that would make that line
-     * easy to miss.
+     * It was a chain of comparisons with the last branch catching whatever
+     * was left, which is how "no room" came to wear the row that means
+     * something is wrong with this file and nothing can be done. `ARTWORK_ROW`
+     * is a `Record` over the union instead, so a fifth answer cannot arrive
+     * and be swept into the fourth without the compiler saying so first.
      */
-    this.finishHeaderWrite(
-      id,
-      result.file.path,
-      written === 'written'
-        ? 'artwork written in place — nothing copied'
-        : written === 'already-there'
-          ? 'the file already carried this picture — nothing to write'
-          : 'no artwork written; the file is unchanged',
-      backupPath,
-      written === 'written' ? 'repaired' : written === 'already-there' ? 'already-right' : 'blocked'
-    )
+    const row = ARTWORK_ROW[written]
+    this.finishHeaderWrite(id, result.file.path, row.what, backupPath, row.outcome)
     return true
   }
 
