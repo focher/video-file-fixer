@@ -83,11 +83,19 @@ aspect ratio, so this yields 1600×900 for a 16:9 image. Verified: 411,082 bytes
 
 **Matching a title.** Apple has no id we hold, so `ask` searches by title. Take
 `match.title` (a film) or `match.show` (an episode). Prefer a result whose
-`title` compares case-insensitively equal; otherwise the first result of the
-right `type` (`Movie` for a film, `Show` for an episode). A film with a `year`
-should prefer a result whose `releaseDate` falls in that year — the field is
-epoch milliseconds. **No match means no candidates, never a guess:** a wrong
-poster is worse than none, and that is the rule the whole ladder is built on.
+`title` matches, under a lowercase/strip-non-alphanumeric reduction, compared
+whole. A film with a `year` prefers a result whose `releaseDate` falls in that
+year — the field is epoch milliseconds. **A result whose title does not match
+is never chosen, even when it is the only one.** Searching `1917` really does
+return `Dunkirk` and a ten-film bundle; taking the first result of the right
+`type` would write those posters into unmatched films. A wrong poster is worse
+than none, and that is the rule the whole ladder is built on. (Corrected
+2026-12-28, ruling R1 — the original text here said to fall back to the first
+result, which was wrong.)
+
+`MetadataMatch` has **no `show` field**. For a tv match `title` is the series
+title and `episodeTitle` is the episode's, so `match.title` serves both and an
+episode resolves under `/shows/{id}`. (Ruling R2.)
 
 - [ ] **Step 1: Write the failing tests** in `tests/apple-artwork.test.ts`,
       against saved replies, never the live service.
