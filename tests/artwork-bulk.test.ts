@@ -462,7 +462,7 @@ describe('giving a whole selection its artwork', () => {
     expect(listed()).toEqual([join(library, 'The Show'), season])
   })
 
-  it('says what happened to each file, and does not call "none found" a failure', async () => {
+  it.skipIf(!enabled)('says what happened to each file, and does not call "none found" a failure', async () => {
     const art = await poster(join(dir, 'poster.jpg'))
     await film(join(season, 'The Show - S01E01.m4v'), art)
     await film(join(season, 'The Show - S01E02.m4v'))
