@@ -185,3 +185,46 @@ describe('showing the artwork a file carries', () => {
     expect(image).toMatch(/height: auto/)
   })
 })
+
+describe('saying where artwork comes from', () => {
+  const settings = read('../src/renderer/src/components/SettingsPanel.tsx')
+
+  /** The prose of the artwork hint, from its label to the end of the attribute. */
+  const hint = (): string => {
+    const at = settings.indexOf('label="Artwork"')
+    expect(at, 'expected the Artwork field').toBeGreaterThan(-1)
+    const from = settings.indexOf('hint="', at)
+    return settings.slice(from, settings.indexOf('"\n', from + 6))
+  }
+
+  /** The `block-note` paragraphs of the metadata dialog that talk about artwork. */
+  const notes = (): string[] =>
+    [...metadata.matchAll(/<p className="block-note">([\s\S]*?)<\/p>/g)]
+      .map((match) => match[1].replace(/\s+/g, ' ').trim())
+      .filter((text) => /artwork|picture/i.test(text))
+
+  it('does not name one database in the metadata dialog notes', () => {
+    expect(notes()).toEqual([
+      'Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online.',
+      'This file carries no picture. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online — written into the header where the file lies, without copying the film.'
+    ])
+  })
+
+  it('does not tell anyone artwork needs a key, since Apple needs none', () => {
+    expect(hint()).toBe(
+      'hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one looked up online, which works without a key — the one above just gives it more places to look. A file that already has artwork is left alone.'
+    )
+    expect(hint()).not.toMatch(/needs the key/)
+  })
+
+  it('does not say the ladder asks one service, in the comment above setIdentified', () => {
+    const at = metadata.indexOf('setIdentified(full)')
+    const comment = metadata.slice(metadata.lastIndexOf('/*', at), at)
+    expect(comment).toContain("the artwork ladder\n     * asks for this film's poster by what it was identified as")
+    expect(comment).not.toMatch(/themoviedb/i)
+  })
+
+  it('still names TMDB where the API key is the subject', () => {
+    expect(settings.match(/themoviedb\.org/g)!.length).toBe(3)
+  })
+})

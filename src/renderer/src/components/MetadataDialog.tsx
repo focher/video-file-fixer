@@ -342,7 +342,7 @@ export default function MetadataDialog({
      *
      * Nothing writes it. It is what lets anything downstream ask the same
      * service a second question about the same film — the artwork ladder
-     * asks themoviedb.org for this film's poster — which it cannot do from
+     * asks for this film's poster by what it was identified as — which it cannot do from
      * tags alone, and cannot do by searching again, because an edit made by
      * hand is the answer to that search.
      */
@@ -441,7 +441,7 @@ export default function MetadataDialog({
                 </label>
                 <p className="block-note">
                   Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one
-                  its neighbours in this folder use, or one fetched from themoviedb.org when nobody is in.
+                  its neighbours in this folder use, or, when nobody is in, one looked up online.
                 </p>
               </>
             ) : (
@@ -456,8 +456,8 @@ export default function MetadataDialog({
                 </label>
                 <p className="block-note">
                   This file carries no picture. Ticked, it is given the one its neighbours in this folder use,
-                  or one fetched from themoviedb.org when nobody is in — written into the header where the
-                  file lies, without copying the film.
+                  or, when nobody is in, one looked up online — written into the header where the file lies,
+                  without copying the film.
                 </p>
               </>
             )}

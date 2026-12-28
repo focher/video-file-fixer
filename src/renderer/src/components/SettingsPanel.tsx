@@ -663,7 +663,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       <Field
         label="Artwork"
         inline
-        hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one fetched from themoviedb.org, which needs the key above. A file that already has artwork is left alone."
+        hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one looked up online, which works without a key — the one above just gives it more places to look. A file that already has artwork is left alone."
       >
         <input
           type="checkbox"
