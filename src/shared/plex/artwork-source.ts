@@ -9,7 +9,14 @@
  * from a database would be right in the abstract and wrong next to the eleven
  * files already in that folder, and copying from a neighbour is how a new file
  * stops looking like an intruder. Only when no neighbour carries a picture is
- * the database asked.
+ * a service asked.
+ *
+ * Which services those are is deliberately not known here. This file holds
+ * the ladder and nothing else: it is handed `ArtworkProvider`s, asks them in
+ * the order it was given them, takes the first picture any of them yields,
+ * and reports it under the name that provider gave. The implementations live
+ * in `artwork-providers.ts`, and adding one there must never mean editing
+ * this file — which is the point of the provider being injected at all.
  *
  * Nothing here throws. A share that is not mounted, a file that vanished
  * mid-scan, a range read that times out and a database that answers 500 each
@@ -23,9 +30,9 @@
  */
 
 import type { RepairHost } from '../host.js'
-import { imageRequests, imageUrl, parseImages, pickImage, type ImageCandidate } from '../metadata/artwork.js'
-import type { HttpReply, HttpRequest, MetadataMatch } from '../metadata/providers/types.js'
-import { authHeader, guessEpisode, readCredential, tmdbUrl } from '../tmdb.js'
+import { pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import type { MetadataMatch } from '../metadata/providers/types.js'
+import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
 import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
 
@@ -68,58 +75,46 @@ export interface ArtworkRequest {
   exclude?: string
 }
 
-export interface ArtworkDeps {
-  host: Pick<RepairHost, 'list' | 'stat' | 'readRange' | 'paths'>
-  settings: AppSettings
-  /** One TMDB images call, already parsed by `parseImages`. May refuse. */
-  ask: (path: string, shape: ArtworkShape) => Promise<readonly ImageCandidate[]>
-  /** The image itself. May refuse. */
+/**
+ * One place that can be asked for a picture by name.
+ *
+ * This is the whole seam. The ladder hands over a match and a shape and gets
+ * back candidates that are already fetchable — no path fragment, no size
+ * token, no template, nothing that would require the ladder to know whose
+ * service answered. Which service that was is the provider's own business,
+ * and the one thing it says about itself is its `name`, which is what the
+ * user is shown.
+ *
+ * A provider never throws: every refusal — no credential, a key the service
+ * rejected, a service that is down, a reply that is not what was expected —
+ * is an empty list, because a picture is not worth failing a repair over.
+ * The ladder wraps the call anyway, since an injected provider is somebody
+ * else's code, but a provider that leans on that is a provider with a bug.
+ *
+ * The implementations live in `artwork-providers.ts`. Nothing in this file
+ * names a database, and adding one must not make it start.
+ */
+export interface ArtworkProvider {
+  /** Completes "Took the artwork from …" — e.g. `themoviedb.org`. */
+  readonly name: string
+  /** What this service offers for this match, in this shape. May be empty. */
+  ask: (match: MetadataMatch, shape: ArtworkShape) => Promise<readonly ImageCandidate[]>
+  /** The bytes behind one candidate's URL. May refuse. */
   get: (url: string) => Promise<Uint8Array | undefined>
 }
 
-/**
- * The database half of the ladder, as `artworkFinder` wants it handed over.
- *
- * One copy, because this is not a fetch helper — it is a *policy*, and the
- * policy is that nothing here is ever worth failing a repair over. No
- * credential, a key the service rejected, a service that is down, bytes that
- * arrived empty: every one of them is "no picture", and both halves of the
- * app have to answer them the same way. Two copies of that would agree today
- * and disagree the first time either was edited.
- *
- * The address comes from `tmdbUrl`, so the one decision about where a key
- * goes and where a token goes is made in the one place that already makes it.
- */
-export function tmdbImages(
-  settings: AppSettings,
-  fetch: (request: HttpRequest) => Promise<HttpReply>
-): Pick<ArtworkDeps, 'ask' | 'get'> {
-  return {
-    async ask(path, shape) {
-      const credential = readCredential(settings.tmdbCredential)
-      if (!credential) return []
-      const header = authHeader(credential)
-      try {
-        const reply = await fetch({
-          url: tmdbUrl(path, credential),
-          headers: header ? { Authorization: header } : undefined
-        })
-        if (reply.status >= 400) return []
-        return parseImages(reply.text ?? '', shape)
-      } catch {
-        return []
-      }
-    },
-    async get(url) {
-      try {
-        const reply = await fetch({ url, binary: true })
-        if (reply.status >= 400) return undefined
-        return reply.bytes && reply.bytes.length > 0 ? reply.bytes : undefined
-      } catch {
-        return undefined
-      }
-    }
-  }
+export interface ArtworkDeps {
+  host: Pick<RepairHost, 'list' | 'stat' | 'readRange' | 'paths'>
+  settings: AppSettings
+  /**
+   * The services to ask, in order, once the files next door have nothing.
+   *
+   * In the app this is `artworkProviders()` and it holds exactly one entry.
+   * A list rather than a single provider because §2 of the lookup spec is a
+   * ladder of them, and because the order they are asked in is a decision
+   * the caller makes, not one this file should be edited to express.
+   */
+  providers: readonly ArtworkProvider[]
 }
 
 /** `from` completes "Took the artwork from …". */
@@ -296,20 +291,38 @@ export function artworkFinder(deps: ArtworkDeps): {
     return scan
   }
 
-  async function fetched(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
-    if (!request.match) return undefined
-    const shape = settings.artworkShape
+  /**
+   * Ask one service. Everything it could get wrong is "no picture".
+   *
+   * The `try` is around the whole of it, provider call and byte sniff alike,
+   * for the reason the file header gives: no failure in here is ever worth
+   * failing a repair over, and a caller cannot be trusted to remember that.
+   */
+  async function fromProvider(
+    provider: ArtworkProvider,
+    match: MetadataMatch,
+    shape: ArtworkShape
+  ): Promise<ArtworkAnswer | undefined> {
     try {
-      const [path] = imageRequests(request.match, shape)
-      if (!path) return undefined
-      const candidate = pickImage(await deps.ask(path, shape), shape)
+      const candidate = pickImage(await provider.ask(match, shape), shape)
       if (!candidate) return undefined
-      const bytes = await deps.get(imageUrl(candidate, shape))
+      const bytes = await provider.get(candidate.url)
       const artwork = bytes ? sniffArtwork(bytes) : undefined
-      return artwork ? { artwork, from: 'themoviedb.org' } : undefined
+      return artwork ? { artwork, from: provider.name } : undefined
     } catch {
       return undefined
     }
+  }
+
+  async function fetched(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+    const { match } = request
+    if (!match) return undefined
+    const shape = settings.artworkShape
+    for (const provider of deps.providers) {
+      const found = await fromProvider(provider, match, shape)
+      if (found) return found
+    }
+    return undefined
   }
 
   return {

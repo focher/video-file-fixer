@@ -29,7 +29,8 @@ import type { MetadataMatch } from '../metadata/providers/types.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
 import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, Job, MediaFile, MetadataEdit, RepairMode } from '../types.js'
-import { artworkFinder, tmdbImages } from './artwork-source.js'
+import { artworkProviders } from './artwork-providers.js'
+import { artworkFinder } from './artwork-source.js'
 import { bareNumber, tagsOf } from './metadata.js'
 import { looksLikeEpisode } from './naming.js'
 import { coverArtStreams } from './tracks.js'
@@ -139,7 +140,7 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
    * Its cache is the whole economy of the feature: a folder of forty films in
    * one series reads one sibling between them rather than forty.
    */
-  const finder = artworkFinder({ host, settings, ...tmdbImages(settings, deps.fetch) })
+  const finder = artworkFinder({ host, settings, providers: artworkProviders(settings, deps.fetch) })
 
   return {
     async stage(request) {

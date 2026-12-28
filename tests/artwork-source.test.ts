@@ -7,9 +7,10 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { artworkFinder, type ArtworkRequest } from '@shared/plex/artwork-source.js'
+import { artworkFinder, type ArtworkProvider, type ArtworkRequest } from '@shared/plex/artwork-source.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import type { HostEntry } from '@shared/host.js'
+import type { ArtworkShape } from '@shared/types.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 
 const JPEG = (tag: number): Uint8Array => new Uint8Array([0xff, 0xd8, 0xff, 0xe0, tag, tag, tag, tag])
@@ -115,8 +116,14 @@ function makeHost(): typeof host {
 }
 let seen: Set<string>
 
-function make() {
-  return artworkFinder({ host, settings, ask: ask as never, get: get as never })
+/**
+ * The finder with one fake service behind it, standing where themoviedb.org
+ * stands in the app. The ladder is handed providers and not a transport, so
+ * the fake has to carry its own name and offer candidates that already know
+ * their URL — which is the seam this file exercises from the ladder's side.
+ */
+function make(providers: readonly ArtworkProvider[] = [{ name: 'themoviedb.org', ask: ask as never, get: get as never }]) {
+  return artworkFinder({ host, settings, providers })
 }
 
 function episodeRequest(
@@ -153,9 +160,12 @@ beforeEach(() => {
   asked = []
   settings = { ...DEFAULT_SETTINGS, artwork: true, artworkShape: 'poster' }
   host = makeHost()
-  ask = vi.fn(async (path: string) => {
-    asked.push(path)
-    return [{ filePath: '/x.jpg', aspectRatio: 0.667 }]
+  // A real provider reads the match to work out what to request, so the fake
+  // does too: that is what keeps "a match that throws while being read" a
+  // failure the ladder has to survive rather than one nothing ever triggers.
+  ask = vi.fn(async (match: MetadataMatch, shape: ArtworkShape) => {
+    asked.push(`${match.kind}/${String(match.tmdbId)}:${shape}`)
+    return [{ url: 'https://pictures.example/x.jpg', aspectRatio: 0.667 }]
   })
   get = vi.fn(async () => JPEG(9))
   finder = make()
@@ -376,7 +386,7 @@ describe('when the next-door rung has nothing', () => {
   it('comes back empty when the fetch itself refuses', async () => {
     ask.mockRejectedValue(new Error('500'))
     await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
-    ask.mockResolvedValue([{ filePath: '/x.jpg', aspectRatio: 0.667 }])
+    ask.mockResolvedValue([{ url: 'https://pictures.example/x.jpg', aspectRatio: 0.667 }])
     get.mockRejectedValue(new Error('500'))
     await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
   })
@@ -395,7 +405,10 @@ describe('when the next-door rung has nothing', () => {
     settings = { ...settings, artworkShape: 'wide' }
     finder = make()
     await finder.find(filmRequest('Heathers (1989)', { ...match, kind: 'movie', tmdbId: 5 }))
-    expect(ask).toHaveBeenCalledWith('movie/5/images', 'wide')
+    // The provider is handed the match and the shape; which address that
+    // becomes is its own business, and `imageRequests` is what says so.
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ kind: 'movie', tmdbId: 5 }), 'wide')
+    expect(asked).toEqual(['movie/5:wide'])
   })
 })
 
@@ -407,5 +420,124 @@ describe('with artwork turned off', () => {
     expect(await finder.find(episodeRequest({ season: 1, match }))).toBeUndefined()
     expect(listed).toEqual([])
     expect(ask).not.toHaveBeenCalled()
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The seam: a second service, added without touching the ladder
+ * ------------------------------------------------------------------ */
+
+/*
+ * The whole point of handing the finder providers rather than a transport.
+ * Everything below registers a service `artwork-source.ts` has never heard
+ * of — no path vocabulary of ours, no URL shape of ours, a name of its own —
+ * and the ladder consults it, ranks what it offers by the shape setting, and
+ * reports it by its own name. Nothing in `artwork-source.ts` knows it exists.
+ *
+ * If this file ever has to be edited to add a source, the seam has gone.
+ */
+describe('a second service registered beside the first', () => {
+  const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'Andor', tmdbId: 83867, pathMatch: false }
+  const theirs = JPEG(7)
+
+  /** A service with its own name, its own addresses and its own pictures. */
+  function fake(name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
+    return {
+      name,
+      ask: async () => Object.keys(pictures).map((url) => ({ url, aspectRatio: shape })),
+      get: async (url) => pictures[url]
+    }
+  }
+
+  it('is consulted, and answers in its own name', async () => {
+    finder = make([fake('tv.apple.com', { 'https://is1-ssl.mzstatic.example/800x450.jpg': theirs })])
+    const found = await finder.find(episodeRequest({ season: 1, match }))
+    expect(found?.artwork.bytes).toEqual(theirs)
+    expect(found?.from).toBe('tv.apple.com')
+  })
+
+  it('is asked only after the one before it has nothing', async () => {
+    const second = fake('second.example', { 'https://second.example/p.jpg': theirs })
+    const order: string[] = []
+    const first: ArtworkProvider = {
+      name: 'first.example',
+      ask: async () => {
+        order.push('first')
+        return []
+      },
+      get: async () => undefined
+    }
+    finder = make([
+      first,
+      {
+        ...second,
+        ask: async (...args) => {
+          order.push('second')
+          return second.ask(...args)
+        }
+      }
+    ])
+    const found = await finder.find(episodeRequest({ season: 1, match }))
+    expect(order).toEqual(['first', 'second'])
+    expect(found?.from).toBe('second.example')
+  })
+
+  it('never reaches the second when the first answers', async () => {
+    const second = vi.fn(async () => [])
+    finder = make([
+      fake('first.example', { 'https://first.example/p.jpg': theirs }),
+      { name: 'second.example', ask: second as never, get: async () => undefined }
+    ])
+    expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('first.example')
+    expect(second).not.toHaveBeenCalled()
+  })
+
+  it('lets the next one answer when one of them throws', async () => {
+    const broken: ArtworkProvider = {
+      name: 'broken.example',
+      ask: () => {
+        throw new Error('a provider is somebody else’s code')
+      },
+      get: async () => undefined
+    }
+    finder = make([broken, fake('second.example', { 'https://second.example/p.jpg': theirs })])
+    const found = await finder.find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('second.example')
+  })
+
+  it('moves on when what one of them served is not a picture', async () => {
+    const notAPicture = fake('first.example', { 'https://first.example/p.jpg': new Uint8Array([1, 2, 3, 4]) })
+    finder = make([notAPicture, fake('second.example', { 'https://second.example/p.jpg': theirs })])
+    expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('second.example')
+  })
+
+  it('ranks its candidates by the shape setting, in its own URL vocabulary', async () => {
+    const wide = 'https://is1-ssl.mzstatic.example/posterArt/1600x900.jpg'
+    const tall = 'https://is1-ssl.mzstatic.example/contentImageTall/800x1200.jpg'
+    const serve: ArtworkProvider = {
+      name: 'tv.apple.com',
+      ask: async () => [
+        { url: wide, aspectRatio: 16 / 9 },
+        { url: tall, aspectRatio: 0.46 }
+      ],
+      get: async (url) => (url === tall ? JPEG(1) : JPEG(2))
+    }
+    settings = { ...settings, artworkShape: 'poster' }
+    expect((await make([serve]).find(episodeRequest({ season: 1, match })))?.artwork.bytes).toEqual(JPEG(1))
+    settings = { ...settings, artworkShape: 'wide' }
+    expect((await make([serve]).find(episodeRequest({ season: 1, match })))?.artwork.bytes).toEqual(JPEG(2))
+  })
+
+  it('still asks nobody at all with the setting off', async () => {
+    settings = { ...settings, artwork: false }
+    const theirAsk = vi.fn(async () => [])
+    finder = make([{ name: 'tv.apple.com', ask: theirAsk as never, get: async () => undefined }])
+    expect(await finder.find(episodeRequest({ season: 1, match }))).toBeUndefined()
+    expect(theirAsk).not.toHaveBeenCalled()
+  })
+
+  it('comes back empty when there is nobody to ask', async () => {
+    finder = make([])
+    await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
   })
 })

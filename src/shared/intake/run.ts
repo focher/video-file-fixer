@@ -40,7 +40,8 @@ import { tagsFor, isEpisodeMatch, MEDIA_KIND } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
 import { guessEpisode, guessTitle } from '../tmdb.js'
 import { bareNumber, hdVideoFor } from '../plex/metadata.js'
-import { artworkFinder, tmdbImages, type ArtworkAnswer, type ArtworkRequest } from '../plex/artwork-source.js'
+import { artworkProviders } from '../plex/artwork-providers.js'
+import { artworkFinder, type ArtworkAnswer, type ArtworkRequest } from '../plex/artwork-source.js'
 import { readArtwork, writeArtwork } from '../plex/itunes-atoms.js'
 import {
   SERVICE_NAME,
@@ -652,18 +653,18 @@ export class IntakeRun {
   private readonly pendingArtwork = new Map<string, ArtworkAnswer>()
 
   /**
-   * The finder, with the database half taken from `tmdbImages`.
+   * The finder, with the database half taken from `artworkProviders`.
    *
-   * Asking themoviedb.org for a picture is one policy — which credential,
-   * which address, and the rule that every refusal is "no picture" rather
-   * than an error — and the Library asks in exactly the same way. It is
-   * written once, where the ladder is defined, so the two cannot drift.
+   * Which services are asked for a picture, in which order, and the rule
+   * that every refusal is "no picture" rather than an error, is one policy
+   * — and the Library asks in exactly the same way. It is written once, in
+   * `artwork-providers.ts`, so the two cannot drift.
    */
   private finder(): ReturnType<typeof artworkFinder> {
     this.artwork ??= artworkFinder({
       host: this.deps.host,
       settings: this.deps.settings,
-      ...tmdbImages(this.deps.settings, this.deps.fetch)
+      providers: artworkProviders(this.deps.settings, this.deps.fetch)
     })
     return this.artwork
   }

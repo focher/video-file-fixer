@@ -88,6 +88,7 @@ describe('showing the artwork a file carries', () => {
     // behind a click on a row.
     expect(call).not.toContain('artworkFinder')
     expect(call).not.toContain('tmdbImages')
+    expect(call).not.toContain('artworkProviders')
     expect(call).not.toContain('host.list')
   })
 

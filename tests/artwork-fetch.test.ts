@@ -4,10 +4,16 @@
  * The numbers here were measured against TMDB on 21 December 2026: posters are
  * 2:3 (0.667), backdrops are 16:9 (1.778), nothing is square, and a season's
  * image list carries posters only. Pure functions — no network.
+ *
+ * `pickImage` is source-neutral and lives in `metadata/artwork.ts`; the TMDB
+ * vocabulary around it lives in `metadata/tmdb-artwork.ts`. A candidate now
+ * carries the URL it is fetched from rather than a TMDB path fragment, which
+ * is what lets a second source offer candidates to the same chooser.
  */
 
 import { describe, expect, it } from 'vitest'
-import { imageRequests, imageUrl, parseImages, pickImage } from '@shared/metadata/artwork.js'
+import { pickImage } from '@shared/metadata/artwork.js'
+import { imageRequests, imageUrl, parseImages } from '@shared/metadata/tmdb-artwork.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 
 function movie(tmdbId: number): MetadataMatch {
@@ -49,21 +55,21 @@ describe('imageRequests', () => {
 
 describe('pickImage', () => {
   const pool = [
-    { filePath: '/a.jpg', aspectRatio: 1.778 },
-    { filePath: '/b.jpg', aspectRatio: 0.667 }
+    { url: '/a.jpg', aspectRatio: 1.778 },
+    { url: '/b.jpg', aspectRatio: 0.667 }
   ]
 
   it('prefers 2:3 for poster and 16:9 for wide', () => {
-    expect(pickImage(pool, 'poster')?.filePath).toBe('/b.jpg')
-    expect(pickImage(pool, 'wide')?.filePath).toBe('/a.jpg')
+    expect(pickImage(pool, 'poster')?.url).toBe('/b.jpg')
+    expect(pickImage(pool, 'wide')?.url).toBe('/a.jpg')
   })
 
-  it('keeps TMDB’s own order when two are equally close', () => {
+  it('keeps the offering service’s own order when two are equally close', () => {
     const tied = [
-      { filePath: '/first.jpg', aspectRatio: 0.667 },
-      { filePath: '/second.jpg', aspectRatio: 0.667 }
+      { url: '/first.jpg', aspectRatio: 0.667 },
+      { url: '/second.jpg', aspectRatio: 0.667 }
     ]
-    expect(pickImage(tied, 'poster')?.filePath).toBe('/first.jpg')
+    expect(pickImage(tied, 'poster')?.url).toBe('/first.jpg')
   })
 
   it('returns nothing from an empty pool', () => {
@@ -73,8 +79,8 @@ describe('pickImage', () => {
 
 describe('imageUrl', () => {
   it('fetches a sized variant, never the original', () => {
-    expect(imageUrl({ filePath: '/x.jpg', aspectRatio: 0.667 }, 'poster')).toBe('https://image.tmdb.org/t/p/w780/x.jpg')
-    expect(imageUrl({ filePath: '/x.jpg', aspectRatio: 1.778 }, 'wide')).toBe('https://image.tmdb.org/t/p/w1280/x.jpg')
+    expect(imageUrl('/x.jpg', 'poster')).toBe('https://image.tmdb.org/t/p/w780/x.jpg')
+    expect(imageUrl('/x.jpg', 'wide')).toBe('https://image.tmdb.org/t/p/w1280/x.jpg')
   })
 })
 
@@ -84,8 +90,12 @@ describe('parseImages', () => {
       posters: [{ file_path: '/p.jpg', aspect_ratio: 0.667 }],
       backdrops: [{ file_path: '/b.jpg', aspect_ratio: 1.778 }]
     })
-    expect(parseImages(reply, 'poster')).toEqual([{ filePath: '/p.jpg', aspectRatio: 0.667 }])
-    expect(parseImages(reply, 'wide')).toEqual([{ filePath: '/b.jpg', aspectRatio: 1.778 }])
+    expect(parseImages(reply, 'poster')).toEqual([
+      { url: 'https://image.tmdb.org/t/p/w780/p.jpg', aspectRatio: 0.667 }
+    ])
+    expect(parseImages(reply, 'wide')).toEqual([
+      { url: 'https://image.tmdb.org/t/p/w1280/b.jpg', aspectRatio: 1.778 }
+    ])
   })
 
   it('reads nothing out of a reply that is not what it expected', () => {
@@ -99,6 +109,8 @@ describe('parseImages', () => {
     const reply = JSON.stringify({
       posters: [{ file_path: '/ok.jpg', aspect_ratio: 0.667 }, { aspect_ratio: 0.667 }, { file_path: '/x.jpg' }, null]
     })
-    expect(parseImages(reply, 'poster')).toEqual([{ filePath: '/ok.jpg', aspectRatio: 0.667 }])
+    expect(parseImages(reply, 'poster')).toEqual([
+      { url: 'https://image.tmdb.org/t/p/w780/ok.jpg', aspectRatio: 0.667 }
+    ])
   })
 })
