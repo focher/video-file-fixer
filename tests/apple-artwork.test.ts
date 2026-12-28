@@ -266,6 +266,55 @@ describe('tv.apple.com as a provider', () => {
     expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
   })
 
+  it('does not cache a failure, so an outage costs a retry and not a season', async () => {
+    // "There is no such film" is a fact about the film. A 500 is a fact about
+    // the afternoon, and file 4 of a season must not inherit it from file 3.
+    let attempt = 0
+    const net = transport((request) => {
+      if (request.url.includes('/configurations')) return { status: 200, text: CONFIGURATION }
+      if (request.url.includes('/search')) {
+        attempt += 1
+        if (attempt === 1) return { status: 500 }
+        if (attempt === 2) return Promise.reject(new Error('connection reset'))
+        if (attempt === 3) return { status: 200, text: '<html>Service Unavailable</html>' }
+        return { status: 200, text: SEARCH }
+      }
+      return { status: 200, text: DETAILS }
+    })
+    const apple = appleImages(net.fetch)
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'wide')).toHaveLength(2)
+    // And once it has answered, it is not asked a fifth time.
+    expect(await apple.ask(film, 'poster')).toHaveLength(2)
+    expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(4)
+  })
+
+  it('does not cache a details call that never landed', async () => {
+    // The search found the film; the second leg is what broke. Nothing about
+    // that says Apple has no picture, so it is asked again.
+    let attempt = 0
+    const net = transport((request) => {
+      if (request.url.includes('/configurations')) return { status: 200, text: CONFIGURATION }
+      if (request.url.includes('/search')) return { status: 200, text: SEARCH }
+      attempt += 1
+      return attempt === 1 ? { status: 503 } : { status: 200, text: DETAILS }
+    })
+    const apple = appleImages(net.fetch)
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'wide')).toHaveLength(2)
+    expect(net.urls().filter((url) => url.includes('/movies/'))).toHaveLength(2)
+  })
+
+  it('keeps an answer that landed and simply had no pictures in it', async () => {
+    const net = service({ details: { status: 200, text: detailsReply({}) } })
+    const apple = appleImages(net.fetch)
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'poster')).toEqual([])
+    expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
+  })
+
   it('takes posterArt for wide and contentImageTall for poster', async () => {
     const apple = appleImages(service().fetch)
 

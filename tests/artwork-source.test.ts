@@ -300,6 +300,56 @@ describe('a flat library holding every series at once', () => {
     expect(found?.artwork.bytes).toEqual(landman)
   })
 
+  it('reads a name that is not written in Latin letters', async () => {
+    /*
+     * The rung used to reduce a name by keeping `[a-z0-9]` and discarding
+     * everything else, which empties a Cyrillic title entirely — both sides
+     * of the comparison became '', the emptiness guard refused the pair, and
+     * the neighbour rung was silently dead for every such series. This
+     * library holds `Со мною вот что происходит (1981)`.
+     */
+    files.clear()
+    put(`${FLAT}/Со мною вот что происходит S1E1.m4v`, mp4With(landman))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'Со.мною.вот.что.происходит.S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'Со мною вот что происходит'
+    })
+    expect(found?.artwork.bytes).toEqual(landman)
+  })
+
+  it('still refuses a different show written in the same script', async () => {
+    // Folding accents and keeping other scripts must not become "anything
+    // non-Latin matches anything else non-Latin".
+    files.clear()
+    put(`${FLAT}/Москва слезам не верит S1E1.m4v`, mp4With(andor))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'Со мною вот что происходит S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'Со мною вот что происходит'
+    })
+    expect(found?.artwork.bytes, 'a different series is a different series').toBeUndefined()
+  })
+
+  it('folds an accent rather than dropping the letter', async () => {
+    // `Amelie` against `Amélie` is the commonest spelling difference there
+    // is, and deleting the accented letter makes it unmatchable.
+    files.clear()
+    put(`${FLAT}/Amélie S1E1.m4v`, mp4With(landman))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'Amelie S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'Amelie'
+    })
+    expect(found?.artwork.bytes).toEqual(landman)
+  })
+
   it('does not let a longer name answer for a shorter one', async () => {
     files.clear()
     put(`${FLAT}/The Office UK S2E1.m4v`, mp4With(andor))

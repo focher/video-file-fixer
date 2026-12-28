@@ -33,8 +33,18 @@ import { asArray, asNumber, asRecord, asText, type HttpReply, type HttpRequest }
 import type { ArtworkShape } from '../types.js'
 import type { ImageCandidate } from './artwork.js'
 import type { MetadataKind } from './providers/types.js'
+import { bareTitle } from './titles.js'
 
 type Fetch = (request: HttpRequest) => Promise<HttpReply>
+
+/**
+ * What one title lookup settled on, and whether it settled at all.
+ *
+ * `answered: true` with no `images` is Apple saying it has nothing for this
+ * title, which is a fact about the title and keeps. `answered: false` is
+ * Apple saying nothing, which is a fact about the afternoon and does not.
+ */
+type Lookup = { answered: true; images?: Record<string, unknown> } | { answered: false }
 
 const API = 'https://uts-api.itunes.apple.com/uts/v3'
 
@@ -63,37 +73,6 @@ const BOX = '1600x1600.jpg'
 const WANTED: Record<ArtworkShape, readonly string[]> = {
   wide: ['posterArt', 'contentImageTall'],
   poster: ['contentImageTall', 'posterArt']
-}
-
-/**
- * A title reduced to what two spellings of it have in common.
- *
- * Case, apostrophes, dots and spacing differ freely between what a database
- * holds and what Apple prints — "Marvel's Daredevil" against
- * "Marvels.Daredevil" — and none of that means a different programme. What is
- * left is compared whole, never as a prefix, so `1917 - The Real Story` can
- * never answer for `1917`.
- *
- * Accents are *folded* and not dropped. `artwork-source.ts`'s `sameShow` does
- * the same job by keeping `[a-z0-9]`, which deletes an accented letter rather
- * than reducing it: `Amélie` becomes `amlie` and can then never match a file
- * tagged `Amelie`, which is the one spelling difference most likely to turn
- * up. Worse, it empties any title written in a non-Latin script — this
- * library holds `Со мною вот что происходит (1981)` — turning "no confident
- * match" into "nothing to compare". So the decomposition is split off with
- * NFKD and the combining marks removed, and what survives is every letter and
- * digit in any script rather than the twenty-six.
- *
- * A ligature (`Æ`) and a stroked letter (`đ`) do not decompose and so still
- * fail to match their unaccented spelling. That fails the safe way: no
- * candidates, and TMDB answers instead.
- */
-function bare(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .replace(/[^\p{Letter}\p{Number}]+/gu, '')
 }
 
 /**
@@ -159,13 +138,13 @@ function chosenResult(
   kind: MetadataKind,
   year: string | undefined
 ): string | undefined {
-  const wanted = bare(title)
+  const wanted = bareTitle(title)
   if (wanted === '') return undefined
   // Apple's own words for the two things it lists, and the two resources
   // they are read from. A `MovieBundle` is neither.
   const type = kind === 'movie' ? 'Movie' : 'Show'
   const named = results.filter(
-    (result) => asText(result.type) === type && bare(asText(result.title) ?? '') === wanted
+    (result) => asText(result.type) === type && bareTitle(asText(result.title) ?? '') === wanted
   )
   const inYear = year ? named.find((result) => releaseYear(result.releaseDate) === year) : undefined
   return asText((inYear ?? named[0])?.id)
@@ -226,32 +205,45 @@ function candidates(images: Record<string, unknown> | undefined, shape: ArtworkS
  * tagging that season would put twenty requests to an unauthenticated service
  * with no published rate limit, nineteen of them asking a question already
  * answered. The neighbour rung caches its folder scan for exactly this reason.
+ *
+ * Neither holds on to a failure. What Apple refused to answer this minute it
+ * may answer the next, and a cache that cannot tell "there is no such film"
+ * from "nobody picked up" turns one bad request into a season with no
+ * artwork.
  */
 export function appleImages(fetch: Fetch): ArtworkProvider {
   let handshake: Promise<string | undefined> | undefined
 
   /*
-   * What Apple holds for one title, keyed by everything that decides it.
+   * What Apple turned out to hold for one title, keyed by everything that
+   * decides it.
    *
    * The promise is cached, not the result, so eight episodes asked about at
    * once share one lookup rather than racing eight. Shape is deliberately not
    * in the key: the images map holds every shape at once, so a file wanting a
    * poster and a file wanting a wide image are one question.
    *
-   * An empty answer is cached too, the way the neighbour scan caches a folder
-   * with nothing in it: a show Apple has never heard of must not be searched
-   * for once per episode. The cost is that a lookup lost to a passing 500 is
-   * lost for the rest of the run, which is the right way round — the whole
-   * point of this cache is to be gentle with a service nobody is paying for.
+   * `answered: true` with no images is kept, the way the neighbour scan keeps
+   * a folder it found nothing in: a show Apple has never heard of must not be
+   * searched for once per episode. `answered: false` is not kept. A 500, a
+   * dropped connection or an HTML error page is not Apple saying no, it is
+   * Apple not saying anything, and an outage should cost one retry per file
+   * rather than the artwork of a whole season.
    */
-  const lookups = new Map<string, Promise<Record<string, unknown> | undefined>>()
+  const lookups = new Map<string, Promise<Lookup>>()
 
-  /** The JSON behind a URL, or nothing. Never throws for a reply it dislikes. */
-  async function read(url: string): Promise<unknown> {
+  /**
+   * What Apple said, or nothing at all when it could not be got to say it.
+   *
+   * The distinction the cache turns on, so it is drawn here where the reply
+   * is: a refusal, a break and a body that is not JSON are all "no answer",
+   * and only a reply that parsed is an answer — even if what it says is no.
+   */
+  async function read(url: string): Promise<{ body: unknown } | undefined> {
     const reply = await fetch({ url })
     if (reply.status >= 400) return undefined
     try {
-      return JSON.parse(reply.text ?? '') as unknown
+      return { body: JSON.parse(reply.text ?? '') as unknown }
     } catch {
       return undefined
     }
@@ -263,25 +255,30 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
     // which would leave a rejected promise cached here for good. Nothing in
     // `requiredParams` throws today; this file's one promise is that nothing
     // ever will, and a trap this cheap to close is not worth leaving open.
-    const pending = (handshake ??= read(CONFIGURATION).then(requiredParams).catch(() => undefined))
+    const pending = (handshake ??= read(CONFIGURATION)
+      .then((answer) => requiredParams(answer?.body))
+      .catch(() => undefined))
     const found = await pending
     if (found === undefined) handshake = undefined
     return found
   }
 
   /** Search for a title, then read its images. One round trip pair, once. */
-  async function images(
+  async function lookUp(
     query: string,
     title: string,
     kind: MetadataKind,
     year: string | undefined
-  ): Promise<Record<string, unknown> | undefined> {
+  ): Promise<Lookup> {
     const found = await read(`${API}/search?${query}&searchTerm=${encodeURIComponent(title)}`)
-    const id = chosenResult(searchResults(found), title, kind, year)
-    if (id === undefined) return undefined
+    if (!found) return { answered: false }
+    const id = chosenResult(searchResults(found.body), title, kind, year)
+    // Apple answered and holds no such title. That is an answer, and it keeps.
+    if (id === undefined) return { answered: true }
     const resource = kind === 'movie' ? 'movies' : 'shows'
     const details = await read(`${API}/${resource}/${encodeURIComponent(id)}?${query}`)
-    return asRecord(asRecord(asRecord(asRecord(details)?.data)?.content)?.images)
+    if (!details) return { answered: false }
+    return { answered: true, images: asRecord(asRecord(asRecord(asRecord(details.body)?.data)?.content)?.images) }
   }
 
   return {
@@ -299,13 +296,16 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
         // series of the same name are two answers, and so are two series of
         // the same name from different years. A tv match carries a year —
         // Sonarr sets it, TMDB passes it through.
-        const key = `${match.kind}\u0000${bare(title)}\u0000${match.year ?? ''}`
+        const key = `${match.kind}\u0000${bareTitle(title)}\u0000${match.year ?? ''}`
         let lookup = lookups.get(key)
         if (!lookup) {
-          lookup = images(query, title, match.kind, match.year).catch(() => undefined)
+          lookup = lookUp(query, title, match.kind, match.year).catch(() => ({ answered: false }) as Lookup)
           lookups.set(key, lookup)
         }
-        return candidates(await lookup, shape)
+        const settled = await lookup
+        // A trip that never reached Apple is not an answer to keep.
+        if (!settled.answered) lookups.delete(key)
+        return candidates(settled.answered ? settled.images : undefined, shape)
       } catch {
         return []
       }

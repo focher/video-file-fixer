@@ -31,6 +31,7 @@
 
 import type { RepairHost } from '../host.js'
 import { pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import { sameTitle } from '../metadata/titles.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
@@ -136,22 +137,6 @@ const DEPTH = 3
 /** The containers `readArtwork` can parse. Anything else costs no read at all. */
 const READABLE = new Set(['.m4v', '.mp4', '.mov'])
 
-/**
- * Two names for the same series, allowing for how people write them.
- *
- * Case, punctuation and spacing differ freely between a file's name and the
- * `show` tag a database wrote — "Marvel's Daredevil" against
- * "Marvels.Daredevil" — and none of that difference means a different show.
- * What is left after stripping it is compared whole: a prefix match would
- * let `The Office` answer for `The Office UK`, which is exactly the mistake
- * being closed.
- */
-function sameShow(a: string, b: string): boolean {
-  const bare = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '')
-  const left = bare(a)
-  return left.length > 0 && left === bare(b)
-}
-
 /** Plex's edition forms: `Film (1989) {edition-Extended}` and `Film (1989) - Extended`. */
 function sameFilm(fileStem: string, stem: string): boolean {
   if (fileStem === stem) return true
@@ -243,7 +228,10 @@ export function artworkFinder(deps: ArtworkDeps): {
       if (!guessed) continue
       // Under a flat library the folder says nothing about whose episode
       // this is, and the name is the only thing that does.
-      if (request.show && !sameShow(guessed.show, request.show)) continue
+      // Compared whole, never as a prefix: `The Office UK` must not answer
+      // for `The Office`. `sameTitle` is shared with the Apple provider,
+      // which asks the same question of a search result.
+      if (request.show && !sameTitle(guessed.show, request.show)) continue
       candidates.push({ path, season: guessed.season })
     }
     // Same season first, then the nearest seasons; the name keeps it repeatable.
