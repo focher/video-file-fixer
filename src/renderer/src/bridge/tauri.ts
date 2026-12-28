@@ -32,6 +32,8 @@ import { runScan, type KnownFile } from '@shared/plex/scan.js'
 import { loadLibrary } from '../library.js'
 import { RepairRunner, type CopyBackReport, type LookupNote } from '@shared/plex/runner.js'
 import { kindOf, lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
+import { libraryArtwork, posterStore } from '@shared/plex/library-artwork.js'
+import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
@@ -184,6 +186,19 @@ const intakeUpdate = emitter<IntakeItem[]>()
 const activeScans = new Map<string, AbortController>()
 
 /**
+ * Pictures written out for queued repairs, which outlive the batch that
+ * staged them.
+ *
+ * A repair sits in the queue for as long as the queue is long, so the file
+ * its poster was written to cannot be removed when the batch that queued it
+ * finishes adding. It is removed when the repair itself ends — and every way
+ * one can end, including being cancelled before it starts, arrives here as a
+ * job update, which is why this is wired to the same emitter the window
+ * listens on rather than to the end of anything.
+ */
+const stagedPosters = posterStore()
+
+/**
  * The repair runner, built once and kept.
  *
  * Its binaries, concurrency and host can all change between repairs — they are
@@ -210,6 +225,10 @@ async function ensureRunner(): Promise<RepairRunner> {
       ready.settings.concurrency,
       (job) => {
         jobUpdate.emit(job)
+        // A repair that has ended — however it ended — is the end of its
+        // poster's usefulness, and leaving it would leave a hidden picture
+        // beside every film this app ever repaired.
+        stagedPosters.noteJob(job)
         // A finished repair may have made a backup, and is a natural moment to
         // let go of ones that have expired.
         if (job.state === 'done') {
@@ -1543,6 +1562,18 @@ function buildApi() {
           // place, and re-deriving it per file would let a settings change
           // land halfway through a batch.
           const settings = withOutput(ready.settings, output)
+          /*
+           * One finder for the batch, for the one reason it is worth having:
+           * its cache. A folder of forty films in one series reads one
+           * sibling between them rather than forty, and a season with
+           * nothing in it is walked once.
+           */
+          const posters = libraryArtwork({
+            host: ready.host,
+            settings,
+            fetch: (request: HttpRequest) => fetchThroughRust(request),
+            store: stagedPosters
+          })
 
           const jobs: Job[] = []
           const refused: string[] = []
@@ -1604,6 +1635,10 @@ function buildApi() {
               // What the plan was built with, kept so a repair that may not
               // re-encode can build it again without the re-encode.
               let planEdits = request.edits
+              // Kept whole, not for the tags — those are already in
+              // `planEdits` — but because the artwork ladder's second rung
+              // asks the same service a second question about the same thing.
+              let identified: MetadataMatch | undefined
               if (analysed.plan.lookup && !request.edits) {
                 const kind = kindOf(probed)
                 if (!anythingAskable(settings, kind)) {
@@ -1623,6 +1658,7 @@ function buildApi() {
                   if (wasFound(outcome)) {
                     lookupNote = { found: true, label: outcome.label, why: outcome.why, asked: probed.fileName }
                     planEdits = { tags: outcome.tags }
+                    identified = outcome.match
                     analysed = analyzeFile(probed, settings, planEdits, environment.capabilities)
                   } else {
                     lookupNote = { found: false, problem: outcome.problem, asked: outcome.asked }
@@ -1631,17 +1667,52 @@ function buildApi() {
               }
 
               if (batch.cancelled) break
-              jobs.push(
-                active.enqueue({
+
+              /*
+               * The picture, after the lookup and before the queue.
+               *
+               * Here because this is the one moment both halves of the
+               * ladder have what they need: the file's own folder, which the
+               * neighbour rung walks, and the match the lookup just settled,
+               * which the database rung asks about. It is written to a file
+               * beside the film and handed over as a path, exactly as a
+               * retimed subtitle is — and it is never a reason not to queue
+               * the repair.
+               */
+              const picture = await timed('batch', `artwork for ${probed.fileName}`, () =>
+                posters.stage({
+                  file: probed,
+                  targetContainer: analysed.plan.targetContainer,
+                  edits: planEdits,
+                  match: identified
+                })
+              )
+              const withPicture = picture ? { ...(planEdits ?? {}), artworkPath: picture.path } : planEdits
+
+              let job: Job
+              try {
+                job = active.enqueue({
                   result: analysed,
                   settings,
                   mode: repairModeFor(probed.path, overrides, settings.defaultMode, mode),
                   caps: environment.capabilities,
                   scanRoot: request.scanRoot,
                   lookup: lookupNote,
-                  edits: planEdits
+                  edits: withPicture
                 })
-              )
+              } catch (error) {
+                // Nothing will ever read it, and a poster left beside a film
+                // for every repair that failed to queue is litter.
+                if (picture) stagedPosters.drop(picture.path)
+                throw error
+              }
+              // From here the repair owns it, and it goes when that repair
+              // ends — done, failed, skipped or cancelled before it started.
+              if (picture) {
+                stagedPosters.hold(job.id, picture.path)
+                trace('batch', `taking the artwork for ${probed.fileName} from ${picture.from}`)
+              }
+              jobs.push(job)
             } catch (error) {
               const why = error instanceof Error ? error.message : String(error)
               refused.push(`${request.file.path}: ${why}`)

@@ -37,6 +37,17 @@ export interface ArtworkRequest {
   isEpisode: boolean
   season?: number
   match?: MetadataMatch
+  /**
+   * One file the scan must not read, by its full path.
+   *
+   * For an arrival there is nothing to exclude: the finished file does not
+   * exist yet. A library file is already sitting in the folder being scanned,
+   * and it is the file being written — so when it is asked to be given a
+   * *different* picture from the one it has, itself is the one answer that
+   * cannot count. Without this the scan would find its own `covr` and
+   * faithfully write it back.
+   */
+  exclude?: string
 }
 
 export interface ArtworkDeps {
@@ -153,6 +164,7 @@ export function artworkFinder(deps: ArtworkDeps): {
       if (!READABLE.has(paths.extname(name).toLowerCase())) continue
       // The file being made may already be in the folder; it is not a neighbour.
       if (name.slice(0, name.length - paths.extname(name).length) === request.stem) continue
+      if (path === request.exclude) continue
       const guessed = guessEpisode(name)
       if (!guessed) continue
       candidates.push({ path, season: guessed.season })
@@ -176,7 +188,9 @@ export function artworkFinder(deps: ArtworkDeps): {
       const ext = paths.extname(entry.name)
       if (!READABLE.has(ext.toLowerCase())) continue
       if (!sameFilm(entry.name.slice(0, entry.name.length - ext.length), request.stem)) continue
-      candidates.push({ path: paths.join(request.directory, entry.name), season: 0 })
+      const path = paths.join(request.directory, entry.name)
+      if (path === request.exclude) continue
+      candidates.push({ path, season: 0 })
     }
     candidates.sort((a, b) => (a.path < b.path ? -1 : 1))
     const found = await firstPicture(candidates)
@@ -184,7 +198,14 @@ export function artworkFinder(deps: ArtworkDeps): {
   }
 
   function sibling(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
-    const key = request.isEpisode ? `${request.directory}\u0000${request.season ?? ''}` : `${request.directory}\u0000${request.stem}`
+    /*
+     * An excluded file is part of the key, because the answer is only an
+     * answer for the file it was computed for. It is also absent for every
+     * arrival and for every ordinary repair, so the sharing that makes a
+     * season cost one scan is exactly as it was.
+     */
+    const what = request.isEpisode ? String(request.season ?? '') : request.stem
+    const key = `${request.directory}\u0000${what}\u0000${request.exclude ?? ''}`
     let scan = scans.get(key)
     if (!scan) {
       scan = (request.isEpisode ? fromEpisodes(request) : fromFilm(request)).catch(() => undefined)

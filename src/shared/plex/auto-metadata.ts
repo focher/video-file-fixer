@@ -125,6 +125,15 @@ export interface LookedUp {
   label: string
   /** Why this answer was taken. */
   why: string
+  /**
+   * The answer itself, kept whole.
+   *
+   * The tags are what gets written; the match is what anything *else* needs
+   * to ask the same service a second question about the same thing — which
+   * is how a repair that has just identified a file can go on to ask for its
+   * poster without searching for it again.
+   */
+  match: MetadataMatch
 }
 
 /** Why there is nothing to write, in words a person can act on. */
@@ -213,6 +222,7 @@ export async function lookUpForRepair(
   return {
     tags: proposal.found.tags,
     label: proposal.found.label,
+    match: proposal.found.match,
     why:
       proposal.confidence.level === 'certain'
         ? proposal.confidence.why

@@ -2104,6 +2104,29 @@ button.expander:hover:not(:disabled) {
   resize: vertical;
 }
 
+/* A tick and its words on one line. `.block-field` on its own stacks an
+   uppercase caption above a control stretched to the full width, which is
+   right for a text box and wrong for a checkbox. */
+.block-field.block-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.block-field.block-inline > input[type='checkbox'] {
+  width: auto;
+  margin: 0;
+}
+
+.block-field.block-inline > span {
+  display: inline;
+  margin-bottom: 0;
+  color: var(--text);
+  font-size: inherit;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
 /* The drop targets. They are outlined whether or not something is being
    dragged, because an invisible target is one nobody aims at. */
 .block-zone {

@@ -1339,6 +1339,15 @@ export interface MetadataEdit {
    * its own.
    */
   artworkPath?: string
+  /**
+   * Give this file a new picture even though it already has one.
+   *
+   * The standing rule is that a file carrying artwork is left alone: whoever
+   * put it there knew something this app does not. This is the one way past
+   * that rule, and nothing sets it on its own — it is the checkbox on the
+   * metadata screen, ticked by hand, for the one file on screen.
+   */
+  replaceArtwork?: boolean
 }
 
 export interface RepairRequest {

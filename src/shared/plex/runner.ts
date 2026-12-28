@@ -28,7 +28,15 @@ import type { RepairHost } from '../host.js'
 import { FfmpegError, runFfmpeg } from './ffmpeg-run.js'
 import { adviseOnMuxerRefusal, nameStreamsIn, type OutputStream } from './ffmpeg-streams.js'
 import { ProbeError, probeFile } from './probe.js'
-import { type HeaderUndo, tagsFromRecord, undoHeaderWrite, writeFreeformRecord, writeHeader } from './itunes-atoms.js'
+import {
+  type HeaderUndo,
+  sniffArtwork,
+  tagsFromRecord,
+  undoHeaderWrite,
+  writeArtwork,
+  writeFreeformRecord,
+  writeHeader
+} from './itunes-atoms.js'
 import { FFMPEG_ACCESS_DENIED, accessDeniedMessage, isAccessDenied, refusedPath } from './access.js'
 import { HANDLER_NAMES } from './tracks.js'
 import { withQueuedOrder } from '../jobs.js'
@@ -1458,6 +1466,53 @@ export class RepairRunner {
   }
 
   /**
+   * Put a picture into a file nothing is going to rewrite.
+   *
+   * The edits-only path writes the header where the file lies, so there is no
+   * ffmpeg command for a poster to ride in on as an input. It goes into the
+   * `covr` of the header that is already there, and only where there is
+   * already room beside it: `writeArtwork` refuses rather than appending,
+   * because a header appended past the end is a header behind the film and
+   * the fault this app exists to fix.
+   *
+   * So the answer is sometimes "no picture", and when it is, the log says so
+   * and the repair carries on. Every outcome here — no room, a picture that
+   * has gone, a read that failed, bytes that are not an image — is a line in
+   * the log and nothing more. It never reports failure to its caller, which
+   * is deliberate: the caller's `false` means "rewrite the whole film", and a
+   * poster that did not fit must never mean that.
+   */
+  private async putArtworkInPlace(id: string, options: EnqueueOptions, path: string): Promise<void> {
+    const from = options.edits?.artworkPath
+    if (!from) return
+    try {
+      const stat = await this.host.stat(from)
+      // A picture may have gone by the time a queued repair runs, and an
+      // empty file is not a picture. Neither is worth a word in the log.
+      if (!stat || stat.sizeBytes === 0) return
+      const bytes = await this.host.readRange(from, 0, stat.sizeBytes)
+      const artwork = sniffArtwork(bytes)
+      if (!artwork || artwork.bytes.length === 0) {
+        this.log(id, 'info', 'No artwork: the picture that was found is not a JPEG or a PNG')
+        return
+      }
+      const written = await writeArtwork(path, artwork, this.host)
+      if (written.changed) {
+        this.log(id, 'info', 'Wrote the artwork into the header', written.note)
+        return
+      }
+      this.log(
+        id,
+        'info',
+        'No artwork: there is no room for it beside the header',
+        `${written.note} It is waiting for a rewrite to carry one in — anything that converts this file will.`
+      )
+    } catch (error) {
+      this.log(id, 'warn', 'The artwork could not be written; the tags were written anyway', String(error))
+    }
+  }
+
+  /**
    * Write the file's own tags without rewriting the file.
    *
    * A title or an episode number is text of any length, so it cannot be slotted
@@ -1538,6 +1593,11 @@ export class RepairRunner {
       this.log(id, 'warn', 'Could not write the tags in place; falling back to a full rewrite', String(error))
       return false
     }
+
+    // The tags are written. The picture is a separate question with its own
+    // answer, which is why it has its own `try`: a header with no room for a
+    // poster is not a reason to rewrite a forty-gigabyte film.
+    await this.putArtworkInPlace(id, options, result.file.path)
 
     // The same gate the header editor uses: what does the file say now?
     let written: MediaFile
@@ -1714,9 +1774,12 @@ export class RepairRunner {
     }
 
     // A picture is a nicety and may have gone by the time a queued job runs:
-    // a poster that is not there is no poster, never a failed repair.
+    // a poster that is not there is no poster, never a failed repair. An
+    // empty file is the same thing — ffmpeg refuses an input of no bytes, and
+    // refusing it here is the difference between no picture and no repair.
     const artworkPath = options.edits?.artworkPath
-    const artworkThere = artworkPath ? await this.host.stat(artworkPath).catch(() => undefined) : undefined
+    const stated = artworkPath ? await this.host.stat(artworkPath).catch(() => undefined) : undefined
+    const artworkThere = stated && stated.sizeBytes > 0
 
     const { args, encoderLabel, outputs } = buildRepairCommand({
       result,

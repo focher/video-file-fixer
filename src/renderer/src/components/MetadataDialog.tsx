@@ -24,6 +24,7 @@ import {
   whyKeepTrack
 } from '@shared/plex/metadata.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
+import { coverArtStreams } from '@shared/plex/tracks.js'
 import { analyzeEditOnly, writeCost } from '@shared/plex/edit-only.js'
 import LanguagePicker from './LanguagePicker.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '@shared/tmdb.js'
@@ -87,6 +88,16 @@ export default function MetadataDialog({
   const [tags, setTags] = useState<Record<string, string>>(() => ({ ...existing }))
   const [tracks, setTracks] = useState<Record<number, TrackEdit>>({})
   /*
+   * Off, and offered only when there is something to replace.
+   *
+   * A file that carries a picture keeps it: whoever put it there knew
+   * something this app does not. This is the one way past that, and it is a
+   * tick somebody makes about the one file in front of them — nothing sets
+   * it in bulk and nothing sets it on its own.
+   */
+  const hasArtwork = useMemo(() => coverArtStreams(file).length > 0, [file])
+  const [replaceArtwork, setReplaceArtwork] = useState(false)
+  /*
    * What the file says comes before what its name suggests.
    *
    * These fields used to be seeded from the name alone. A file carrying
@@ -138,7 +149,10 @@ export default function MetadataDialog({
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const edit: MetadataEdit = useMemo(() => ({ tags, tracks }), [tags, tracks])
+  const edit: MetadataEdit = useMemo(
+    () => (hasArtwork && replaceArtwork ? { tags, tracks, replaceArtwork: true } : { tags, tracks }),
+    [tags, tracks, hasArtwork, replaceArtwork]
+  )
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
   const preview = useMemo(() => analyzeFile(file, settings, edit, capabilities), [file, settings, edit, capabilities])
@@ -307,6 +321,27 @@ export default function MetadataDialog({
                 This is an episode — show series, season and episode
               </button>
             )}
+            {/*
+              * Only where there is a picture to replace. A file with none is
+              * given one without being asked, so an unticked box offering to
+              * replace nothing would be a question with no answer.
+              */}
+            {hasArtwork ? (
+              <>
+                <label className="block-field block-inline">
+                  <input
+                    type="checkbox"
+                    checked={replaceArtwork}
+                    onChange={(event) => setReplaceArtwork(event.target.checked)}
+                  />
+                  <span>Replace the artwork this file already has</span>
+                </label>
+                <p className="block-note">
+                  Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one
+                  its neighbours in this folder use, or one fetched from themoviedb.org when nobody is in.
+                </p>
+              </>
+            ) : null}
           </section>
 
           <section className="metadata-lookup">
