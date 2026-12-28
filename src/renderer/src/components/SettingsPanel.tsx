@@ -675,14 +675,14 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="Shape to fetch"
-        hint="Applies to fetched images only. Artwork copied from a neighbouring file keeps whatever shape that neighbour has, so a folder stays consistent. Poster is the shape Plex cuts its tiles for; wide gets letterboxed there."
+        hint="Applies to fetched images only. Artwork copied from a neighbouring file keeps whatever shape that neighbour has, so a folder stays consistent. Poster is the shape Plex cuts its tiles for; wide gets letterboxed there. It is the shape asked for, not a promise: each service is offered the choice and the nearest it has is taken, which for a tall poster is around 2:3 from some and noticeably taller from others."
       >
         <select
           value={settings.artworkShape}
           disabled={!settings.artwork}
           onChange={(event) => set({ artworkShape: event.target.value as ArtworkShape })}
         >
-          <option value="poster">Poster (2:3)</option>
+          <option value="poster">Poster (tall)</option>
           <option value="wide">Wide (16:9)</option>
         </select>
       </Field>

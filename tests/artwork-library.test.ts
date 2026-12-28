@@ -374,7 +374,7 @@ describe('whether the Library goes looking at all', () => {
    */
   it('hands a pasted picture straight back, and never goes looking', async () => {
     const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
-    const pasted = join(library, '.Dune (2021).artwork.png')
+    const pasted = join(library, '.Dune (2021).m4v.artwork.png')
     const staged = await posters.stage({
       file: listed('Dune (2021).m4v'),
       targetContainer: 'mp4',
@@ -428,7 +428,7 @@ describe('whether the Library goes looking at all', () => {
    */
   it('hands a pasted picture back even in report mode, so something still owns it', async () => {
     const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
-    const pasted = join(library, '.Dune (2021).artwork.png')
+    const pasted = join(library, '.Dune (2021).m4v.artwork.png')
     const staged = await posters.stage({
       file: listed('Dune (2021).m4v'),
       targetContainer: 'mp4',
@@ -1061,7 +1061,7 @@ describe('the file the picture waited in', () => {
 
     // What `metadata.stageArtwork` does on the bridge, both halves of it.
     const staged = await stagePastedArtwork(host, film.path, { bytes: JPEG, kind: 'jpeg' })
-    expect(staged).toEqual({ path: join(library, '.Dune (2021).artwork.jpg') })
+    expect(staged).toEqual({ path: join(library, '.Dune (2021).m4v.artwork.jpg') })
     if (!('path' in staged)) return
     store.keep(staged.path, () => host.remove(staged.path))
     expect(existsSync(staged.path), 'the premise: the paste wrote it').toBe(true)

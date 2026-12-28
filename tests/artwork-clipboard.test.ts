@@ -215,14 +215,14 @@ describe('copying a picture out and pasting one in', () => {
 
     // The same hidden file beside the same media the ladder stages into, by
     // the same name: one mechanism for a staged poster, not two.
-    expect(staged).toEqual({ path: join(dir, '.Heat (1995).artwork.png') })
+    expect(staged).toEqual({ path: join(dir, '.Heat (1995).m4v.artwork.png') })
     // And the bytes are in it before the path is handed back, so a repair is
     // never pointed at a file that does not exist yet.
-    expect(new Uint8Array(await readFile(join(dir, '.Heat (1995).artwork.png')))).toEqual(pngOf(64))
+    expect(new Uint8Array(await readFile(join(dir, '.Heat (1995).m4v.artwork.png')))).toEqual(pngOf(64))
 
     // A JPEG goes to the other extension, as the ladder's does.
     const other = await stagePastedArtwork(host, film, { bytes: jpegOf(32), kind: 'jpeg' })
-    expect(other).toEqual({ path: join(dir, '.Heat (1995).artwork.jpg') })
+    expect(other).toEqual({ path: join(dir, '.Heat (1995).m4v.artwork.jpg') })
 
     // A volume that will not take it says so rather than shrugging: a paste
     // is a deliberate act and an unexplained empty slot is not an answer.

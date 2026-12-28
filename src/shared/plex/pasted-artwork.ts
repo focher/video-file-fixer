@@ -156,8 +156,15 @@ export type StagedPaste = { path: string } | { problem: string }
  *
  * The same hidden file beside the same media file the ladder uses, by the
  * same name, because there is one mechanism for a staged poster and not two:
- * whoever cleans one up cleans up the other, and a file can only ever be
- * waiting on one picture at a time.
+ * whoever cleans one up cleans up the other.
+ *
+ * The name is the media file's whole name, extension included, so each file
+ * in a folder has one of its own — `Dune (2021).m4v` and `Dune (2021).mp4`
+ * do not share. What the two halves of the app *do* share is the name for
+ * one media file, and that is now a thing to be careful of rather than a
+ * convenience: a run over a selection asks `PosterStore.spokenFor` before
+ * it stages, and leaves a file alone when a picture is already waiting
+ * there, because that picture is one somebody chose.
  *
  * The path is handed back only once the bytes are in it, for the reason the
  * ladder gives: a repair pointed at a file that is not there degrades to no

@@ -46,6 +46,7 @@ import {
   type ArtworkRunOutcome,
   type ArtworkRunRow
 } from '@shared/plex/library-artwork.js'
+import { stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import { summarizeOutcomes } from '@shared/jobs.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
@@ -403,9 +404,9 @@ describe('giving a whole selection its artwork', () => {
       'the other files in Season 1'
     ])
     expect(report.rows.map((row) => row.artworkPath)).toEqual([
-      join(season, '.The Show - S01E02.artwork.jpg'),
-      join(season, '.The Show - S01E03.artwork.jpg'),
-      join(season, '.The Show - S01E04.artwork.jpg')
+      join(season, '.The Show - S01E02.m4v.artwork.jpg'),
+      join(season, '.The Show - S01E03.m4v.artwork.jpg'),
+      join(season, '.The Show - S01E04.m4v.artwork.jpg')
     ])
 
     // And the bytes in them are the neighbour's, not something near enough.
@@ -414,9 +415,9 @@ describe('giving a whole selection its artwork', () => {
     }
     // Nothing else was left in the folder.
     expect((await readdir(season)).sort()).toEqual([
-      '.The Show - S01E02.artwork.jpg',
-      '.The Show - S01E03.artwork.jpg',
-      '.The Show - S01E04.artwork.jpg',
+      '.The Show - S01E02.m4v.artwork.jpg',
+      '.The Show - S01E03.m4v.artwork.jpg',
+      '.The Show - S01E04.m4v.artwork.jpg',
       'The Show - S01E01.m4v',
       'The Show - S01E02.m4v',
       'The Show - S01E03.m4v',
@@ -493,7 +494,7 @@ describe('giving a whole selection its artwork', () => {
     // The two that found nothing are left exactly as they were.
     expect(await readdir(alone)).toEqual(['Dune (2021).m4v'])
     expect((await readdir(season)).sort()).toEqual([
-      '.The Show - S01E02.artwork.jpg',
+      '.The Show - S01E02.m4v.artwork.jpg',
       'The Show - S01E01.m4v',
       'The Show - S01E02.m4v'
     ])
@@ -559,8 +560,8 @@ describe('giving a whole selection its artwork', () => {
     expect(report.rows.map((row) => row.fileName)).toEqual(['The Show - S01E02.m4v', 'The Show - S01E03.m4v'])
     // The two it never reached have nothing beside them.
     expect((await readdir(season)).sort()).toEqual([
-      '.The Show - S01E02.artwork.jpg',
-      '.The Show - S01E03.artwork.jpg',
+      '.The Show - S01E02.m4v.artwork.jpg',
+      '.The Show - S01E03.m4v.artwork.jpg',
       'The Show - S01E01.m4v',
       'The Show - S01E02.m4v',
       'The Show - S01E03.m4v',
@@ -634,7 +635,7 @@ describe('giving a whole selection its artwork', () => {
 
     expect(report.rows.map((row) => row.outcome)).toEqual(['given'])
     expect(report.rows[0].from).toBe('tv.apple.com')
-    expect(report.rows[0].artworkPath).toBe(join(library, '1917 (2019)', '.1917 (2019).artwork.jpg'))
+    expect(report.rows[0].artworkPath).toBe(join(library, '1917 (2019)', '.1917 (2019).m4v.artwork.jpg'))
     expect(same(new Uint8Array(await readFile(report.rows[0].artworkPath!)))).toEqual(same(JPEG))
     // Asked about this file, once, and only after the neighbours came up empty.
     expect(who.asked()).toEqual(['1917 (2019).m4v'])
@@ -708,8 +709,106 @@ describe('giving a whole selection its artwork', () => {
     expect(who.asked()).toEqual(['A (2001).m4v', 'B (2002).m4v'])
     expect(await readdir(join(library, 'C (2003)'))).toEqual([])
     expect(await readdir(join(library, 'D (2004)'))).toEqual([])
-    expect((await readdir(join(library, 'A (2001)'))).sort()).toEqual(['.A (2001).artwork.jpg'])
+    expect((await readdir(join(library, 'A (2001)'))).sort()).toEqual(['.A (2001).m4v.artwork.jpg'])
   })
+
+  /* ---------------------------------------------------------------- *
+   * One picture waiting per file, not per name
+   * ---------------------------------------------------------------- */
+
+  /*
+   * Two files of the same film in one folder, which is a shape this app
+   * ships a duplicate finder for.
+   *
+   * The staged picture used to be named from the stem alone, so both of
+   * these waited on one file. Two repairs then queued holding the same
+   * path, the first to end took it away, and the second — a file with
+   * nothing wrong with it — came back as a red row.
+   */
+  it.skipIf(!enabled)('gives two copies of one film a picture each, not one between them', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(library, 'Dune (2021) - Extended.m4v'), art)
+    await film(join(library, 'Dune (2021).m4v'))
+    await film(join(library, 'Dune (2021).mp4'))
+    const carried = await readArtwork(join(library, 'Dune (2021) - Extended.m4v'), localHost())
+
+    const files = await Promise.all([
+      probe(join(library, 'Dune (2021).m4v')),
+      probe(join(library, 'Dune (2021).mp4'))
+    ])
+    const { deps, store } = kit(settings())
+    const report = await artworkForSelection(deps, files)
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given', 'given'])
+    // Two files, two pictures, two names — not one name twice.
+    expect(report.rows.map((row) => row.artworkPath)).toEqual([
+      join(library, '.Dune (2021).m4v.artwork.jpg'),
+      join(library, '.Dune (2021).mp4.artwork.jpg')
+    ])
+    expect((await readdir(library)).sort()).toEqual([
+      '.Dune (2021).m4v.artwork.jpg',
+      '.Dune (2021).mp4.artwork.jpg',
+      'Dune (2021) - Extended.m4v',
+      'Dune (2021).m4v',
+      'Dune (2021).mp4',
+      // The empty season folder every test in this file starts with.
+      'The Show'
+    ])
+    for (const row of report.rows) {
+      expect(same(new Uint8Array(await readFile(row.artworkPath!)))).toEqual(same(carried!.bytes))
+    }
+
+    /*
+     * And the consequence that made it a red row: one repair ending must
+     * not take the other's picture with it. Held and reconciled exactly as
+     * the bridge does it.
+     */
+    store.hold('job-1', report.rows[0].artworkPath!)
+    store.hold('job-2', report.rows[1].artworkPath!)
+    store.noteJob({ id: 'job-1', state: 'done' } as unknown as Job)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await readdir(library), 'the second repair still has its picture').toContain(
+      '.Dune (2021).mp4.artwork.jpg'
+    )
+  }, 240_000)
+
+  /*
+   * A picture somebody pasted in, waiting for the repair they saved.
+   *
+   * The run calls the ladder with no edit, so the guard that hands a chosen
+   * picture straight back cannot fire here — the bulk run has no edit to
+   * hand it. What it does have is the store, which knows a picture is
+   * already waiting at that name, and that is the question worth asking.
+   */
+  it.skipIf(!enabled)('leaves a file alone when a picture is already waiting for it', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    await film(join(season, 'The Show - S01E02.m4v'))
+    const file = await probe(join(season, 'The Show - S01E02.m4v'))
+
+    const { deps, store, asked } = kit(settings())
+    // The paste, staged and registered exactly as the bridge does it.
+    const pasted = Uint8Array.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08])
+    const staged = await stagePastedArtwork(localHost(), file.path, { kind: 'jpeg', bytes: pasted })
+    expect('path' in staged, 'the premise: a picture is waiting').toBe(true)
+    const waiting = (staged as { path: string }).path
+    store.keep(waiting, () => localHost().remove(waiting))
+
+    const report = await artworkForSelection(deps, [file])
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['spoken-for'])
+    expect(report.rows[0].artworkPath, 'nothing of its own was staged').toBeUndefined()
+    expect(describeArtworkRun(report)).toBe('1 already waiting on one')
+    expect(artworkRunProblems(report), 'and leaving it alone is not a failure').toEqual([])
+    // The bytes somebody pasted are the bytes still there.
+    expect(same(new Uint8Array(await readFile(waiting)))).toEqual(same(pasted))
+    expect(asked(), 'and nothing was asked on its behalf').toEqual([])
+    expect((await readdir(season)).sort()).toEqual([
+      '.The Show - S01E02.m4v.artwork.jpg',
+      'The Show - S01E01.m4v',
+      'The Show - S01E02.m4v'
+    ])
+  }, 240_000)
 
   /* ---------------------------------------------------------------- *
    * What the run holds while it runs
@@ -804,9 +903,9 @@ describe('giving a whole selection its artwork', () => {
     // And the caller got its report, so it can hand every picture to a
     // repair or take it away again. Nothing is orphaned.
     expect((await readdir(season)).sort()).toEqual([
-      '.The Show - S01E02.artwork.jpg',
-      '.The Show - S01E03.artwork.jpg',
-      '.The Show - S01E04.artwork.jpg',
+      '.The Show - S01E02.m4v.artwork.jpg',
+      '.The Show - S01E03.m4v.artwork.jpg',
+      '.The Show - S01E04.m4v.artwork.jpg',
       'The Show - S01E01.m4v',
       'The Show - S01E02.m4v',
       'The Show - S01E03.m4v',
@@ -830,7 +929,10 @@ describe('giving a whole selection its artwork', () => {
     const line = describeArtworkRun({ rows, stopped: false, notReached: 0 })
 
     // Every outcome reaches the sentence; none can be counted and unsaid.
-    expect(line).toBe('1 given a picture · 1 already had one · 1 nothing found · 1 cannot carry one · 1 could not be looked at')
+    expect(line).toBe(
+      '1 given a picture · 1 already had one · 1 already waiting on one · 1 nothing found · 1 cannot carry one · ' +
+        '1 could not be looked at'
+    )
     // And no two of them read as the same thing.
     expect(new Set(Object.values(ARTWORK_RUN_WORDS)).size).toBe(every.length)
     // The one that is a fault is the only one that sounds like one.

@@ -15,7 +15,8 @@
  *     its way to Matroska, and not for a file that already carries a picture
  *     — unless somebody ticked the box that says to replace it.
  *   * **Where the picture waits.** On disk beside the file, as one hidden
- *     file per repair, handed to the repair as a path and removed when that
+ *     file per *media file* — not per repair, and not per name without its
+ *     extension — handed to the repair as a path and removed when that
  *     repair has ended, however it ended.
  *
  * Nothing here throws and nothing here is worth failing a repair over. Every
@@ -65,6 +66,18 @@ export interface PosterStore {
   noteJob: (job: Job) => void
   /** Remove one picture now, whether or not a repair ever took it. Safe twice. */
   drop: (path: string) => void
+  /**
+   * Whether a picture is already waiting at this path.
+   *
+   * Asked by a run over a selection before it stages anything, because the
+   * answer is not "no" as often as it looks: somebody may have pasted a
+   * picture on the metadata screen a moment ago and not saved it yet, or
+   * saved it and be waiting behind a transcode for it to be written. Both
+   * of those are a picture somebody chose, waiting at the name this run
+   * would write over — and overwriting it would mux a neighbour's poster
+   * into the file and report the file as having been given one.
+   */
+  spokenFor: (path: string) => boolean
 }
 
 export function posterStore(): PosterStore {
@@ -92,23 +105,34 @@ export function posterStore(): PosterStore {
       const path = held.get(job.id)
       if (path) remove(path)
     },
-    drop: remove
+    drop: remove,
+    spokenFor: (path) => staged.has(path)
   }
 }
 
 /**
  * Where a picture waits for the repair it was staged for.
  *
- * One hidden file beside the media, named after it, so that two repairs in
- * one folder cannot collide and so that anything left behind by a crash is
- * obviously this app's and obviously about that film. It is shared with the
- * paste on the metadata screen deliberately: a file is only ever waiting on
- * one picture, and one name for it means one thing to clean up.
+ * One hidden file beside the media, named after it, so that anything left
+ * behind by a crash is obviously this app's and obviously about that film.
+ * It is shared with the paste on the metadata screen deliberately: one name
+ * per media file means one thing to clean up, whichever half of the app put
+ * it there.
+ *
+ * **The whole file name, extension included.** It used to be the stem, on
+ * the understanding that one film in one folder meant one repair — which
+ * was true while a picture came from one file's own metadata screen and
+ * stopped being true the moment a whole selection could be given artwork at
+ * once. `Dune (2021).m4v` and `Dune (2021).mp4` are a shape this app ships
+ * a duplicate finder for, and under the old name they waited on one file
+ * between them: two repairs queued holding the same path, the first to end
+ * took it away, and the second — a file with nothing wrong with it — was
+ * reported as a red row. The extension is the thing that tells the two
+ * apart, so the extension is in the name.
  */
 export function stagedArtworkPathFor(filePath: string, kind: 'jpeg' | 'png', paths: HostPaths): string {
   const directory = paths.dirname(filePath)
-  const stem = paths.basename(filePath, paths.extname(filePath))
-  return paths.join(directory, `.${stem}.artwork.${kind === 'png' ? 'png' : 'jpg'}`)
+  return paths.join(directory, `.${paths.basename(filePath)}.artwork.${kind === 'png' ? 'png' : 'jpg'}`)
 }
 
 /* ------------------------------------------------------------------ *
@@ -294,6 +318,12 @@ export type ArtworkRunOutcome =
   | 'given'
   /** The file already carries one. Nothing was asked and nothing was read. */
   | 'already-there'
+  /**
+   * A picture is already waiting beside it — pasted in, or staged for a
+   * repair that has not run yet. Left alone: it is somebody's choice, and
+   * writing over it would report a file as given a picture it did not get.
+   */
+  | 'spoken-for'
   /** The ladder had no answer. The file is untouched. */
   | 'nothing-found'
   /** Not an MP4: no `covr`, nowhere to put a picture. The file is untouched. */
@@ -312,6 +342,7 @@ export type ArtworkRunOutcome =
 export const ARTWORK_RUN_WORDS: Record<ArtworkRunOutcome, string> = {
   given: 'given a picture',
   'already-there': 'already had one',
+  'spoken-for': 'already waiting on one',
   'nothing-found': 'nothing found',
   'cannot-carry': 'cannot carry one',
   'could-not-look': 'could not be looked at'
@@ -407,7 +438,7 @@ export async function artworkForSelection(
   for (const file of files) {
     if (options.stopped?.()) return { rows, stopped: true, notReached: files.length - seen }
     seen += 1
-    const row = await oneFileInTheRun(picker, file, options.identify)
+    const row = await oneFileInTheRun(deps, picker, file, options.identify)
     rows.push(row)
     /*
      * Outside this file's own `try`, and so needing one of its own.
@@ -429,6 +460,7 @@ export async function artworkForSelection(
 
 /** One file's turn, which never throws however it goes. */
 async function oneFileInTheRun(
+  deps: LibraryArtworkDeps,
   picker: { stage: (request: LibraryArtworkRequest) => Promise<StagedArtwork | undefined> },
   file: MediaFile,
   identify?: (file: MediaFile) => Promise<MetadataMatch | undefined>
@@ -444,6 +476,23 @@ async function oneFileInTheRun(
      */
     if (!isMp4Container(file.extension)) return { ...where, outcome: 'cannot-carry' }
     if (coverArtStreams(file).length > 0) return { ...where, outcome: 'already-there' }
+    /*
+     * A picture already waiting at the name this would write over.
+     *
+     * The ladder has a guard for a picture somebody chose, and it cannot
+     * fire here: it reads `edits.artworkPath`, and a run over a selection
+     * has no edit to give it — the pasted picture is in the store, not in
+     * anything this was handed. So the store is asked instead, which is
+     * also the better question, because it is true of a paste nobody has
+     * saved yet as well as one waiting behind a queue.
+     *
+     * Both kinds, because the name carries the picture's own extension and
+     * this does not yet know what it would find.
+     */
+    const waiting = (['jpeg', 'png'] as const).map((kind) =>
+      stagedArtworkPathFor(file.path, kind, deps.host.paths)
+    )
+    if (waiting.some((path) => deps.store.spokenFor(path))) return { ...where, outcome: 'spoken-for' }
     /*
      * Always as a repair that writes, whatever this file's own mode says.
      * Pressing the button is the instruction, exactly as pressing Save on

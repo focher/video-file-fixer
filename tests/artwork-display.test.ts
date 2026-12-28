@@ -232,4 +232,27 @@ describe('saying where artwork comes from', () => {
   it('still names TMDB where the API key is the subject', () => {
     expect(settings.match(/themoviedb\.org/g)!.length).toBe(3)
   })
+
+  /*
+   * The shape setting is a request, not a guarantee. `TARGET` in
+   * `metadata/artwork.ts` is deliberately source-neutral — 2:3 is what a
+   * tall poster *means*, and `pickImage` takes whichever candidate is
+   * nearest it — so the ratio that actually arrives is whatever the service
+   * that answered happens to serve. The label used to state the target as
+   * though it were the answer: roughly right for a database serving 0.667,
+   * and wrong by a wide margin for Apple's ~0.46.
+   */
+  it('does not promise a poster shape no service guarantees', () => {
+    const options = settings.slice(settings.indexOf('value="poster"'), settings.indexOf('</select>', settings.indexOf('value="poster"')))
+    expect(options).toContain('>Poster (tall)<')
+    expect(options, 'a ratio nothing promises').not.toContain('2:3')
+    expect(options, 'wide is 16:9 from every service asked, so it may say so').toContain('>Wide (16:9)<')
+
+    const at = settings.indexOf('label="Shape to fetch"')
+    expect(at, 'expected the shape field').toBeGreaterThan(-1)
+    const from = settings.indexOf('hint="', at)
+    const shapeHint = settings.slice(from, settings.indexOf('"\n', from + 6))
+    expect(shapeHint).toContain('It is the shape asked for, not a promise')
+    expect(shapeHint, 'and it says so without naming one service').not.toMatch(/apple|themoviedb/i)
+  })
 })

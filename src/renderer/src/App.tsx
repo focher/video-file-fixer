@@ -1545,7 +1545,7 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'artwork',
                       label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
-                      hint: 'Find a picture for every selected file that has none \u2014 from the files beside it, and from tv.apple.com for the ones with nobody beside them \u2014 and write it into the header without copying the film',
+                      hint: 'Find a picture for every selected file that has none \u2014 from the files beside it, and online for the ones with nobody beside them \u2014 and write it into the header without copying the film',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: the
@@ -1699,15 +1699,15 @@ export default function App(): React.JSX.Element {
                       Said only when it is both true and worth acting on: a
                       file nobody is beside can only be given a picture once
                       something has identified it, and nothing here can.
-                      Precisely what is missing, too \u2014 the pictures come
-                      from tv.apple.com and want no key; it is the matching
+                      Precisely what is missing, too \u2014 the pictures are
+                      looked up online and want no key; it is the matching
                       that wants a service.
                     */}
                     {artworkReport.rows.some((row) => row.outcome === 'nothing-found') &&
                     settings &&
                     !anythingAskable(settings, 'movie') &&
                     !anythingAskable(settings, 'tv')
-                      ? 'Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. Switch on Radarr or Sonarr, or paste a themoviedb.org key, under Settings \u2192 Metadata and more of them can be given one \u2014 the pictures themselves come from tv.apple.com, which needs neither.'
+                      ? 'Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. Switch on Radarr or Sonarr, or paste a themoviedb.org key, under Settings \u2192 Metadata and more of them can be given one \u2014 the pictures themselves are looked up online and need no key of their own.'
                       : ''}
                   </span>
                   <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setArtworkReport(undefined)}>
