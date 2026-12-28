@@ -1057,12 +1057,32 @@ export default function App(): React.JSX.Element {
      * it is done, which is where the answer belongs.
      */
     if (!onlyThis) setTab('jobs')
-    const queued = await window.videofilefixer.jobs.enqueue(
-      [{ file: entry.file, scanRoot: entry.scanRoot, edits, editsOnly: onlyThis }],
-      'safe-remux'
-    )
-    absorbProbes(queued)
-    if (onlyThis) for (const job of queued) rescanAfterRef.current.add(job.id)
+    let queued: Job[] = []
+    try {
+      queued = await window.videofilefixer.jobs.enqueue(
+        [{ file: entry.file, scanRoot: entry.scanRoot, edits, editsOnly: onlyThis }],
+        'safe-remux'
+      )
+      absorbProbes(queued)
+      if (onlyThis) for (const job of queued) rescanAfterRef.current.add(job.id)
+    } finally {
+      /*
+       * The same guard the run over a selection has, for the same reason.
+       *
+       * The queue is what takes ownership of a staged picture, and
+       * `enqueue` can come back short — a file moved, unmounted or locked
+       * since the dialog opened is reported as refused and queued for
+       * nothing. The vanished-row path above is covered; this one was not,
+       * and it used to leave a hidden file beside the film. It is worse
+       * than litter now: a picture waiting there makes the run over a
+       * selection report that file `spoken-for` for the rest of the
+       * session, so nobody can give it a picture at all without
+       * restarting, and nothing on screen says why.
+       */
+      if (edits.artworkPath && !queued.some((job) => job.sourcePath === path)) {
+        window.videofilefixer.metadata.dropArtwork(edits.artworkPath)
+      }
+    }
   }, [absorbProbes])
 
   /**

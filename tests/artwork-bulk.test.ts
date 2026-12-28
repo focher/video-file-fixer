@@ -810,6 +810,44 @@ describe('giving a whole selection its artwork', () => {
     ])
   }, 240_000)
 
+  /*
+   * And the same for a PNG, which is not the rare half of this.
+   *
+   * A staged picture is named after the bytes it holds, so one file has two
+   * possible names and the run has to ask about both. On this platform the
+   * clipboard almost never hands over a JPEG — a picture copied out of a
+   * browser or a preview arrives as PNG — so `.artwork.png` is the name a
+   * paste most often takes, and a guard that only asked about `.artwork.jpg`
+   * would be a guard that missed the common case.
+   */
+  it.skipIf(!enabled)('leaves a file alone when the picture waiting for it is a PNG', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    await film(join(season, 'The Show - S01E02.m4v'))
+    const file = await probe(join(season, 'The Show - S01E02.m4v'))
+
+    const { deps, store, asked } = kit(settings())
+    // An eight-byte PNG signature and nothing else; nothing here decodes it.
+    const pasted = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    const staged = await stagePastedArtwork(localHost(), file.path, { kind: 'png', bytes: pasted })
+    expect(staged).toEqual({ path: join(season, '.The Show - S01E02.m4v.artwork.png') })
+    const waiting = (staged as { path: string }).path
+    store.keep(waiting, () => localHost().remove(waiting))
+
+    const report = await artworkForSelection(deps, [file])
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['spoken-for'])
+    expect(report.rows[0].artworkPath).toBeUndefined()
+    expect(same(new Uint8Array(await readFile(waiting)))).toEqual(same(pasted))
+    expect(asked()).toEqual([])
+    // In particular, no second picture under the other of the two names.
+    expect((await readdir(season)).sort()).toEqual([
+      '.The Show - S01E02.m4v.artwork.png',
+      'The Show - S01E01.m4v',
+      'The Show - S01E02.m4v'
+    ])
+  }, 240_000)
+
   /* ---------------------------------------------------------------- *
    * What the run holds while it runs
    * ---------------------------------------------------------------- */

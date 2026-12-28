@@ -261,6 +261,22 @@ describe('copying a picture out and pasting one in', () => {
     expect(guard, 'the picture is thrown away inside applyMetadata').toBeGreaterThan(-1)
     expect(enqueue, 'the premise: applyMetadata is what queues the repair').toBeGreaterThan(-1)
     expect(guard, 'on the way out, before anything is queued').toBeLessThan(enqueue)
+
+    /*
+     * And the other way a repair never takes ownership: the queue comes
+     * back short. `jobs.enqueue` reports a file it could not probe as
+     * refused and returns without a job for it, which leaves the staged
+     * picture with nobody to remove it — and, since a run over a selection
+     * asks whether a picture is already waiting before it stages one, with
+     * that file reported `spoken-for` for the rest of the session. The run
+     * over a selection has this guard; this is the same one.
+     */
+    expect(body).toContain('if (edits.artworkPath && !queued.some((job) => job.sourcePath === path)) {')
+    const short = body.indexOf('!queued.some((job) => job.sourcePath === path)')
+    expect(short, 'the short-queue guard is inside applyMetadata').toBeGreaterThan(-1)
+    expect(short, 'and after the queue, which is the only thing that can answer short').toBeGreaterThan(enqueue)
+    // In a `finally`, so a queue that threw drops the picture too.
+    expect(body.slice(enqueue, short)).toContain('} finally {')
   })
 
   it('revokes the object URL it made for a pasted preview', () => {
