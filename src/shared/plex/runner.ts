@@ -111,6 +111,16 @@ export type LookupNote =
   | { found: true; label: string; why: string; asked: string }
   | { found: false; problem: string; asked: string }
 
+/**
+ * What became of a picture offered to a header that is already in place.
+ *
+ * `already-there` is its own answer and not a flavour of failure: the file
+ * carries that exact image byte for byte, which is the thing that was asked
+ * for. Reporting it as a failure — which is what two outcomes forced —
+ * meant the one benign result wore the one hopeless heading.
+ */
+type ArtworkWrite = 'written' | 'already-there' | 'not-written'
+
 export interface EnqueueOptions {
   result: AnalysisResult
   settings: AppSettings
@@ -1497,43 +1507,79 @@ export class RepairRunner {
    * and the repair carries on. Every outcome here — no room, a picture that
    * has gone, a read that failed, bytes that are not an image — is a line in
    * the log and nothing more. It never reports failure to its caller, which
-   * is deliberate: the caller's `false` means "rewrite the whole film", and a
-   * poster that did not fit must never mean that.
+   * is deliberate: the caller's "not written" means "rewrite the whole
+   * film", and a poster that did not fit must never mean that.
+   *
+   * Three answers rather than two, because the caller that reports this to
+   * the user needs to tell them apart. A file that already carries exactly
+   * this picture is not a failure of any kind — it is the thing that was
+   * asked for, already true — and it used to be reported under the one
+   * heading that means nothing can ever be done about it.
    */
   private async putArtworkInPlace(
     id: string,
     options: EnqueueOptions,
     path: string,
     noRoomNext = 'It is waiting for a rewrite to carry one in — anything that converts this file will.'
-  ): Promise<boolean> {
+  ): Promise<ArtworkWrite> {
     const from = options.edits?.artworkPath
-    if (!from) return false
+    if (!from) return 'not-written'
     try {
       const stat = await this.host.stat(from)
-      // A picture may have gone by the time a queued repair runs, and an
-      // empty file is not a picture. Neither is worth a word in the log.
-      if (!stat || stat.sizeBytes === 0) return false
+      /*
+       * A picture may have gone by the time a queued repair runs, and an
+       * empty file is not a picture. This used to be the one outcome with no
+       * line in the log at all — so the row said blocked and the log said
+       * nothing, which is the worst answer available: the user is told
+       * something went wrong and given no way to find out what.
+       */
+      if (!stat || stat.sizeBytes === 0) {
+        this.log(
+          id,
+          'info',
+          'No artwork: the picture that was found is no longer there',
+          `Nothing was written. It was staged at ${from} and is now ${stat ? 'empty' : 'gone'}.`
+        )
+        return 'not-written'
+      }
       const bytes = await this.host.readRange(from, 0, stat.sizeBytes)
       const artwork = sniffArtwork(bytes)
       if (!artwork || artwork.bytes.length === 0) {
         this.log(id, 'info', 'No artwork: the picture that was found is not a JPEG or a PNG')
-        return false
+        return 'not-written'
       }
       const written = await writeArtwork(path, artwork, this.host)
       if (written.changed) {
         this.log(id, 'info', 'Wrote the artwork into the header', written.note)
-        return true
+        return 'written'
       }
-      this.log(
-        id,
-        'info',
-        'No artwork: there is no room for it beside the header',
-        `${written.note} ${noRoomNext}`
-      )
-      return false
+      if (written.why === 'already-said') {
+        this.log(
+          id,
+          'info',
+          'The artwork was already this picture',
+          'The file carries the same image byte for byte, so there was nothing to write. Nothing was changed ' +
+            'and nothing needed to be.'
+        )
+        return 'already-there'
+      }
+      if (written.why === 'no-room') {
+        this.log(
+          id,
+          'info',
+          'No artwork: there is no room for it beside the header',
+          `${written.note} ${noRoomNext}`
+        )
+        return 'not-written'
+      }
+      // The note says which of the remaining three it is — the file is gone,
+      // it has no MP4 header, or the header would not read. None of them is
+      // "no room", and saying so would send somebody looking for padding.
+      this.log(id, 'info', 'No artwork: it could not be written into this file', written.note)
+      return 'not-written'
     } catch (error) {
       this.log(id, 'warn', 'The artwork could not be written; the rest of the edit stands', String(error))
-      return false
+      return 'not-written'
     }
   }
 
@@ -1592,16 +1638,30 @@ export class RepairRunner {
       // kinder than implying somebody could press something.
       'Nothing else about this file needs changing, so nothing is going to rewrite it, and only a rewrite could make room.'
     )
+    /*
+     * Three outcomes, three rows.
+     *
+     * `blocked` is a red row meaning something is wrong that this app cannot
+     * fix, and it was the only thing this path could report when the picture
+     * did not go in — including when the file already carried that exact
+     * picture, which is not a fault at all. `already-right` is what the rest
+     * of the app says for "it already said so", and it is what this is.
+     *
+     * Genuinely nothing written is still `blocked`: the log says there was
+     * no room and that nothing is going to make any, and a green row over a
+     * file that did not change is the one thing that would make that line
+     * easy to miss.
+     */
     this.finishHeaderWrite(
       id,
       result.file.path,
-      written ? 'artwork written in place — nothing copied' : 'no artwork written; the file is unchanged',
+      written === 'written'
+        ? 'artwork written in place — nothing copied'
+        : written === 'already-there'
+          ? 'the file already carried this picture — nothing to write'
+          : 'no artwork written; the file is unchanged',
       backupPath,
-      // Not "repaired" when nothing was: the log already says there was no
-      // room and that nothing is going to make any, and a green row over a
-      // file that did not change is the one thing that would make that line
-      // easy to miss.
-      written ? 'repaired' : 'blocked'
+      written === 'written' ? 'repaired' : written === 'already-there' ? 'already-right' : 'blocked'
     )
     return true
   }

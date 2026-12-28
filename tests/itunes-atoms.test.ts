@@ -870,6 +870,7 @@ describe.skipIf(!hasFfmpeg)('growing into the free box behind the header', () =>
 
     const write = await writeArtwork(path, huge, localHost())
     expect(write.changed).toBe(false)
+    expect(write.why, 'and says which of the five "nothing written" answers it is').toBe('no-room')
     expect(write.note).toContain('no room')
     expect(write.undo).toBeUndefined()
 
@@ -878,6 +879,34 @@ describe.skipIf(!hasFfmpeg)('growing into the free box behind the header', () =>
     expect((await stat(path)).size).toBe(size)
     expect(readTagsFromMoov(await wholeMoov(path)).artwork).toBeUndefined()
     expect(await stillPlays(path)).toBe(true)
+  })
+
+  /*
+   * The answer that is not a failure, told apart from the four that are.
+   *
+   * `changed: false` used to be the whole of what a caller got back, so the
+   * one outcome where everything is fine — the file already carries this
+   * exact picture — was reported to the user under the heading that means
+   * nothing can ever be done about it.
+   */
+  it('says the file already said it, rather than that there was no room', async () => {
+    const path = await paddedFilm('again.m4v', 512 * 1024)
+    const art = await poster('again.jpg', '400x600')
+    expect((await writeArtwork(path, art, localHost())).changed, 'the premise: it goes in').toBe(true)
+    const size = (await stat(path)).size
+
+    const twice = await writeArtwork(path, art, localHost())
+    expect(twice.changed).toBe(false)
+    expect(twice.why).toBe('already-said')
+    expect(twice.note, 'and not a word about room').not.toContain('no room')
+    expect((await stat(path)).size).toBe(size)
+  })
+
+  it('says a file that is not there is not there', async () => {
+    const art = await poster('nowhere.jpg', '400x600')
+    const write = await writeArtwork(join(dir, 'no-such-film.m4v'), art, localHost())
+    expect(write.changed).toBe(false)
+    expect(write.why).toBe('not-there')
   })
 
   it('puts the header, and the free box behind it, back as they were', async () => {

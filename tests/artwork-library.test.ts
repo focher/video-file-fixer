@@ -623,6 +623,83 @@ describe('an edit whose only content is the picture', () => {
     // The film was not rewritten: the header shrank, nothing else moved.
     expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
   }, 240_000)
+
+  /*
+   * The one benign outcome, which used to wear the one hopeless heading.
+   *
+   * Offering a file the picture it already carries writes nothing, because
+   * there is nothing to write — and `putHeader` says so. That answer came
+   * back as `changed: false` and nothing else, so it was reported as "there
+   * is no room for it beside the header", followed by the line explaining
+   * that nothing will ever rewrite this file. Everything is fine, reported
+   * as nothing can be done.
+   */
+  it.skipIf(!enabled)('says the picture was already there, rather than that there was no room', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '400x600')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const carried = await readArtwork(path, localHost())
+    const sizeBefore = (await localHost().stat(path))!.sizeBytes
+
+    // The same bytes the file already holds, offered back to it.
+    const again = join(dir, 'again.jpg')
+    await writeFile(again, carried!.bytes)
+
+    const where = settings()
+    const edits: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true, artworkPath: again }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome, 'nothing was wrong, so nothing is blocked').toBe('already-right')
+    expect(said(job)).toContain('already this picture')
+    expect(said(job), 'the one thing that was never true here').not.toContain('no room')
+    expect(job.command, 'and no film was copied').toBeUndefined()
+
+    expect(same((await readArtwork(path, localHost()))!.bytes)).toEqual(same(carried!.bytes))
+    expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
+  }, 240_000)
+
+  /*
+   * And the outcome that had no words at all. A staged picture can be gone
+   * or empty by the time a queued repair runs — the file is a dotfile beside
+   * somebody's film and anything may have swept it up — and that produced a
+   * red row with not one line in the log to say why.
+   */
+  it.skipIf(!enabled)('says so when the picture it was given has gone', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '400x600')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+
+    const where = settings()
+    const edits: MetadataEdit = {
+      tags: {},
+      tracks: {},
+      replaceArtwork: true,
+      artworkPath: join(dir, 'never-written.jpg')
+    }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome).toBe('blocked')
+    expect(said(job), 'a red row with a silent log is the worst answer available').toContain(
+      'the picture that was found is no longer there'
+    )
+    expect(said(job)).not.toContain('no room')
+  }, 240_000)
+
+  /** The same for a staged file that exists and holds nothing. */
+  it.skipIf(!enabled)('says so when the picture it was given is empty', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '400x600')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const empty = join(dir, 'empty.jpg')
+    await writeFile(empty, new Uint8Array())
+
+    const where = settings()
+    const edits: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true, artworkPath: empty }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome).toBe('blocked')
+    expect(said(job)).toContain('the picture that was found is no longer there')
+  }, 240_000)
 })
 
 /* ------------------------------------------------------------------ *

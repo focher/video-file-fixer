@@ -638,9 +638,26 @@ async function topLevelBoxes(
   return boxesBetween(path, host, 0, fileSize)
 }
 
+/**
+ * Why a header write wrote nothing.
+ *
+ * `changed: false` used to be the whole of the answer, and every caller that
+ * had to tell somebody what happened had one sentence for five different
+ * events — so a file that already carried the exact picture being offered
+ * was reported under "there is no room for it beside the header", which is
+ * the one outcome that means nothing can ever be done. The one case where
+ * everything is fine, reported as the one case that is hopeless.
+ *
+ * `already-said` covers both of the ways there is nothing to write: the file
+ * says it already, and nothing was asked for.
+ */
+export type NoWriteReason = 'already-said' | 'no-room' | 'not-there' | 'no-header' | 'unreadable'
+
 export interface TagWrite {
   /** False when the file already said all of it. */
   changed: boolean
+  /** Which of the "nothing written" answers this is. Absent when something was. */
+  why?: NoWriteReason
   /** True when the header went back where it was, leaving the film untouched. */
   inPlace: boolean
   /** For the job log. */
@@ -765,19 +782,26 @@ async function putHeader(
   options: { neverAppend?: boolean }
 ): Promise<TagWrite> {
   const tags = wanted.tags ?? {}
-  const nothing: TagWrite = { changed: false, inPlace: true, note: 'The file already said all of it.' }
+  const nothing: TagWrite = {
+    changed: false,
+    why: 'already-said',
+    inPlace: true,
+    note: 'The file already said all of it.'
+  }
   if (encodeTags(tags).length === 0 && wanted.chapterName === undefined) return nothing
 
   const stat = await host.stat(path)
-  if (!stat) return { changed: false, inPlace: true, note: 'The file is not there.' }
+  if (!stat) return { changed: false, why: 'not-there', inPlace: true, note: 'The file is not there.' }
 
   const boxes = await topLevelBoxes(path, host, stat.sizeBytes)
   const moovBox = boxes.find((one) => one.type === 'moov')
-  if (!moovBox) return { changed: false, inPlace: true, note: 'This file has no MP4 header to write into.' }
+  if (!moovBox) {
+    return { changed: false, why: 'no-header', inPlace: true, note: 'This file has no MP4 header to write into.' }
+  }
 
   const moov = await host.readRange(path, moovBox.start, moovBox.size)
   if (moov.length !== moovBox.size) {
-    return { changed: false, inPlace: true, note: 'The MP4 header could not be read in full.' }
+    return { changed: false, why: 'unreadable', inPlace: true, note: 'The MP4 header could not be read in full.' }
   }
 
   /*
@@ -877,6 +901,7 @@ async function putHeader(
   if (options.neverAppend) {
     return {
       changed: false,
+      why: 'no-room',
       inPlace: true,
       note: 'There is no room beside the header for the picture, and the only way to make room would move the header behind the film — which is the fault this app exists to fix. The picture was not written.'
     }

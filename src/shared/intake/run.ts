@@ -730,15 +730,35 @@ export class IntakeRun {
    * picture", and when it is, the row says so.
    */
   private async putArtwork(path: string, found: ArtworkAnswer): Promise<ArtworkSaid> {
+    // The guard `stageArtwork` has and this did not. An empty picture is not
+    // a picture, and offering one to the header writer is how a `covr` of no
+    // bytes gets written into somebody's film.
+    if (found.artwork.bytes.length === 0) {
+      return { level: 'info', text: 'No artwork: the picture that was found had no bytes in it.' }
+    }
     try {
       const written = await writeArtwork(path, found.artwork, this.deps.host)
       if (written.changed) return { level: 'info', text: `Took the artwork from ${found.from}.` }
-      return {
-        level: 'info',
-        text:
-          `No artwork: ${written.note} ` +
-          'It is waiting for a rewrite to carry one in — anything that converts this file will.'
+      /*
+       * The file already carries that exact image, which is not a failure of
+       * any kind — it is what was asked for, already true. It used to be
+       * reported under "no room beside the header", the one answer that
+       * means nothing can ever be done about it.
+       */
+      if (written.why === 'already-said') {
+        return { level: 'info', text: `The artwork was already the one ${found.from} uses.` }
       }
+      if (written.why === 'no-room') {
+        return {
+          level: 'info',
+          text:
+            `No artwork: ${written.note} ` +
+            'It is waiting for a rewrite to carry one in — anything that converts this file will.'
+        }
+      }
+      // The file is gone, it has no MP4 header, or the header would not
+      // read. The note says which; none of them is about room.
+      return { level: 'info', text: `No artwork: ${written.note}` }
     } catch (error) {
       const why = error instanceof Error ? error.message : String(error)
       return { level: 'warn', text: `The artwork could not be written: ${why}` }
