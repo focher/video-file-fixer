@@ -220,7 +220,9 @@ describe('saying where artwork comes from', () => {
   it('does not say the ladder asks one service, in the comment above setIdentified', () => {
     const at = metadata.indexOf('setIdentified(full)')
     const comment = metadata.slice(metadata.lastIndexOf('/*', at), at)
-    expect(comment).toContain("the artwork ladder\n     * asks for this film's poster by what it was identified as")
+    expect(comment.replace(/\s*\n\s*\*\s*/g, ' ')).toContain(
+      "the artwork ladder asks for this film's poster by what it was identified as"
+    )
     expect(comment).not.toMatch(/themoviedb/i)
   })
 

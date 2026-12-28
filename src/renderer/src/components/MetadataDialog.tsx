@@ -230,7 +230,7 @@ export default function MetadataDialog({
    * A tag typed by hand, and the match it makes stale.
    *
    * `identified` is the whole answer a lookup came back with, kept so the
-   * artwork ladder can ask the same service for that film's poster. The
+   * artwork ladder can ask for that film's poster by name. The
    * moment somebody edits a field by hand it may no longer describe the
    * film on screen — change the title from one film to another and the
    * match still names the first — and the fetch rung would then write the
@@ -340,11 +340,11 @@ export default function MetadataDialog({
     /*
      * Kept whole alongside the tags it produced.
      *
-     * Nothing writes it. It is what lets anything downstream ask the same
-     * service a second question about the same film — the artwork ladder
-     * asks for this film's poster by what it was identified as — which it cannot do from
-     * tags alone, and cannot do by searching again, because an edit made by
-     * hand is the answer to that search.
+     * Nothing writes it. It is what lets anything downstream ask a second
+     * question about the same film — the artwork ladder asks for this film's
+     * poster by what it was identified as — which it cannot do from tags
+     * alone, and cannot do by searching again, because an edit made by hand
+     * is the answer to that search.
      */
     setIdentified(full)
     setLookup({ state: 'idle' })

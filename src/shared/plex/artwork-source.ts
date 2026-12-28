@@ -110,10 +110,11 @@ export interface ArtworkDeps {
   /**
    * The services to ask, in order, once the files next door have nothing.
    *
-   * In the app this is `artworkProviders()` and it holds exactly one entry.
-   * A list rather than a single provider because §2 of the lookup spec is a
-   * ladder of them, and because the order they are asked in is a decision
-   * the caller makes, not one this file should be edited to express.
+   * In the app this is `artworkProviders()`: an ordered list the caller
+   * walks until one of them answers. A list rather than a single provider
+   * because §2 of the lookup spec is a ladder of them, and because the
+   * order they are asked in is a decision the caller makes, not one this
+   * file should be edited to express.
    */
   providers: readonly ArtworkProvider[]
 }
