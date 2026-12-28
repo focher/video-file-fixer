@@ -27,17 +27,35 @@
  */
 
 /**
- * An accented letter reduced to the letter, leaving everything else alone.
+ * An accented Latin letter reduced to the letter, leaving everything else
+ * alone — including every mark that is not a Latin accent.
  *
- * NFKD splits `é` into `e` and a combining acute; removing the combining
- * marks leaves the `e`. Only marks are removed — not every character Unicode
- * calls a diacritic, which would also swallow a standalone `^` or a backtick
- * and so change what a caller sees for input that was pure ASCII all along.
- * Every combining mark sits above U+0300, so ASCII passes through untouched,
- * byte for byte.
+ * NFKD splits `é` into `e` and a combining acute, and removing the acute
+ * leaves the `e`. The question is which marks that split off may be thrown
+ * away, and the answer is narrow on purpose: **only U+0300–U+036F**, the
+ * Combining Diacritical Marks block, which is where the Latin accents live.
+ * What survives is recomposed with NFC, so a character that was precomposed
+ * going in comes back precomposed.
+ *
+ * Removing *every* mark, which this did for one round, is the wrong tool for
+ * a Latin-accent problem and does real damage with it. A dakuten is not an
+ * accent — strip it and `ゴジラ` becomes `コシラ`, a different word. Nor is a
+ * matra — strip it and `किताब` becomes `कताब`. Those titles would then match
+ * each other, and a caller comparing them would write one series' poster
+ * into another series' file in perfect confidence. An unmatched title is
+ * merely unhelpful; a confidently wrong match is the thing every comparison
+ * in this codebase is built to avoid, so the narrow block it is.
+ *
+ * Not `\p{Diacritic}`, either, for a different reason: `^` and `` ` `` are
+ * the two ASCII characters Unicode marks as diacritics, so folding on that
+ * property would delete them and silently change the reduction of input that
+ * was pure ASCII all along. (`\p{Mark}` and `\p{Diacritic}` are not two
+ * spellings of one set — they disagree over some 125 modifier letters as
+ * well — but the ASCII pair is what rules it out here.) No character in
+ * U+0300–U+036F is ASCII, so ASCII passes through byte for byte.
  */
 export function foldAccents(name: string): string {
-  return name.normalize('NFKD').replace(/\p{Mark}/gu, '')
+  return name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
 }
 
 /**
@@ -55,8 +73,10 @@ export function foldAccents(name: string): string {
  * title differ. Worse, it emptied any title not written in Latin script —
  * this library holds `Со мною вот что происходит (1981)` — so every such
  * series matched nothing at all, silently. The decomposition is therefore
- * split off with NFKD and the combining marks removed, and what survives is
- * every letter and digit in any script rather than the twenty-six.
+ * split off with NFKD and the Latin accents removed, and what survives is
+ * every letter, digit and mark in any script rather than the twenty-six
+ * letters. Marks are *kept*, because outside Latin a mark is part of the
+ * word: dropping them would make `ゴジラ` and `コシラ` the same title.
  *
  * A ligature (`Æ`) and a stroked letter (`đ`) do not decompose under NFKD and
  * so still will not match their unaccented spelling. That fails the safe way:
@@ -65,7 +85,7 @@ export function foldAccents(name: string): string {
 export function bareTitle(name: string): string {
   return foldAccents(name)
     .toLowerCase()
-    .replace(/[^\p{Letter}\p{Number}]+/gu, '')
+    .replace(/[^\p{Letter}\p{Number}\p{Mark}]+/gu, '')
 }
 
 /**

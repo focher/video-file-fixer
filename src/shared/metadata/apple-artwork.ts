@@ -223,6 +223,23 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
   let handshake: Promise<Reply> | undefined
 
   /*
+   * Apple has told us to stop, so we have stopped.
+   *
+   * Provider-wide and not per title, which is the only scope that answers
+   * the case it exists for: a bulk run is two hundred *different* films, so
+   * remembering a 429 against the title that drew it leaves two hundred
+   * requests to be made, each one of them to a service that has already said
+   * no. Once is enough to know.
+   *
+   * Set, never cleared. There is no backoff here and no timer, deliberately:
+   * guessing at the shape of an undocumented limiter is how a client ends up
+   * retrying on exactly the wrong schedule. The whole cost of being wrong is
+   * that this run's files take their artwork from the next rung down, and a
+   * picture is never worth failing anything over.
+   */
+  let toldToStop = false
+
+  /*
    * What Apple turned out to hold for one title, keyed by everything that
    * decides it.
    *
@@ -257,7 +274,10 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
    */
   async function read(url: string): Promise<Reply> {
     const reply = await fetch({ url })
-    if (reply.status === 429) return { answered: true }
+    if (reply.status === 429) {
+      toldToStop = true
+      return { answered: true }
+    }
     if (reply.status >= 400) return { answered: false }
     try {
       return { answered: true, body: JSON.parse(reply.text ?? '') as unknown }
@@ -309,6 +329,7 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
     name: 'tv.apple.com',
     async ask(match, shape) {
       try {
+        if (toldToStop) return []
         const query = await params()
         if (query === undefined) return []
         // For an episode this is the series' title, which is what Apple has a

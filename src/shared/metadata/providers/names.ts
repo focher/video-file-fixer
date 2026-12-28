@@ -48,17 +48,20 @@ function withoutExtension(name: string): string {
  * thing in a release name: a gap between words. A path is reduced to its last
  * segment first, because that is the part two systems share.
  *
- * "Not a word" is a letter-or-digit test in any script, and not `[a-z0-9]`,
+ * "Not a word" is a letter, digit or mark in any script, and not `[a-z0-9]`,
  * which it used to be. Twenty-six letters is not what a word is made of: a
  * series named in Cyrillic reduced to the empty string, and `sonarr.ts`
  * reads `wanted === '' ? []`, so Sonarr name matching returned *no matches
  * at all* for it — in the matching path, which is where a file gets
  * identified. Accents are folded for the same reason they are folded in
- * `titles.ts`: `Amélie` must not become `Aml ie`.
+ * `titles.ts`: `Amélie` must not become `Aml ie`. Marks are kept rather than
+ * discarded, because a dakuten or a matra is part of its word and not an
+ * accent on it — `ゴジラ` and `コシラ` are two series, not one.
  *
  * **ASCII in, identical bytes out.** `foldAccents` only removes combining
- * marks, every one of which is above U+0300, and `\p{Letter}\p{Number}` is a
- * superset of `a-z0-9` over the ASCII range. A release name with nothing but
+ * marks in U+0300–U+036F, none of which is ASCII, and
+ * `\p{Letter}\p{Number}\p{Mark}` is a superset of `a-z0-9` over the ASCII
+ * range. A release name with nothing but
  * ASCII in it reduces exactly as it always did, which is the overwhelming
  * majority of them and is pinned by a test.
  */
@@ -68,7 +71,7 @@ export function normalizeName(raw: string | undefined): string {
   const last = segments[segments.length - 1] ?? ''
   return foldAccents(withoutExtension(last))
     .toLowerCase()
-    .replace(/[^\p{Letter}\p{Number}]+/gu, ' ')
+    .replace(/[^\p{Letter}\p{Number}\p{Mark}]+/gu, ' ')
     .trim()
 }
 

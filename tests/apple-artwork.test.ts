@@ -304,6 +304,20 @@ describe('tv.apple.com as a provider', () => {
     for (let file = 0; file < 5; file += 1) expect(await apple.ask(film, 'wide')).toEqual([])
     expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
 
+    // And it is the provider that has stopped, not one title's entry in the
+    // cache. A bulk run is two hundred *different* films, which is the case
+    // this rule was written for: remembering the refusal against the title
+    // that drew it would leave two hundred requests still to make.
+    const run = transport((request) =>
+      request.url.includes('/configurations') ? { status: 200, text: CONFIGURATION } : { status: 429 }
+    )
+    const bulk = appleImages(run.fetch)
+    for (let number = 0; number < 200; number += 1) {
+      expect(await bulk.ask({ ...film, title: `Film Number ${number}`, year: undefined }, 'wide')).toEqual([])
+    }
+    expect(run.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
+    expect(run.urls()).toHaveLength(2)
+
     // And a 429 on the handshake takes Apple out for the run, rather than
     // costing one request per file for the rest of it.
     const atTheDoor = transport((request) =>

@@ -335,6 +335,53 @@ describe('a flat library holding every series at once', () => {
     expect(found?.artwork.bytes, 'a different series is a different series').toBeUndefined()
   })
 
+  it('does not treat a dakuten or a matra as an accent', async () => {
+    /*
+     * The trap on the other side of folding accents. A dakuten is not an
+     * accent on a kana, it is part of the word: throw every mark away and
+     * `ゴジラ` and `コシラ` become one title, and a poster from one series
+     * lands in a file of the other with full confidence. An unmatched title
+     * is unhelpful; a confidently wrong match is the thing this rung exists
+     * to prevent, so only the Latin accent block is folded.
+     */
+    files.clear()
+    put(`${FLAT}/コシラ S1E1.m4v`, mp4With(andor))
+    const wrong = await finder.find({
+      directory: FLAT,
+      stem: 'ゴジラ S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'ゴジラ'
+    })
+    expect(wrong?.artwork.bytes, 'a voiced kana is a different word').toBeUndefined()
+
+    files.clear()
+    put(`${FLAT}/कताब S1E1.m4v`, mp4With(andor))
+    const matra = await finder.find({
+      directory: FLAT,
+      stem: 'किताब S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'किताब'
+    })
+    expect(matra?.artwork.bytes, 'a matra is part of its syllable').toBeUndefined()
+  })
+
+  it('still lets a marked name find its own series', async () => {
+    // The other half of the one above: keeping marks must not make a name
+    // fail to match itself.
+    files.clear()
+    put(`${FLAT}/ゴジラ S1E1.m4v`, mp4With(landman))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'ゴジラ S1E4',
+      isEpisode: true,
+      season: 1,
+      show: 'ゴジラ'
+    })
+    expect(found?.artwork.bytes).toEqual(landman)
+  })
+
   it('folds an accent rather than dropping the letter', async () => {
     // `Amelie` against `Amélie` is the commonest spelling difference there
     // is, and deleting the accented letter makes it unmatchable.

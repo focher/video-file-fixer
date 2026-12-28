@@ -80,6 +80,22 @@ describe('reading a release name', () => {
   })
 
   /*
+   * Only the Latin accent block is folded. Everywhere else a mark is part of
+   * the word, not an ornament on it, and flattening them would make two
+   * different releases reduce to one name — which `matchesByName` would then
+   * report as a service *stating* what a file is.
+   */
+  it('keeps a mark that is part of its word rather than an accent on it', () => {
+    expect(normalizeName('ゴジラ.1954.1080p.mkv')).toBe('ゴジラ 1954 1080p')
+    expect(normalizeName('ゴジラ')).not.toBe(normalizeName('コシラ'))
+    expect(normalizeName('ガンダム')).not.toBe(normalizeName('カンタム'))
+    expect(normalizeName('バス')).not.toBe(normalizeName('パス'))
+    expect(normalizeName('किताब')).not.toBe(normalizeName('कताब'))
+    // And the same name still reduces to itself, however it was composed.
+    expect(normalizeName('ゴジラ.1954')).toBe(normalizeName('ゴジラ 1954'))
+  })
+
+  /*
    * The guard on the change above. Release names are overwhelmingly ASCII,
    * and for ASCII this reduction must be the same function it has always
    * been, character for character — a widened character class that quietly
