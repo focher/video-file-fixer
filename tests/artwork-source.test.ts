@@ -410,6 +410,32 @@ describe('a flat library holding every series at once', () => {
     expect(found?.artwork.bytes, 'a prefix match is how this goes wrong again').not.toEqual(andor)
   })
 
+  it('does not let a shorter name answer for a longer one either', async () => {
+    /*
+     * The mirror of the test above, and the direction that actually costs
+     * something. "Equality, never resemblance" is two claims, and the one
+     * above only makes the first: there, the name on disk is the longer of
+     * the two, and a prefix test fails anyway because the short name cannot
+     * begin with the long one.
+     *
+     * Turn it around and the prefix test succeeds: a file of `The Office`
+     * sitting in the same flat folder would be handed to `The Office UK`,
+     * and the American show's poster would go into the British one's
+     * episode. Both directions have to be refused for the rule to mean
+     * anything.
+     */
+    files.clear()
+    put(`${FLAT}/The Office S2E1.m4v`, mp4With(andor))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'The Office UK S2E4',
+      isEpisode: true,
+      season: 2,
+      show: 'The Office UK'
+    })
+    expect(found?.artwork.bytes, 'the shorter name is still a different show').not.toEqual(andor)
+  })
+
   it('behaves as it always did when nobody can say whose episode it is', async () => {
     // No `show` on the request: the folder is all there is to go on, which
     // is a guess, and a guess is still better than no picture.

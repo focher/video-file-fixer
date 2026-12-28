@@ -96,6 +96,29 @@ describe('reading a release name', () => {
   })
 
   /*
+   * The guard on `\p{Mark}` being in the kept class, which the four pairs
+   * above do not actually provide.
+   *
+   * Kana cannot provide it: NFC puts コ and its dakuten back together, so by
+   * the time the character class is applied there is no loose mark left for
+   * it to decide about, and `ゴジラ` survives either way. Devanagari is where
+   * it bites, because NFC does not compose a matra into its consonant — and
+   * even there, inequality is the wrong assertion: drop the marks and the
+   * matras become *spaces* rather than vanishing, so `किताब` and `कताब` still
+   * come out different, by accident, while both have been shredded into
+   * separate letters.
+   *
+   * So this pins the output itself, and the collision the shredding actually
+   * causes: a word is not the same release name as its own letters spelt out
+   * with spaces between them.
+   */
+  it('keeps an Indic word whole instead of splitting it at every matra', () => {
+    expect(normalizeName('किताब')).toBe('किताब')
+    expect(normalizeName('किताब.1990.1080p.WEB-DL')).toBe('किताब 1990 1080p web dl')
+    expect(normalizeName('किताब')).not.toBe(normalizeName('क त ब'))
+  })
+
+  /*
    * The guard on the change above. Release names are overwhelmingly ASCII,
    * and for ASCII this reduction must be the same function it has always
    * been, character for character — a widened character class that quietly
