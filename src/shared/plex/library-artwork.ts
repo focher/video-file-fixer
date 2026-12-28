@@ -180,6 +180,13 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
           stem,
           isEpisode: looksLikeEpisode(tags, file.fileName),
           season,
+          /*
+           * Whose episode this is, where the file or the edit says. Under a
+           * flat `TV Shows/` folder the season number alone would let a
+           * neighbour from a different series answer, and a wrong poster is
+           * worse than none. Absent, the rung behaves as it always did.
+           */
+          show: tags.show || guessEpisode(file.fileName)?.show,
           match: request.match,
           /*
            * Only when replacing. The file sits in the folder the scan walks,

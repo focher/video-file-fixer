@@ -36,6 +36,24 @@ export interface ArtworkRequest {
   stem: string
   isEpisode: boolean
   season?: number
+  /**
+   * Which series this is, where that is known.
+   *
+   * The episode rung used to trust the folder: every readable file under
+   * the show directory was a candidate, ranked only by how near its season
+   * number was to the wanted one. That is harmless under
+   * `TV Shows/Show/Season NN/`, where the folder already is one show — and
+   * wrong under a flat `TV Shows/` holding every episode of everything,
+   * which plenty of libraries are. A Landman episode would be handed
+   * whichever season 2 file sorted first, from any series in there.
+   *
+   * The film rung has always refused to do this: `sameFilm` insists on a
+   * stem match, for the reason §7.1 gives — a wrong poster written into a
+   * file is worse than no poster at all. This is the same rule for
+   * episodes. Where the series is not known the rung behaves as it always
+   * did, because a folder-wide guess is still better than nothing.
+   */
+  show?: string
   match?: MetadataMatch
   /**
    * One file the scan must not read, by its full path.
@@ -122,6 +140,22 @@ const DEPTH = 3
 
 /** The containers `readArtwork` can parse. Anything else costs no read at all. */
 const READABLE = new Set(['.m4v', '.mp4', '.mov'])
+
+/**
+ * Two names for the same series, allowing for how people write them.
+ *
+ * Case, punctuation and spacing differ freely between a file's name and the
+ * `show` tag a database wrote — "Marvel's Daredevil" against
+ * "Marvels.Daredevil" — and none of that difference means a different show.
+ * What is left after stripping it is compared whole: a prefix match would
+ * let `The Office` answer for `The Office UK`, which is exactly the mistake
+ * being closed.
+ */
+function sameShow(a: string, b: string): boolean {
+  const bare = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const left = bare(a)
+  return left.length > 0 && left === bare(b)
+}
 
 /** Plex's edition forms: `Film (1989) {edition-Extended}` and `Film (1989) - Extended`. */
 function sameFilm(fileStem: string, stem: string): boolean {
@@ -212,6 +246,9 @@ export function artworkFinder(deps: ArtworkDeps): {
       if (path === request.exclude) continue
       const guessed = guessEpisode(name)
       if (!guessed) continue
+      // Under a flat library the folder says nothing about whose episode
+      // this is, and the name is the only thing that does.
+      if (request.show && !sameShow(guessed.show, request.show)) continue
       candidates.push({ path, season: guessed.season })
     }
     // Same season first, then the nearest seasons; the name keeps it repeatable.
@@ -249,7 +286,7 @@ export function artworkFinder(deps: ArtworkDeps): {
      * arrival and for every ordinary repair, so the sharing that makes a
      * season cost one scan is exactly as it was.
      */
-    const what = request.isEpisode ? String(request.season ?? '') : request.stem
+    const what = request.isEpisode ? `${request.show ?? ''}\u0000${request.season ?? ''}` : request.stem
     const key = `${request.directory}\u0000${what}\u0000${request.exclude ?? ''}`
     let scan = scans.get(key)
     if (!scan) {

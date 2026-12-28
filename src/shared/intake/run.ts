@@ -853,6 +853,13 @@ export class IntakeRun {
             stem,
             isEpisode,
             season: /^\d+$/.test(season) ? Number(season) : undefined,
+            /*
+             * Whose episode this is. The destination folder is the series'
+             * own under the templates, but a flat library — or a hold
+             * folder — is one folder holding everything, and there the
+             * season number alone would let another show's poster answer.
+             */
+            show: tags.show || guessEpisode(item.fileName)?.show,
             match: item.match
           })
         : undefined

@@ -120,7 +120,13 @@ function make() {
 }
 
 function episodeRequest(
-  input: { season: number; episode?: number; match?: MetadataMatch; directory?: string } = { season: 1 }
+  input: {
+    season: number
+    episode?: number
+    match?: MetadataMatch
+    directory?: string
+    show?: string
+  } = { season: 1 }
 ): ArtworkRequest {
   const episode = input.episode ?? 9
   return {
@@ -128,6 +134,7 @@ function episodeRequest(
     stem: `Andor - S${input.season}E${episode} - New`,
     isEpisode: true,
     season: input.season,
+    show: input.show,
     match: input.match
   }
 }
@@ -212,6 +219,107 @@ describe('the files next door', () => {
     const one = await finder.find(episodeRequest({ season: 1, directory: SHOW }))
     expect(two?.artwork.bytes).toEqual(seasonTwoArt)
     expect(one?.artwork.bytes).toEqual(seasonOneArt)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * Whose episode is this
+ * ------------------------------------------------------------------ */
+
+/*
+ * A library with no `Season NN` folders anywhere — every episode of every
+ * series in one directory — which is the shape this user's `TV Shows` root
+ * actually has. The rung used to rank candidates by season number alone, so
+ * the folder was the only thing saying which show was being asked about, and
+ * in this layout the folder says nothing at all: a Landman episode would be
+ * handed whichever season 2 file sorted first, from any series in there.
+ *
+ * The film rung has always refused the equivalent. A wrong poster written
+ * into a file is worse than no poster at all.
+ */
+describe('a flat library holding every series at once', () => {
+  const FLAT = '/lib/TV Shows'
+  const landman = JPEG(11)
+  const andor = JPEG(12)
+
+  beforeEach(() => {
+    put(`${FLAT}/Andor S2E1 - Sagrona.m4v`, mp4With(andor))
+    put(`${FLAT}/Landman S2E2 - Sins of the Father.m4v`, mp4With(landman))
+  })
+
+  const flatRequest = (show?: string): ArtworkRequest => ({
+    directory: FLAT,
+    stem: 'Landman S2E5 - Empires',
+    isEpisode: true,
+    season: 2,
+    show
+  })
+
+  it('takes the picture from the same show, not the first file of the season', async () => {
+    const found = await finder.find(flatRequest('Landman'))
+    expect(found?.artwork.bytes, 'Andor sorts first and is the same season').toEqual(landman)
+  })
+
+  it('would rather ask the database than write another show’s poster', async () => {
+    files.delete(`${FLAT}/Landman S2E2 - Sins of the Father.m4v`)
+    // Nothing of this show is in, so the rung has no answer and the ladder
+    // moves on rather than taking Andor's.
+    const match: MetadataMatch = {
+      provider: 'tmdb',
+      id: '1',
+      kind: 'tv',
+      title: 'Landman',
+      tmdbId: 240411,
+      pathMatch: false
+    }
+    const found = await finder.find({ ...flatRequest('Landman'), match })
+    expect(found?.artwork.bytes, 'the neighbour is the wrong series').not.toEqual(andor)
+    expect(found?.from).toBe('themoviedb.org')
+  })
+
+  it('reads the name the way people write it, not byte for byte', async () => {
+    files.clear()
+    put(`${FLAT}/Marvels.Daredevil.S02E01.m4v`, mp4With(landman))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'Marvels.Daredevil.S02E07',
+      isEpisode: true,
+      season: 2,
+      show: "Marvel's Daredevil"
+    })
+    expect(found?.artwork.bytes).toEqual(landman)
+  })
+
+  it('does not let a longer name answer for a shorter one', async () => {
+    files.clear()
+    put(`${FLAT}/The Office UK S2E1.m4v`, mp4With(andor))
+    const found = await finder.find({
+      directory: FLAT,
+      stem: 'The Office S2E4',
+      isEpisode: true,
+      season: 2,
+      show: 'The Office'
+    })
+    expect(found?.artwork.bytes, 'a prefix match is how this goes wrong again').not.toEqual(andor)
+  })
+
+  it('behaves as it always did when nobody can say whose episode it is', async () => {
+    // No `show` on the request: the folder is all there is to go on, which
+    // is a guess, and a guess is still better than no picture.
+    const found = await finder.find(flatRequest())
+    expect(found?.artwork.bytes).toEqual(andor)
+  })
+
+  it('keeps two shows’ answers apart in the cache', async () => {
+    expect((await finder.find(flatRequest('Landman')))?.artwork.bytes).toEqual(landman)
+    const other = await finder.find({
+      directory: FLAT,
+      stem: 'Andor S2E9 - New',
+      isEpisode: true,
+      season: 2,
+      show: 'Andor'
+    })
+    expect(other?.artwork.bytes).toEqual(andor)
   })
 })
 
