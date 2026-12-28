@@ -1065,7 +1065,21 @@ describe('the metadata screen', () => {
     expect(source.indexOf('Replace the artwork this file already has')).toBeLessThan(
       source.indexOf('Give this file artwork')
     )
-    expect(source).toContain('...(!hasArtwork && setArtwork ? { setArtwork: true } : {})')
+    expect(source).toContain('...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {})')
+  })
+
+  /*
+   * And not on a container with nowhere to put one. Matroska has no `covr`,
+   * the ladder declines a file on its way to one, and an edit asking for a
+   * picture there is a plan the runner takes down the ordinary remux: the
+   * whole film copied, nothing written into it. The box has to be behind a
+   * container test, and so does the field it sets.
+   */
+  it('does not offer it for a container that cannot carry a picture', async () => {
+    const source = await readFile(dialog, 'utf8')
+    expect(source).toContain('const canCarryArtwork = isMp4Container(file.extension)')
+    expect(source).toContain(': canCarryArtwork ? (')
+    expect(source).toContain('...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {})')
   })
 })
 

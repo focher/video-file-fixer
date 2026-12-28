@@ -25,6 +25,7 @@ import {
 } from '@shared/plex/metadata.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { coverArtStreams } from '@shared/plex/tracks.js'
+import { isMp4Container } from '@shared/plex/mp4-tags.js'
 import { analyzeEditOnly, writeCost } from '@shared/plex/edit-only.js'
 import LanguagePicker from './LanguagePicker.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '@shared/tmdb.js'
@@ -115,6 +116,17 @@ export default function MetadataDialog({
    */
   const [setArtwork, setSetArtwork] = useState(false)
   /*
+   * And only where there is somewhere to put one.
+   *
+   * Matroska has no `covr` and nothing that writes one: the ladder declines
+   * a file on its way to one, so no poster is ever staged, and an edit
+   * asking for a picture is a plan the runner takes down the ordinary remux
+   * — the whole film copied, nothing written into it, reported as repaired.
+   * The cost line even says so out loud: "Copies the file once — there is
+   * nothing to change."
+   */
+  const canCarryArtwork = isMp4Container(file.extension)
+  /*
    * The picture itself, beside the tick that offers to replace it.
    *
    * The probe already says whether there is one; this is what it looks like,
@@ -194,10 +206,10 @@ export default function MetadataDialog({
       tags,
       tracks,
       ...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
-      ...(!hasArtwork && setArtwork ? { setArtwork: true } : {}),
+      ...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {}),
       ...(identified ? { match: identified } : {})
     }),
-    [tags, tracks, hasArtwork, replaceArtwork, setArtwork, identified]
+    [tags, tracks, hasArtwork, canCarryArtwork, replaceArtwork, setArtwork, identified]
   )
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
@@ -425,7 +437,7 @@ export default function MetadataDialog({
                   its neighbours in this folder use, or one fetched from themoviedb.org when nobody is in.
                 </p>
               </>
-            ) : (
+            ) : canCarryArtwork ? (
               <>
                 <label className="block-field block-inline">
                   <input
@@ -441,7 +453,7 @@ export default function MetadataDialog({
                   file lies, without copying the film.
                 </p>
               </>
-            )}
+            ) : null}
           </section>
 
           <section className="metadata-lookup">

@@ -194,6 +194,21 @@ describe('what it will cost, said before it is run', () => {
     const alone = analyzeEditOnly(file, inPlace, { tags: {}, tracks: {}, replaceArtwork: true })
     expect(writeCost(alone, inPlace)).toContain('Copies the file once')
   })
+
+  /*
+   * And the same for a first picture, which is what the metadata screen's
+   * container test is there to stop anybody asking for. Matroska has no
+   * `covr`, so no poster is ever staged for one: the plan is a remux, the
+   * film is copied, nothing is written into it, and this line says in so
+   * many words that it will copy the file to change nothing. Offering a box
+   * that leads here would be the untruth finding I3 was raised to remove.
+   */
+  it('would bill a first picture on a Matroska file the same way', () => {
+    const file = mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
+    const alone = analyzeEditOnly(file, inPlace, { tags: {}, tracks: {}, setArtwork: true })
+    expect(alone.plan.strategy, 'the premise: it plans a rewrite').toBe('remux')
+    expect(writeCost(alone, inPlace)).toBe('Copies the file once — there is nothing to change.')
+  })
 })
 
 /**
