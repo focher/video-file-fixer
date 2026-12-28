@@ -213,9 +213,57 @@ describe('tv.apple.com as a provider', () => {
     const net = service()
     const apple = appleImages(net.fetch)
     await apple.ask(film, 'wide')
-    await apple.ask(film, 'poster')
+    await apple.ask(episode, 'wide')
     expect(net.urls().filter((url) => url.includes('/configurations'))).toHaveLength(1)
-    expect(net.urls()).toHaveLength(5)
+  })
+
+  it('asks about one title once, however many files are that title', async () => {
+    // A ten-episode season is ten files and one show. Twenty requests at an
+    // unauthenticated service with no published rate limit, nineteen of them
+    // already answered, is how a source gets itself blocked.
+    const net = service({
+      search: {
+        status: 200,
+        text: searchReply([result({ id: SHOW_ID, title: 'Davos 1917', type: 'Show', releaseDate: 1702771200000 })])
+      }
+    })
+    const apple = appleImages(net.fetch)
+    for (let number = 1; number <= 10; number += 1) {
+      expect(await apple.ask({ ...episode, episode: number }, 'poster')).toHaveLength(2)
+    }
+    expect(net.urls()).toEqual([
+      `${API}/configurations?caller=js&v=82&sf=143441&locale=en-US`,
+      `${API}/search?${PARAMS}&searchTerm=Davos%201917`,
+      `${API}/shows/${SHOW_ID}?${PARAMS}`
+    ])
+  })
+
+  it('asks once for both shapes, because one reply holds both', async () => {
+    const net = service()
+    const apple = appleImages(net.fetch)
+    expect(pickImage(await apple.ask(film, 'wide'), 'wide')?.url).toBe(POSTER_ART)
+    expect(pickImage(await apple.ask(film, 'poster'), 'poster')?.url).toBe(CONTENT_IMAGE_TALL)
+    expect(net.urls()).toHaveLength(3)
+  })
+
+  it('keeps a film, a series and another year of the same name apart', async () => {
+    const net = service({
+      search: { status: 200, text: searchReply([result({ id: 'umc.x', title: 'Severance', type: 'Movie' })]) }
+    })
+    const apple = appleImages(net.fetch)
+    const severance: MetadataMatch = { ...film, title: 'Severance', year: '2006' }
+    await apple.ask(severance, 'wide')
+    await apple.ask({ ...severance, kind: 'tv' }, 'wide')
+    await apple.ask({ ...severance, year: '2022' }, 'wide')
+    expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(3)
+  })
+
+  it('caches the empty answer too, so a title Apple has never heard of is asked once', async () => {
+    const net = service({ search: { status: 200, text: searchReply([]) } })
+    const apple = appleImages(net.fetch)
+    expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(await apple.ask(film, 'poster')).toEqual([])
+    expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
   })
 
   it('takes posterArt for wide and contentImageTall for poster', async () => {
@@ -310,6 +358,59 @@ describe('tv.apple.com as a provider', () => {
     expect(net.urls()).toHaveLength(2)
   })
 
+  it('refuses a Movie for a series, as it refuses a Show for a film', async () => {
+    // Apple lists a film and a series both called `Severance`, which is the
+    // case that makes the kind check load-bearing in both directions.
+    const both = [
+      result({ id: 'umc.film', title: 'Severance', type: 'Movie', releaseDate: 1136073600000 }),
+      result({ id: 'umc.series', title: 'Severance', type: 'Show', releaseDate: 1644796800000 })
+    ]
+
+    const forSeries = service({ search: { status: 200, text: searchReply([both[0]!]) } })
+    expect(await appleImages(forSeries.fetch).ask({ ...episode, title: 'Severance' }, 'poster')).toEqual([])
+    expect(forSeries.urls()).toHaveLength(2)
+
+    const forFilm = service({ search: { status: 200, text: searchReply([both[1]!]) } })
+    expect(await appleImages(forFilm.fetch).ask({ ...film, title: 'Severance' }, 'wide')).toEqual([])
+    expect(forFilm.urls()).toHaveLength(2)
+
+    // And with both on offer, each takes its own.
+    const series = service({ search: { status: 200, text: searchReply(both) } })
+    await appleImages(series.fetch).ask({ ...episode, title: 'Severance' }, 'poster')
+    expect(series.urls()[2]).toBe(`${API}/shows/umc.series?${PARAMS}`)
+
+    const movie = service({ search: { status: 200, text: searchReply(both) } })
+    await appleImages(movie.fetch).ask({ ...film, title: 'Severance' }, 'wide')
+    expect(movie.urls()[2]).toBe(`${API}/movies/umc.film?${PARAMS}`)
+  })
+
+  it('folds an accent rather than dropping it, and leaves another script alone', async () => {
+    // `Amelie` against `Amélie` is the commonest spelling difference there is,
+    // and a reduction that deletes the accented letter can never match it.
+    const accented = service({
+      search: { status: 200, text: searchReply([result({ id: 'umc.amelie', title: 'Amélie', type: 'Movie' })]) }
+    })
+    await appleImages(accented.fetch).ask({ ...film, title: 'Amelie', year: undefined }, 'wide')
+    expect(accented.urls()[2]).toBe(`${API}/movies/umc.amelie?${PARAMS}`)
+
+    // Stripping to `[a-z0-9]` would empty both sides of this and match them
+    // on nothing at all.
+    const cyrillic = service({
+      search: {
+        status: 200,
+        text: searchReply([
+          result({ id: 'umc.other', title: 'Москва слезам не верит', type: 'Movie' }),
+          result({ id: 'umc.right', title: 'Со мною вот что происходит', type: 'Movie' })
+        ])
+      }
+    })
+    await appleImages(cyrillic.fetch).ask(
+      { ...film, title: 'Со мною вот что происходит', year: undefined },
+      'wide'
+    )
+    expect(cyrillic.urls()[2]).toBe(`${API}/movies/umc.right?${PARAMS}`)
+  })
+
   it('offers nothing when nothing carries the title we asked about', async () => {
     // The no-guess rule. A search engine always answers, and the first answer
     // is not evidence: a wrong poster written into a file is worse than none.
@@ -352,16 +453,22 @@ describe('tv.apple.com as a provider', () => {
   })
 
   it('tries the configuration again after it failed, rather than giving up for good', async () => {
+    // A refusal, then a transport that threw outright, then the real thing.
+    // Neither failure may be the one that is kept: a rejected promise left in
+    // the cache would silence Apple for the whole of a bulk run.
     let attempt = 0
     const net = transport((request) => {
       if (request.url.includes('/configurations')) {
         attempt += 1
-        return attempt === 1 ? { status: 500 } : { status: 200, text: CONFIGURATION }
+        if (attempt === 1) return { status: 500 }
+        if (attempt === 2) return Promise.reject(new Error('not answering'))
+        return { status: 200, text: CONFIGURATION }
       }
       if (request.url.includes('/search')) return { status: 200, text: SEARCH }
       return { status: 200, text: DETAILS }
     })
     const apple = appleImages(net.fetch)
+    expect(await apple.ask(film, 'wide')).toEqual([])
     expect(await apple.ask(film, 'wide')).toEqual([])
     expect(await apple.ask(film, 'wide')).toHaveLength(2)
   })

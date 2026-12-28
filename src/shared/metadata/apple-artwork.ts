@@ -66,17 +66,34 @@ const WANTED: Record<ArtworkShape, readonly string[]> = {
 }
 
 /**
- * Two titles that are the same title, allowing for how people write them.
+ * A title reduced to what two spellings of it have in common.
  *
- * The same reduction `artwork-source.ts` uses to compare show names, for the
- * same reason: case, apostrophes, dots and spacing differ freely between what
- * a database holds and what Apple prints — "Marvel's Daredevil" against
+ * Case, apostrophes, dots and spacing differ freely between what a database
+ * holds and what Apple prints — "Marvel's Daredevil" against
  * "Marvels.Daredevil" — and none of that means a different programme. What is
  * left is compared whole, never as a prefix, so `1917 - The Real Story` can
  * never answer for `1917`.
+ *
+ * Accents are *folded* and not dropped. `artwork-source.ts`'s `sameShow` does
+ * the same job by keeping `[a-z0-9]`, which deletes an accented letter rather
+ * than reducing it: `Amélie` becomes `amlie` and can then never match a file
+ * tagged `Amelie`, which is the one spelling difference most likely to turn
+ * up. Worse, it empties any title written in a non-Latin script — this
+ * library holds `Со мною вот что происходит (1981)` — turning "no confident
+ * match" into "nothing to compare". So the decomposition is split off with
+ * NFKD and the combining marks removed, and what survives is every letter and
+ * digit in any script rather than the twenty-six.
+ *
+ * A ligature (`Æ`) and a stroked letter (`đ`) do not decompose and so still
+ * fail to match their unaccented spelling. That fails the safe way: no
+ * candidates, and TMDB answers instead.
  */
 function bare(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  return name
+    .normalize('NFKD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^\p{Letter}\p{Number}]+/gu, '')
 }
 
 /**
@@ -187,8 +204,7 @@ function candidate(image: unknown): ImageCandidate | undefined {
 }
 
 /** What this title offers for this shape: its own image first, then the other. */
-function candidates(content: unknown, shape: ArtworkShape): ImageCandidate[] {
-  const images = asRecord(asRecord(content)?.images)
+function candidates(images: Record<string, unknown> | undefined, shape: ArtworkShape): ImageCandidate[] {
   if (!images) return []
   const found: ImageCandidate[] = []
   for (const name of WANTED[shape]) {
@@ -201,13 +217,34 @@ function candidates(content: unknown, shape: ArtworkShape): ImageCandidate[] {
 /**
  * tv.apple.com.
  *
- * No credential to read, so nothing to pass but the transport. The handshake
- * is held for the life of the provider — one finder serves a whole season or a
- * whole bulk run — and a handshake that failed is not held, so an outage
- * lasting one file does not silence the source for the rest of them.
+ * No credential to read, so nothing to pass but the transport.
+ *
+ * Two things are held for the life of the provider, which is the life of one
+ * finder — a season, or a bulk run. The handshake, because it is the same
+ * answer every time; and what each title turned out to be, because a ten
+ * episode season is ten files asking about one show. Without the second,
+ * tagging that season would put twenty requests to an unauthenticated service
+ * with no published rate limit, nineteen of them asking a question already
+ * answered. The neighbour rung caches its folder scan for exactly this reason.
  */
 export function appleImages(fetch: Fetch): ArtworkProvider {
   let handshake: Promise<string | undefined> | undefined
+
+  /*
+   * What Apple holds for one title, keyed by everything that decides it.
+   *
+   * The promise is cached, not the result, so eight episodes asked about at
+   * once share one lookup rather than racing eight. Shape is deliberately not
+   * in the key: the images map holds every shape at once, so a file wanting a
+   * poster and a file wanting a wide image are one question.
+   *
+   * An empty answer is cached too, the way the neighbour scan caches a folder
+   * with nothing in it: a show Apple has never heard of must not be searched
+   * for once per episode. The cost is that a lookup lost to a passing 500 is
+   * lost for the rest of the run, which is the right way round — the whole
+   * point of this cache is to be gentle with a service nobody is paying for.
+   */
+  const lookups = new Map<string, Promise<Record<string, unknown> | undefined>>()
 
   /** The JSON behind a URL, or nothing. Never throws for a reply it dislikes. */
   async function read(url: string): Promise<unknown> {
@@ -221,10 +258,30 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
   }
 
   async function params(): Promise<string | undefined> {
-    const pending = (handshake ??= read(CONFIGURATION).then(requiredParams, () => undefined))
+    // `.catch` and not `.then`'s second argument: that one handles a rejected
+    // `read` and lets anything `requiredParams` itself threw straight through,
+    // which would leave a rejected promise cached here for good. Nothing in
+    // `requiredParams` throws today; this file's one promise is that nothing
+    // ever will, and a trap this cheap to close is not worth leaving open.
+    const pending = (handshake ??= read(CONFIGURATION).then(requiredParams).catch(() => undefined))
     const found = await pending
     if (found === undefined) handshake = undefined
     return found
+  }
+
+  /** Search for a title, then read its images. One round trip pair, once. */
+  async function images(
+    query: string,
+    title: string,
+    kind: MetadataKind,
+    year: string | undefined
+  ): Promise<Record<string, unknown> | undefined> {
+    const found = await read(`${API}/search?${query}&searchTerm=${encodeURIComponent(title)}`)
+    const id = chosenResult(searchResults(found), title, kind, year)
+    if (id === undefined) return undefined
+    const resource = kind === 'movie' ? 'movies' : 'shows'
+    const details = await read(`${API}/${resource}/${encodeURIComponent(id)}?${query}`)
+    return asRecord(asRecord(asRecord(asRecord(details)?.data)?.content)?.images)
   }
 
   return {
@@ -238,13 +295,17 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
         const title = asText(match.title)
         if (title === undefined) return []
 
-        const found = await read(`${API}/search?${query}&searchTerm=${encodeURIComponent(title)}`)
-        const id = chosenResult(searchResults(found), title, match.kind, match.year)
-        if (id === undefined) return []
-
-        const resource = match.kind === 'movie' ? 'movies' : 'shows'
-        const details = await read(`${API}/${resource}/${encodeURIComponent(id)}?${query}`)
-        return candidates(asRecord(asRecord(details)?.data)?.content, shape)
+        // Kind and year are in the key as well as the title: a film and a
+        // series of the same name are two answers, and so are two series of
+        // the same name from different years. A tv match carries a year —
+        // Sonarr sets it, TMDB passes it through.
+        const key = `${match.kind}\u0000${bare(title)}\u0000${match.year ?? ''}`
+        let lookup = lookups.get(key)
+        if (!lookup) {
+          lookup = images(query, title, match.kind, match.year).catch(() => undefined)
+          lookups.set(key, lookup)
+        }
+        return candidates(await lookup, shape)
       } catch {
         return []
       }
