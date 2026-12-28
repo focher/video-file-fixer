@@ -124,6 +124,10 @@ export default function MetadataDialog({
    * — the whole film copied, nothing written into it, reported as repaired.
    * The cost line even says so out loud: "Copies the file once — there is
    * nothing to change."
+   *
+   * It governs both boxes. A Matroska file can carry an `attached_pic`
+   * track, so `hasArtwork` is true for one and the replace box was offered
+   * there too — the same untruth, from the same cause, one line up.
    */
   const canCarryArtwork = isMp4Container(file.extension)
   /*
@@ -205,7 +209,7 @@ export default function MetadataDialog({
     () => ({
       tags,
       tracks,
-      ...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
+      ...(hasArtwork && canCarryArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
       ...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {}),
       ...(identified ? { match: identified } : {})
     }),
@@ -417,12 +421,15 @@ export default function MetadataDialog({
               <Artwork artwork={carried} label="What this file carries" />
             </ArtworkRow>
             {/*
-              * One box or the other, never both. "Replace the artwork this
-              * file already has" is a sentence that means nothing about a
-              * file with none, and "give this file artwork" is a question
-              * already answered for a file that has some.
+              * One box or the other, never both, and neither where the
+              * container has nowhere to put a picture. "Replace the artwork
+              * this file already has" is a sentence that means nothing
+              * about a file with none, and "give this file artwork" is a
+              * question already answered for a file that has some — and
+              * both of them, on a Matroska file, offer to copy the whole
+              * film and write nothing into it.
               */}
-            {hasArtwork ? (
+            {!canCarryArtwork ? null : hasArtwork ? (
               <>
                 <label className="block-field block-inline">
                   <input
@@ -437,7 +444,7 @@ export default function MetadataDialog({
                   its neighbours in this folder use, or one fetched from themoviedb.org when nobody is in.
                 </p>
               </>
-            ) : canCarryArtwork ? (
+            ) : (
               <>
                 <label className="block-field block-inline">
                   <input
@@ -453,7 +460,7 @@ export default function MetadataDialog({
                   file lies, without copying the film.
                 </p>
               </>
-            ) : null}
+            )}
           </section>
 
           <section className="metadata-lookup">

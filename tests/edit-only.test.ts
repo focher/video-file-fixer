@@ -192,7 +192,12 @@ describe('what it will cost, said before it is run', () => {
   it('still bills an artwork save on a Matroska file as a copy', () => {
     const file = mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
     const alone = analyzeEditOnly(file, inPlace, { tags: {}, tracks: {}, replaceArtwork: true })
-    expect(writeCost(alone, inPlace)).toContain('Copies the file once')
+    // The exact sentence, because it is the reason the metadata screen's
+    // container test governs the replace box as well as the other one: a
+    // Matroska file carrying an `attached_pic` track has a picture to
+    // replace and nowhere to put the replacement, so ticking the box
+    // copied the whole film and wrote nothing into it.
+    expect(writeCost(alone, inPlace)).toBe('Copies the file once — there is nothing to change.')
   })
 
   /*

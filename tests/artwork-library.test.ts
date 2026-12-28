@@ -1039,15 +1039,15 @@ describe('the metadata screen', () => {
     expect(source).toContain('useState(false)')
     expect(source).toContain('coverArtStreams(file).length > 0')
     // The offer is inside the `hasArtwork` branch: nothing to replace, no box.
-    expect(source).toContain('{hasArtwork ? (')
-    expect(source.indexOf('{hasArtwork ? (')).toBeLessThan(
+    expect(source).toContain('{!canCarryArtwork ? null : hasArtwork ? (')
+    expect(source.indexOf('{!canCarryArtwork ? null : hasArtwork ? (')).toBeLessThan(
       source.indexOf('Replace the artwork this file already has')
     )
   })
 
   it('puts it on the edit, and only when there is something to replace', async () => {
     const source = await readFile(dialog, 'utf8')
-    expect(source).toContain('...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
+    expect(source).toContain('...(hasArtwork && canCarryArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
   })
 
   /*
@@ -1061,7 +1061,7 @@ describe('the metadata screen', () => {
     const source = await readFile(dialog, 'utf8')
     expect(source).toContain('Give this file artwork')
     // The other arm of the same conditional: one box or the other, never both.
-    expect(source).toContain('{hasArtwork ? (')
+    expect(source).toContain('{!canCarryArtwork ? null : hasArtwork ? (')
     expect(source.indexOf('Replace the artwork this file already has')).toBeLessThan(
       source.indexOf('Give this file artwork')
     )
@@ -1075,11 +1075,18 @@ describe('the metadata screen', () => {
    * whole film copied, nothing written into it. The box has to be behind a
    * container test, and so does the field it sets.
    */
-  it('does not offer it for a container that cannot carry a picture', async () => {
+  it('offers neither box for a container that cannot carry a picture', async () => {
     const source = await readFile(dialog, 'utf8')
     expect(source).toContain('const canCarryArtwork = isMp4Container(file.extension)')
-    expect(source).toContain(': canCarryArtwork ? (')
+    // One gate in front of both arms, rather than one arm each. A Matroska
+    // file can carry an `attached_pic` track, so `hasArtwork` is true for
+    // one and the replace box had the same gap the give box did.
+    expect(source).toContain('{!canCarryArtwork ? null : hasArtwork ? (')
+    expect(source).toContain('...(hasArtwork && canCarryArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
     expect(source).toContain('...(!hasArtwork && canCarryArtwork && setArtwork ? { setArtwork: true } : {})')
+    // And nothing reaches either box from behind the gate.
+    expect(source).not.toContain('...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
+    expect(source).not.toContain('...(!hasArtwork && setArtwork ? { setArtwork: true } : {})')
   })
 })
 
