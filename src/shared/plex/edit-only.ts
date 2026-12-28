@@ -29,7 +29,7 @@ import { languageName, normalizeLanguage } from '../languages.js'
 import { EDITABLE_TAGS, cleanTags, tagsToWrite, type MetadataEdit } from './metadata.js'
 import { resolvePrimaryLanguage } from './tracks.js'
 import { REFUSAL_REASON, inPlaceVerdict } from './inplace.js'
-import { isMp4Container, isTagEditOnly } from './mp4-tags.js'
+import { isArtworkEditOnly, isMp4Container, isTagEditOnly } from './mp4-tags.js'
 
 /**
  * The changes an edit asks for, with everything that matches the file dropped.
@@ -244,6 +244,21 @@ export function writeCost(result: AnalysisResult, settings: AppSettings): string
   const verdict = inPlaceVerdict(result)
   if (verdict.changes) return 'Written straight into the file — nothing is copied.'
   if (isTagEditOnly(result) && isMp4Container(result.file.extension)) {
+    return 'Written into the file’s header — nothing is copied.'
+  }
+  /*
+   * And the other thing that goes into a header.
+   *
+   * Without this an artwork-only edit fell past both branches to
+   * `inPlaceVerdict`, which has nothing to patch and so refuses it as
+   * nothing to do — and the line read "Copies the file once — there is
+   * nothing to change." Both halves were false: `tryArtworkOnly` writes the
+   * header where the film lies and copies nothing, and the picture is the
+   * change. Telling somebody a 60 GB film will be copied to do nothing is
+   * the sort of sentence that stops them pressing the button that would in
+   * fact have been instant.
+   */
+  if (isArtworkEditOnly(result) && isMp4Container(result.file.extension)) {
     return 'Written into the file’s header — nothing is copied.'
   }
 

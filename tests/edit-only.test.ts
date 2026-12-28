@@ -166,6 +166,34 @@ describe('what it will cost, said before it is run', () => {
     const alone = analyzeEditOnly(MISLABELLED(), inPlace, { tracks: { 0: { language: 'eng' } } })
     expect(writeCost(alone, inPlace)).toBe('Nothing to write.')
   })
+
+  /*
+   * The picture is the other thing that goes into a header, and this line
+   * used to tell the user the opposite of both halves of the truth: that the
+   * film would be copied, and that there was nothing to change. Neither is
+   * so — `tryArtworkOnly` writes the header where the film lies — and a
+   * control that says it will copy sixty gigabytes to do nothing is a
+   * control nobody presses.
+   */
+  it('says an artwork-only save is written into the header', () => {
+    const file = mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], {
+      faststart: true
+    })
+    const alone = analyzeEditOnly(file, inPlace, { tags: {}, tracks: {}, replaceArtwork: true })
+    expect(alone.plan.actions.map((action) => action.label)).toEqual(['Write what you set (new artwork)'])
+    expect(inPlaceVerdict(alone).changes, 'the premise: there is no field to patch').toBeUndefined()
+    expect(writeCost(alone, inPlace)).toBe('Written into the file’s header — nothing is copied.')
+  })
+
+  /*
+   * And not into a Matroska one, which has no `covr` to write into. The
+   * repair would be a rewrap, and a rewrap is a copy.
+   */
+  it('still bills an artwork save on a Matroska file as a copy', () => {
+    const file = mkv([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })])
+    const alone = analyzeEditOnly(file, inPlace, { tags: {}, tracks: {}, replaceArtwork: true })
+    expect(writeCost(alone, inPlace)).toContain('Copies the file once')
+  })
 })
 
 /**
