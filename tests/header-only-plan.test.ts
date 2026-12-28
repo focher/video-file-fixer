@@ -38,6 +38,7 @@ import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { isArtworkEditOnly, isHeaderOnlyPlan, isTagEditOnly } from '@shared/plex/mp4-tags.js'
+import { isIndexMoveOnly } from '@shared/plex/faststart.js'
 import { REPAIR_MODULES } from '@shared/plex/modules/registry.js'
 import type { AnalysisResult, AppSettings, MediaFile, MetadataEdit, RepairPlan } from '@shared/types.js'
 import { audio, coverArt, flags, mainAudio, mkv, mp4, subtitle, video } from './fixtures.js'
@@ -71,14 +72,25 @@ interface Trip {
   /**
    * Why this module's plan is header-only all the same, where it is.
    *
-   * Two of them are. A hand tag edit *is* the tag write, which is the whole
-   * point of it. And a rule asking for a rewrite produces `strategy:
-   * 'remux'` with no plan field whatever, so no amount of looking at the
-   * plan can tell it from a header edit — what keeps that one out is the
-   * other half of `isArtworkEditOnly`: only `analyzeEditOnly` sets
-   * `askedFor`, and the rules never do.
+   * One of them is: a hand tag edit *is* the tag write, which is the whole
+   * point of it. A rule asking for a rewrite used to be the second, because
+   * it produced `strategy: 'remux'` with no plan field whatever and no
+   * amount of looking at the plan could tell it from a header edit. It sets
+   * `userRewrites` now, so the plan says so itself and the row is held to
+   * the same standard as every other.
    */
   headerOnlyAnyway?: string
+  /**
+   * Why moving the index really is the whole of this module's repair, where
+   * it is.
+   *
+   * Three of them are, and all three for the same reason: what they add to
+   * the plan is not a change to the file's bytes. A name, a lookup to run
+   * before the job is queued, and the move itself. Everything else in the
+   * registry has to say no, and the one that did not — the Dolby Vision
+   * conversion — is why this question is asked here at all.
+   */
+  indexMoveAnyway?: string
 }
 
 const TRIPS: Trip[] = [
@@ -118,7 +130,8 @@ const TRIPS: Trip[] = [
   {
     id: 'repair.move-index-to-front',
     file: mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { faststart: false }),
-    fired: (result) => result.plan.faststart && result.file.faststart === false
+    fired: (result) => result.plan.faststart && result.file.faststart === false,
+    indexMoveAnyway: 'this is the module the shortcut exists for'
   },
   {
     id: 'repair.order-tracks',
@@ -204,8 +217,7 @@ const TRIPS: Trip[] = [
     id: 'repair.custom-requests',
     file: mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })]),
     settings: rules('name Normalise everything\nwhen container is mp4\nfix remux'),
-    fired: (result) => said(result, 'Normalise everything'),
-    headerOnlyAnyway: 'a rule-requested rewrite sets no plan field at all; `askedFor` is what excludes it'
+    fired: (result) => said(result, 'Normalise everything')
   },
   {
     id: 'repair.add-compatibility-audio',
@@ -289,7 +301,8 @@ const TRIPS: Trip[] = [
     }),
     settings: settings({ movieTemplate: '{title} ({year})' }),
     // A lookup asks for no strategy: identifying a file is not a rewrite.
-    fired: (result) => result.plan.lookup
+    fired: (result) => result.plan.lookup,
+    indexMoveAnyway: 'the lookup is acted on before the job is queued; it writes nothing here'
   },
   {
     id: 'repair.rename-to-pattern',
@@ -298,7 +311,8 @@ const TRIPS: Trip[] = [
     }),
     settings: settings({ movieTemplate: '{title} ({year})' }),
     // Nor does a rename: not a byte of the file changes.
-    fired: (result) => result.plan.rename?.to === 'Dune (2021).mp4'
+    fired: (result) => result.plan.rename?.to === 'Dune (2021).mp4',
+    indexMoveAnyway: 'the name is given to the output afterwards, whatever wrote it'
   }
 ]
 
@@ -340,6 +354,28 @@ describe('every repair module, put to the header-only question', () => {
         expect(isArtworkEditOnly(asInstruction), 'and says so without the anchor’s help').toBe(false)
       }
     })
+
+    /*
+     * And the same registry put to the other question the same table now
+     * answers. A `true` here routes the whole repair to qt-faststart and
+     * throws away everything ffmpeg would have done, so a module whose work
+     * is mistaken for an index move is a module that silently stops
+     * happening — which is precisely what became of the Dolby Vision
+     * conversion.
+     *
+     * The file is given its index at the back, because that is the only
+     * state in which the question can be asked at all: with the index
+     * already at the front there is nothing to move and every row would
+     * pass for the wrong reason.
+     */
+    it(`${trip.id} is never mistaken for an index move`, () => {
+      const file = trip.file.container === 'mp4' ? { ...trip.file, faststart: false } : trip.file
+      const result = analyzeFile(file, trip.settings ?? settings(), trip.edits)
+      expect(trip.fired(result), 'the premise: this file gives *this* module something to do').toBeTruthy()
+      expect(isIndexMoveOnly(result), trip.indexMoveAnyway ?? 'would have run qt-faststart instead').toBe(
+        trip.indexMoveAnyway !== undefined
+      )
+    })
   }
 })
 
@@ -362,6 +398,19 @@ interface Pin {
    * the work.
    */
   dominated?: string
+  /**
+   * What the *index move* makes of the same field, where that differs.
+   *
+   * `isIndexMoveOnly` reads the same table — they are one question with
+   * different extra conditions — so by default a field is index-move-safe
+   * exactly when it is header-safe, and this says where it is not. Two
+   * fields need it. `metadataTags` is the whole purpose of a header write
+   * and is dropped on the floor by qt-faststart, which has no idea what a
+   * tag is. And `faststart` is read for its value rather than its presence:
+   * a plan that set it to false declined the move on purpose, and the
+   * shortcut must not do it anyway.
+   */
+  indexMove?: { verdict?: 'index-move-safe' | 'needs-a-rewrite'; sample?: unknown; dominated?: string }
 }
 
 /*
@@ -377,9 +426,23 @@ const PINS: Record<keyof RepairPlan, Pin> = {
   actions: { sample: [{ label: 'Write what you set', detail: 'Only this.' }], verdict: 'header-safe' },
   askedFor: { sample: ['the title to be “Dune”'], verdict: 'header-safe' },
   costNote: { sample: 'Metadata only — written into the file where it lies', verdict: 'header-safe' },
-  faststart: { sample: true, verdict: 'header-safe' },
+  faststart: {
+    sample: true,
+    verdict: 'header-safe',
+    indexMove: {
+      sample: false,
+      verdict: 'needs-a-rewrite',
+      dominated: 'a plan that declined the move does not get it done anyway'
+    }
+  },
   lookup: { sample: true, verdict: 'header-safe' },
-  metadataTags: { sample: { title: 'Dune' }, verdict: 'header-safe' },
+  metadataTags: {
+    sample: { title: 'Dune' },
+    verdict: 'header-safe',
+    // Written into the header by the path that exists to write it, and
+    // silently dropped by the one that moves the index.
+    indexMove: { verdict: 'needs-a-rewrite' }
+  },
   rename: { sample: { from: 'a.mp4', to: 'b.mp4' }, verdict: 'header-safe' },
   requiresTranscode: { sample: false, verdict: 'header-safe' },
   strategy: { sample: 'remux', verdict: 'header-safe' },
@@ -402,7 +465,8 @@ const PINS: Record<keyof RepairPlan, Pin> = {
     verdict: 'header-safe',
     dominated: 'rejected by its length'
   },
-  // And the eight that mean the film has to be written again.
+  // And the nine that mean the film has to be written again.
+  userRewrites: { sample: ['Normalise everything'], verdict: 'needs-a-rewrite' },
   addCompatibilityAudio: {
     sample: { sourceStreamIndex: 1, channels: 6, language: 'eng', bitrateKbps: 576 },
     verdict: 'needs-a-rewrite'
@@ -475,6 +539,141 @@ describe('every field of a plan, classified one at a time', () => {
 })
 
 /* ------------------------------------------------------------------ *
+ * The same fields, put to the other question the table answers
+ * ------------------------------------------------------------------ */
+
+/** A file whose only fault is the index at the back: the pure index move. */
+const indexMovePlan = (): AnalysisResult =>
+  analyzeFile(
+    mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { faststart: false }),
+    settings()
+  )
+
+/*
+ * `isIndexMoveOnly` is the third predicate to ask "may this repair skip the
+ * rewrite?" and the last to be given the table. It is the most dangerous of
+ * the three: a `true` sends the whole job to qt-faststart, which copies the
+ * film and moves its index and does nothing else at all, and the runner
+ * reports `repaired` on the strength of an output that matches the source —
+ * which it does, because nothing happened to it.
+ *
+ * So the same pins again. A field classified `needs-a-rewrite` that this
+ * predicate lets through is a repair that silently did not happen, and
+ * flipping any one of those classifications has to turn this file red twice.
+ */
+describe('every field of a plan, put to the index-move question', () => {
+  for (const [field, pin] of Object.entries(PINS)) {
+    const verdict =
+      pin.indexMove?.verdict ?? (pin.verdict === 'header-safe' ? 'index-move-safe' : 'needs-a-rewrite')
+    // A field whose answer is settled by a check of its own rather than by
+    // the table says so instead of claiming the table's credit.
+    const why = pin.indexMove?.dominated ?? pin.dominated
+
+    it(`${field}: ${why ?? verdict}`, () => {
+      const base = indexMovePlan()
+      expect(isIndexMoveOnly(base), 'the premise: without it, the move is the whole repair').toBe(true)
+
+      const sample = pin.indexMove && 'sample' in pin.indexMove ? pin.indexMove.sample : pin.sample
+      expect(isIndexMoveOnly(carrying(base, field, sample)), why ?? 'the plan needs the film written').toBe(
+        verdict === 'index-move-safe' && why === undefined
+      )
+    })
+  }
+})
+
+/* ------------------------------------------------------------------ *
+ * The three plans that reported `repaired` without doing the repair
+ * ------------------------------------------------------------------ */
+
+describe('a repair that did not happen never reports that it did', () => {
+  /*
+   * The one that made the brief Critical.
+   *
+   * A profile 7 film already tagged `dvh1` with its index at the back plans
+   * the Dolby Vision conversion *and* the move, and the tag the plan wants
+   * is the tag the file already has — so the one check the old predicate had
+   * against a codec change said nothing, and every other field it had never
+   * heard of. qt-faststart ran, the converted stream was deleted unused, the
+   * output matched the source, and the job approved a file that will not
+   * direct play.
+   */
+  it('refuses the index move for a Dolby Vision 7 file already tagged dvh1', () => {
+    const result = analyzeFile(
+      mp4(
+        [
+          video({
+            codec: 'hevc',
+            profile: 'Main 10',
+            bitDepth: 10,
+            pixFmt: 'yuv420p10le',
+            isHdr: true,
+            dolbyVisionProfile: 7,
+            codecTag: 'dvh1',
+            language: 'eng'
+          }),
+          mainAudio({ index: 1, language: 'eng' })
+        ],
+        { faststart: false }
+      ),
+      settings({ dolbyVision7: 'profile8' })
+    )
+    expect(result.plan.dolbyVision7To81, 'the premise: the conversion is planned').toBeDefined()
+    expect(
+      (result.plan.videoCodecTag ?? '').toLowerCase(),
+      'and the tag it asks for is the one the file already carries, so that check says nothing'
+    ).toBe('dvh1')
+    expect(isIndexMoveOnly(result), 'the conversion would never have run').toBe(false)
+  })
+
+  /*
+   * A rule saying `fix remux` plus any tag at all. The tag may be typed or
+   * looked up — `auto-metadata` folds a looked-up title into the same plan —
+   * so this is not a hand-edit-only route.
+   */
+  it('refuses the tag write when a rule of the user’s asked for a rewrite', () => {
+    const result = analyzeFile(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { faststart: true }),
+      rules('name Normalise everything\nwhen container is mp4\nfix remux'),
+      { tags: { title: 'Dune' } }
+    )
+    expect(result.plan.metadataTags?.title, 'the premise: there is a tag to write').toBe('Dune')
+    expect(result.plan.userRewrites, 'and a rule asked for the whole film').toEqual(['Normalise everything'])
+    expect(said(result, 'Normalise everything'), 'which the plan’s own actions say out loud').toBe(true)
+    expect(isHeaderOnlyPlan(result)).toBe(false)
+    expect(isTagEditOnly(result), 'the title would have been written and the rewrite dropped').toBe(false)
+  })
+
+  /*
+   * An edit-only plan on a file whose index is at the back. The plan sets
+   * `faststart: false` on purpose — "save this one change" does not mean
+   * rewrite every byte — and the predicate used to read the *file's* answer
+   * rather than the plan's.
+   */
+  it('refuses the index move for a plan that left the index where it was', () => {
+    const result = analyzeEditOnly(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { faststart: false }),
+      settings(),
+      { tags: { title: 'Dune' }, tracks: {} }
+    )
+    expect(result.plan.faststart, 'the premise: the edit declined the move').toBe(false)
+    expect(result.plan.metadataTags?.title).toBe('Dune')
+    expect(isIndexMoveOnly(result), 'the tags would have been dropped and the index moved anyway').toBe(false)
+  })
+
+  /** And the same tags on a plan that does want the move: qt-faststart writes none. */
+  it('refuses the index move when the plan also has tags to write', () => {
+    const result = analyzeFile(
+      mp4([video({ language: 'eng' }), mainAudio({ index: 1, language: 'eng' })], { faststart: false }),
+      settings(),
+      { tags: { title: 'Dune' } }
+    )
+    expect(result.plan.faststart, 'the premise: this plan does want the index moved').toBe(true)
+    expect(result.plan.metadataTags?.title).toBe('Dune')
+    expect(isIndexMoveOnly(result)).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------------ *
  * The two things that may be written into a header
  * ------------------------------------------------------------------ */
 
@@ -497,14 +696,22 @@ describe('what a header write is still allowed to be', () => {
    * The other half of `isArtworkEditOnly`, stated on its own: a plan built
    * by the rules is an opinion about the file and never an instruction, and
    * the artwork path only ever takes instructions.
+   *
+   * It used to be the *only* half that worked here. A rule asking for a
+   * rewrite set `strategy: 'remux'` and no field, so the plan itself said
+   * nothing and the anchor was carrying the whole defence — which left the
+   * same hole wide open in `isTagEditOnly`, which has no anchor to carry.
+   * `userRewrites` is the field now, so both halves say no independently and
+   * either one would be enough.
    */
-  it('refuses a plan the rules built, however empty it looks', () => {
+  it('refuses a plan the rules built, twice over', () => {
     const result = analyzeFile(clean(), rules('name Normalise everything\nwhen container is mp4\nfix remux'))
     expect(result.plan.strategy, 'the premise: a rule asked for a rewrite').toBe('remux')
     expect(result.plan.askedFor, 'and it is nobody’s instruction').toBeUndefined()
     expect(isArtworkEditOnly(result)).toBe(false)
-    // The plan alone cannot tell: this is what the anchor is for.
-    expect(isHeaderOnlyPlan(result), 'nothing in it says a rewrite is wanted').toBe(true)
+    // And now the plan can tell on its own, without the anchor's help.
+    expect(result.plan.userRewrites).toEqual(['Normalise everything'])
+    expect(isHeaderOnlyPlan(result), 'the plan says a rewrite is wanted').toBe(false)
   })
 
   it('refuses a file that is not already an MP4', () => {

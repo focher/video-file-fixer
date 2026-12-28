@@ -142,6 +142,13 @@ export function buildMp4TagsCommand(mediaPath: string, tags: Record<string, stri
  * Only the plan is judged here. Whether the tool exists, whether the file is
  * an MP4 and whether the repair is being written back over the original are
  * the caller's to answer.
+ *
+ * There is no `askedFor` anchor on this one and there cannot be: it has to
+ * serve plans the rules built, because a looked-up title arrives in
+ * `metadataTags` on an ordinary analysis. That left one hole — a rule saying
+ * `fix remux` asked for the whole film and set no field — and the hole is
+ * closed by `userRewrites` rather than by an anchor this predicate could
+ * never have.
  */
 export function isTagEditOnly(result: AnalysisResult): boolean {
   const { plan } = result
@@ -183,6 +190,10 @@ const PLAN_FIELDS: Record<keyof RepairPlan, 'header-safe' | 'needs-a-rewrite'> =
   trackChanges: 'header-safe',
   // Every one of these is a reason to write the file again.
   addCompatibilityAudio: 'needs-a-rewrite',
+  // A rule of the user's own asking for the whole film to be written again.
+  // It used to be prose in the action list and nothing else, which is how a
+  // `fix remux` rule came to finish as a tag write with no rewrite run.
+  userRewrites: 'needs-a-rewrite',
   dolbyVision7To81: 'needs-a-rewrite',
   // Which track comes first is part of the file's layout, not its header.
   firstTracks: 'needs-a-rewrite',
@@ -201,6 +212,25 @@ function fieldsOn(plan: RepairPlan): string[] {
 }
 
 /**
+ * The fields this plan carries that the table says need the film written again.
+ *
+ * The one reading of `PLAN_FIELDS`, shared by every predicate that asks "may
+ * this repair skip the rewrite?" — the header write here, and the index move
+ * in `faststart.ts`. They are the same question with different extra
+ * conditions, and they were three separate enumerations of what disqualifies
+ * a plan, each wrong about something different. Sharing the table means the
+ * next field added to `RepairPlan` is answered once, for all of them, and
+ * does not compile until it is.
+ *
+ * A field nobody has classified counts as a rewrite, which is the whole
+ * point: an unrecognised field is a field this does not understand, and the
+ * safe answer to not understanding a plan is to write the file properly.
+ */
+export function rewriteFields(plan: RepairPlan): string[] {
+  return fieldsOn(plan).filter((field) => PLAN_FIELDS[field as keyof RepairPlan] !== 'header-safe')
+}
+
+/**
  * Whether there is nothing in this plan that needs the film copied.
  *
  * The half of the question above that is not about tags. Two things can be
@@ -208,16 +238,14 @@ function fieldsOn(plan: RepairPlan): string[] {
  * picture — and both are only ever allowed when the rest of the plan is
  * empty.
  *
- * A field nobody has classified counts as a rewrite, which is the whole
- * point: an unrecognised field is a field this does not understand, and the
- * safe answer to not understanding a plan is to write the file properly.
+ * The table is read through `rewriteFields`, which the index-move predicate
+ * reads too: the two questions differ in their extra conditions and not in
+ * what a plan field means.
  */
 export function isHeaderOnlyPlan(result: AnalysisResult): boolean {
   const { plan, file } = result
 
-  for (const field of fieldsOn(plan)) {
-    if (PLAN_FIELDS[field as keyof RepairPlan] !== 'header-safe') return false
-  }
+  if (rewriteFields(plan).length > 0) return false
 
   if (plan.strategy !== 'remux') return false
   // Both ends of it: a file that is not already an MP4 has no MP4 header to
@@ -241,12 +269,16 @@ export function isHeaderOnlyPlan(result: AnalysisResult): boolean {
  * not to do.
  *
  * `askedFor` is the second half of the test and it is not decoration. A plan
- * built by the rules is an *opinion about the file*, and one of them — a
- * rewrite asked for by a person's own script rule — asks for the whole film
- * to be written again while setting no field that says so. Only
- * `analyzeEditOnly` builds a plan that is an *instruction*, and only an
- * instruction sets `askedFor`, so requiring it is what keeps a rules-built
- * plan out of here whatever it does or does not record.
+ * built by the rules is an *opinion about the file*; only `analyzeEditOnly`
+ * builds one that is an *instruction*, and only an instruction sets
+ * `askedFor`. Writing a picture into a file nobody asked to have one
+ * replaced is not something an opinion should be able to reach.
+ *
+ * It used to be load-bearing for a second reason as well: a rewrite asked
+ * for by somebody's own script rule set no plan field, so the anchor was the
+ * only thing that could tell it from a header edit. `userRewrites` is that
+ * field now, and the table refuses it — so this is back to being one test of
+ * one thing.
  */
 export function isArtworkEditOnly(result: AnalysisResult): boolean {
   const { plan } = result

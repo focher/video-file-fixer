@@ -180,6 +180,9 @@ export function analyzeWithModules(
     if (fragment?.lookup) plan.lookup = true
     if (fragment?.firstTracks) plan.firstTracks = { ...plan.firstTracks, ...fragment.firstTracks }
     if (fragment?.metadataTags) plan.metadataTags = { ...plan.metadataTags, ...fragment.metadataTags }
+    if (fragment?.userRewrites?.length) {
+      plan.userRewrites = [...(plan.userRewrites ?? []), ...fragment.userRewrites]
+    }
   }
 
   for (const module of REPAIR_MODULES) {

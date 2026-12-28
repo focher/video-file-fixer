@@ -71,7 +71,18 @@ export const customRequests: RepairModule = {
     return {
       strategy: 'remux',
       trackChanges,
-      remuxParts
+      remuxParts,
+      /*
+       * The same rewrites again, as a field rather than as prose.
+       *
+       * `remuxParts` is a sentence for the plan's action list and nothing
+       * can read it. Every predicate that decides whether a repair may skip
+       * the rewrite reads the plan's fields, so a rewrite asked for here and
+       * recorded only in prose was a rewrite those predicates could not see
+       * — and the job finished `repaired` having written a tag or moved the
+       * index instead.
+       */
+      plan: rewrites.length > 0 ? { userRewrites: rewrites } : undefined
     }
   }
 }

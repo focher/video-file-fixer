@@ -481,6 +481,23 @@ export interface RepairPlan {
    * repair that does. See `auto-metadata`.
    */
   lookup?: true
+  /**
+   * The rules of the user's own that asked for the whole file to be written
+   * again, by name.
+   *
+   * A rule saying `fix remux` asks for the most expensive thing this app
+   * does and used to record it nowhere: `customRequests` turned it into
+   * `strategy: 'remux'` and a phrase in the plan's prose, and prose is not
+   * something a predicate can read. So every predicate that asks "is there
+   * anything in this plan that needs the film copied?" answered no, and a
+   * rule-requested rewrite finished as a tag write or an index move with the
+   * rewrite never run.
+   *
+   * It is a field now, so the whitelist in `mp4-tags.ts` has something to
+   * refuse. The names are the rules' own, so the plan can still say who
+   * asked.
+   */
+  userRewrites?: string[]
   /** Findings this plan does not address. */
   unresolved: Finding[]
   /** True when a safe (lossless) plan cannot fix every blocker. */

@@ -378,6 +378,7 @@ export interface PlanFragment {
   videoLevel?: number
   rename?: RepairPlan['rename']
   lookup?: true
+  userRewrites?: string[]
 }
 
 export interface RepairResult {
