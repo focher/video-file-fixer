@@ -1370,6 +1370,22 @@ export interface MetadataEdit {
    */
   replaceArtwork?: boolean
   /**
+   * Give this file a picture, where it has none.
+   *
+   * The other half of `replaceArtwork`, and a different question: that one
+   * asks permission to overwrite what somebody else chose, and this one
+   * only asks for an empty slot to be filled. They are separate because the
+   * screen offers one control or the other and never both, and because
+   * "replace the artwork this file already has" is a sentence that means
+   * nothing about a file with none.
+   *
+   * Without it a file carrying no picture could never be given one: no
+   * control, so an empty edit, so both Save buttons disabled, and Repair
+   * planning nothing to do. Which is the file somebody most wants to give a
+   * picture to, and most of this library.
+   */
+  setArtwork?: boolean
+  /**
    * The answer this edit came from, where it came from one.
    *
    * Not written anywhere — `tags` is what gets written, and it was made from

@@ -1032,4 +1032,110 @@ describe('the metadata screen', () => {
     const source = await readFile(dialog, 'utf8')
     expect(source).toContain('...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {})')
   })
+
+  /*
+   * And the other half of the same control. A file with no picture had no
+   * box at all — correctly, there is nothing to *replace* — which meant an
+   * empty edit, both Save buttons disabled, and Repair planning nothing to
+   * do. The file somebody most wants to give a picture to was the one file
+   * that could never be given one.
+   */
+  it('offers to give a file with no artwork one, in place of the replace box', async () => {
+    const source = await readFile(dialog, 'utf8')
+    expect(source).toContain('Give this file artwork')
+    // The other arm of the same conditional: one box or the other, never both.
+    expect(source).toContain('{hasArtwork ? (')
+    expect(source.indexOf('Replace the artwork this file already has')).toBeLessThan(
+      source.indexOf('Give this file artwork')
+    )
+    expect(source).toContain('...(!hasArtwork && setArtwork ? { setArtwork: true } : {})')
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * Giving a file with no picture one
+ * ------------------------------------------------------------------ */
+
+describe('an edit whose only content is a first picture', () => {
+  it('counts as having asked for something, so Save is offered', () => {
+    const file = listed('Dune (2021).m4v')
+    const edit: MetadataEdit = { tags: {}, tracks: {}, setArtwork: true }
+    expect(isEmptyEdit(edit), 'it asks for something').toBe(false)
+    expect(changesAnything(edit, file), 'and it differs from the file').toBe(true)
+    // Which together are exactly the metadata screen's `worthDoing`, and
+    // which were both false before — so both buttons were disabled.
+    expect(!isEmptyEdit(edit) && changesAnything(edit, file)).toBe(true)
+  })
+
+  it('plans as work rather than as nothing to do', () => {
+    const file = listed('Dune (2021).m4v')
+    const plan = analyzeEditOnly(file, settings(), { tags: {}, tracks: {}, setArtwork: true }).plan
+    expect(plan.strategy).not.toBe('none')
+    expect(plan.actions[0]?.label).toContain('new artwork')
+    expect(plan.askedFor).toContain('this file to be given artwork')
+    expect(plan.metadataTags, 'and nothing for mp4tags to do').toBeUndefined()
+  })
+
+  /*
+   * The whole of it, for real: a file with no picture, a neighbour that has
+   * one, and the bytes go in without the film being copied.
+   */
+  it.skipIf(!enabled)('writes the neighbour’s picture in without copying the film', async () => {
+    const theirs = await poster(join(dir, 'theirs.jpg'), 'blue', '200x300')
+    await film(join(library, 'Dune (2021) - Extended.m4v'), theirs)
+    // A film with room behind its header and no picture of its own: what a
+    // file that once carried one looks like, which is how the room gets there.
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '600x900')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    await strikePoster(path)
+    expect(await readArtwork(path, localHost()), 'the premise: it carries nothing').toBeUndefined()
+    const sizeBefore = (await localHost().stat(path))!.sizeBytes
+
+    const where = settings()
+    const { posters } = kit(where)
+    const probed = await probe(path)
+    const staged = await posters.stage({ file: probed, targetContainer: 'mp4', mode: 'safe-remux' })
+    expect(staged?.from, 'the neighbour answered').toBe('another copy of this film')
+
+    const edits: MetadataEdit = { tags: {}, tracks: {}, setArtwork: true, artworkPath: staged!.path }
+    const job = await run(analyzeEditOnly(probed, where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome).toBe('repaired')
+    expect(said(job)).toContain('artwork written in place')
+    expect(job.command, 'nothing was run and nothing was copied').toBeUndefined()
+
+    const after = await readArtwork(path, localHost())
+    expect(same(after!.bytes)).toEqual(same(new Uint8Array(await readFile(theirs))))
+    expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
+  }, 240_000)
+
+  /*
+   * And where the ladder comes back with nothing, which for a film with no
+   * neighbours and no credential is the ordinary case. The edit was only
+   * the picture, so there is nothing left to do — and the one thing that
+   * must not happen is a copy of the film to write nothing into it.
+   */
+  it.skipIf(!enabled)('copies nothing when no picture could be found', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '600x900')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    await strikePoster(path)
+    const sizeBefore = (await localHost().stat(path))!.sizeBytes
+
+    const where = settings()
+    const { posters } = kit(where)
+    const probed = await probe(path)
+    expect(
+      await posters.stage({ file: probed, targetContainer: 'mp4', mode: 'safe-remux' }),
+      'the premise: nobody is in and there is no key'
+    ).toBeUndefined()
+
+    const edits: MetadataEdit = { tags: {}, tracks: {}, setArtwork: true }
+    const job = await run(analyzeEditOnly(probed, where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(said(job)).toContain('No artwork: nothing was found to write')
+    expect(job.command, 'no film was copied to write nothing into it').toBeUndefined()
+    expect((await localHost().stat(path))!.sizeBytes).toBe(sizeBefore)
+  }, 240_000)
 })

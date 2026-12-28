@@ -1601,7 +1601,6 @@ export class RepairRunner {
    */
   private async tryArtworkOnly(id: string, options: EnqueueOptions, outputPath: string): Promise<boolean> {
     const { result, settings } = options
-    if (!options.edits?.artworkPath) return false
     if (this.host.kind === 'remote') return false
     // Writing where the file lies is the whole point; somewhere else is a copy.
     if (settings.outputPlacement !== 'in-place' || outputPath !== result.file.path) return false
@@ -1613,6 +1612,29 @@ export class RepairRunner {
 
     const job = this.jobs.get(id)
     if (!job) return false
+
+    /*
+     * The ladder found nothing, and this edit was *only* the picture.
+     *
+     * The `artworkPath` check used to come first, so a plan with nothing in
+     * it but a picture that could not be found fell through to the ordinary
+     * remux — a copy of the whole film to write exactly nothing into it.
+     * That is the one thing this app exists not to do, and it is not an
+     * unlucky case: a film with no neighbours and no credential is the
+     * commonest way for the ladder to come back empty.
+     */
+    if (!options.edits?.artworkPath) {
+      this.update({ ...job, state: 'running', stage: 'planning', startedAt: job.startedAt ?? Date.now() })
+      this.log(
+        id,
+        'info',
+        'No artwork: nothing was found to write',
+        'No file beside this one carries a picture, and no database answered with one. The edit asked for a ' +
+          'picture and nothing else, so there is nothing left to do and the film was not copied.'
+      )
+      this.finishHeaderWrite(id, result.file.path, 'no artwork was found; the file is unchanged', undefined, 'blocked')
+      return true
+    }
 
     this.update({ ...job, state: 'running', stage: 'planning', startedAt: job.startedAt ?? Date.now() })
     this.log(id, 'info', 'Planned actions', describePlan(result))

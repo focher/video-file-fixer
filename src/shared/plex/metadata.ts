@@ -344,10 +344,11 @@ export function tagsOf(file: MediaFile): Record<string, string> {
 export function isEmptyEdit(edit: MetadataEdit | undefined): boolean {
   if (!edit) return true
   if (Object.keys(cleanTags(edit.tags)).length > 0) return false
-  // Replacing the picture is a thing asked for, and the only one on the
-  // screen that names nothing to type. Left out, ticking the box alone would
-  // read as having asked for nothing.
-  if (edit.replaceArtwork) return false
+  // Asking for a picture — a new one over the old, or a first one — is a
+  // thing asked for, and the only one on the screen that names nothing to
+  // type. Left out, ticking the box alone would read as having asked for
+  // nothing.
+  if (edit.replaceArtwork || edit.setArtwork) return false
   return Object.values(edit.tracks ?? {}).every(
     (track) =>
       track.title === undefined &&
@@ -368,10 +369,11 @@ export function isEmptyEdit(edit: MetadataEdit | undefined): boolean {
 export function changesAnything(edit: MetadataEdit | undefined, file: MediaFile): boolean {
   if (!edit) return false
 
-  // A different picture is a different file, and nothing the file already
-  // says could make it not one — the box is only ever offered for a file
-  // that has one to replace.
-  if (edit.replaceArtwork) return true
+  // A picture is a change to the file, and nothing the file already says
+  // could make it not one. Each box is only ever offered for the file it
+  // makes sense for: one that has a picture to replace, or one that has
+  // none and can be given one.
+  if (edit.replaceArtwork || edit.setArtwork) return true
 
   const current = tagsOf(file)
   for (const [key, value] of Object.entries(cleanTags(edit.tags))) {

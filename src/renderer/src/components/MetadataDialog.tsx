@@ -100,6 +100,21 @@ export default function MetadataDialog({
   const hasArtwork = useMemo(() => coverArtStreams(file).length > 0, [file])
   const [replaceArtwork, setReplaceArtwork] = useState(false)
   /*
+   * And the other half, for the file that has none.
+   *
+   * A separate box, and a separate field on the edit, because they are
+   * different questions: one asks permission to overwrite what somebody
+   * else chose, and the other only asks for an empty slot to be filled.
+   * Exactly one of them is on screen for any given file.
+   *
+   * Without it a file with no picture could never be given one. There was
+   * no control (correctly — there is nothing to replace), so the edit was
+   * empty, so both Save buttons were disabled, and pressing Repair planned
+   * nothing to do and threw away the poster that had just been staged for
+   * it. That is the file somebody most wants to give a picture to.
+   */
+  const [setArtwork, setSetArtwork] = useState(false)
+  /*
    * The picture itself, beside the tick that offers to replace it.
    *
    * The probe already says whether there is one; this is what it looks like,
@@ -179,9 +194,10 @@ export default function MetadataDialog({
       tags,
       tracks,
       ...(hasArtwork && replaceArtwork ? { replaceArtwork: true } : {}),
+      ...(!hasArtwork && setArtwork ? { setArtwork: true } : {}),
       ...(identified ? { match: identified } : {})
     }),
-    [tags, tracks, hasArtwork, replaceArtwork, identified]
+    [tags, tracks, hasArtwork, replaceArtwork, setArtwork, identified]
   )
   // The same analysis every other repair gets, so the cost and the actions on
   // screen are the ones that will actually happen.
@@ -370,9 +386,10 @@ export default function MetadataDialog({
               <Artwork artwork={carried} label="What this file carries" />
             </ArtworkRow>
             {/*
-              * Only where there is a picture to replace. A file with none is
-              * given one without being asked, so an unticked box offering to
-              * replace nothing would be a question with no answer.
+              * One box or the other, never both. "Replace the artwork this
+              * file already has" is a sentence that means nothing about a
+              * file with none, and "give this file artwork" is a question
+              * already answered for a file that has some.
               */}
             {hasArtwork ? (
               <>
@@ -389,7 +406,23 @@ export default function MetadataDialog({
                   its neighbours in this folder use, or one fetched from themoviedb.org when nobody is in.
                 </p>
               </>
-            ) : null}
+            ) : (
+              <>
+                <label className="block-field block-inline">
+                  <input
+                    type="checkbox"
+                    checked={setArtwork}
+                    onChange={(event) => setSetArtwork(event.target.checked)}
+                  />
+                  <span>Give this file artwork</span>
+                </label>
+                <p className="block-note">
+                  This file carries no picture. Ticked, it is given the one its neighbours in this folder use,
+                  or one fetched from themoviedb.org when nobody is in — written into the header where the
+                  file lies, without copying the film.
+                </p>
+              </>
+            )}
           </section>
 
           <section className="metadata-lookup">

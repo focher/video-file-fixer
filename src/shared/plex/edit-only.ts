@@ -122,6 +122,7 @@ function asked(file: MediaFile, edits: MetadataEdit): string[] {
   }
 
   if (edits.replaceArtwork) lines.push('the artwork this file already has to be replaced')
+  if (edits.setArtwork) lines.push('this file to be given artwork')
 
   return lines
 }
@@ -147,7 +148,7 @@ export function analyzeEditOnly(file: MediaFile, settings: AppSettings, edits: M
    * `covr` rather than through `mp4tags` — so it is counted separately, and
    * the runner has a path for a plan that is only this.
    */
-  const wantsArtwork = edits.replaceArtwork === true
+  const wantsArtwork = edits.replaceArtwork === true || edits.setArtwork === true
   const asks = trackChanges.length > 0 || wroteTags || wantsArtwork
 
   // A container this app cannot write has to become one it can; everything
