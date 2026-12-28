@@ -470,6 +470,23 @@ describe('asking themoviedb.org', () => {
     const bulk = fileURLToPath(new URL('../src/renderer/src/components/BulkMetadataDialog.tsx', import.meta.url))
     expect(await readFile(bulk, 'utf8')).toContain('match: found.match')
   })
+
+  /*
+   * And dropped the moment the tags stop describing it. The match is a
+   * whole provider answer kept so the fetch rung can ask for that film's
+   * poster; change the title by hand afterwards and it names a different
+   * film from the one on screen, and the rung would write that film's
+   * poster in. Rung 1 usually saves it — a film with no neighbours is
+   * exactly the case rung 2 exists for.
+   */
+  it('is dropped by the single screen as soon as a tag is typed', async () => {
+    const source = await readFile(dialog, 'utf8')
+    expect(source).toContain('setIdentified(undefined)')
+    // Every tag field goes through the one writer that drops it, rather
+    // than through a `setTags` of its own.
+    expect(source).not.toContain('setTags((p) => ({ ...p, [tag.key]: event.target.value }))')
+    expect(source.match(/editTag\(tag\.key, event\.target\.value\)/g) ?? []).toHaveLength(3)
+  })
 })
 
 /* ------------------------------------------------------------------ *

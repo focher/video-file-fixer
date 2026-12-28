@@ -230,7 +230,7 @@ interface Kit {
   asked: () => readonly string[]
 }
 
-function harness(appSettings: AppSettings, net: Net = {}, real = false): Kit {
+function harness(appSettings: AppSettings, net: Net = {}, real = false, convertThrows = false): Kit {
   const host = localHost()
   const asked: string[] = []
   let handed: { settings: AppSettings; mode: RepairMode; edits?: MetadataEdit } | undefined
@@ -267,6 +267,7 @@ function harness(appSettings: AppSettings, net: Net = {}, real = false): Kit {
     fetch,
     convert: (result, convertSettings, mode, edits) => {
       handed = { settings: convertSettings, mode, edits }
+      if (convertThrows) throw new Error('the queue would not take it')
       if (runner) return runner.enqueue({ result, settings: convertSettings, mode, edits })
       // A job that never finishes: these tests are about what was handed over.
       return {
@@ -368,6 +369,35 @@ describe.skipIf(!enabled)('an arrival that has to be converted', () => {
     const staging = join(series, '.videofilefixer-intake')
     const left = existsSync(staging) ? await readdir(staging) : []
     expect(left, 'nothing of the picture is left behind').toEqual([])
+  }, 180_000)
+
+  /*
+   * And when queueing throws rather than declining. A poster written out for
+   * a conversion that never happened has no reader and nothing that will
+   * ever come back for it, so it would have sat beside the library for good.
+   */
+  it('takes the picture back when the conversion cannot be queued at all', async () => {
+    const picture = await poster(join(dir, 'poster.jpg'))
+    await finished(
+      join(series, 'Andor (2022)', 'Season 01', 'Andor - S1E1 - Kassa.m4v'),
+      { title: 'Kassa' },
+      picture
+    )
+
+    const source = await arrive(watch, 'Andor.S01E09.1080p.WEB.mkv')
+    const kit = harness(settings(), { claim: episodeClaim(source) }, false, true)
+    await kit
+      .until(() => kit.handed() !== undefined, 'nothing was queued')
+      .catch(() => undefined)
+
+    const staged = kit.handed()?.edits?.artworkPath
+    expect(staged, 'the premise: a poster was staged and handed over').toBeDefined()
+    // Removing it is fire-and-forget, as every cleanup here is: nothing is
+    // ever made to wait on a poster. So this waits instead of assuming.
+    for (let waited = 0; existsSync(staged!) && waited < 5_000; waited += 25) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(existsSync(staged!), 'and taken back when the queue refused it').toBe(false)
   }, 180_000)
 
   it('does nothing at all when the setting is off', async () => {

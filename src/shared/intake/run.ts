@@ -930,9 +930,20 @@ export class IntakeRun {
     const staged = picture ? await this.stageArtwork(item, staging, stem, picture) : undefined
     const handedOver = staged ? { ...withHd, artworkPath: staged } : withHd
 
-    const job = this.deps.convert(result, convertWith, mode, handedOver)
+    /*
+     * The picture belongs to the conversion from the moment it is queued,
+     * and to nobody at all if it never is. `convert` returning nothing was
+     * handled; `convert` *throwing* was not, and a poster staged for a
+     * conversion that never happened sat beside the library for good. One
+     * `finally` covers both exits, because they are the same exit.
+     */
+    let job: Job | undefined
+    try {
+      job = this.deps.convert(result, convertWith, mode, handedOver)
+    } finally {
+      if (!job) this.dropArtworkFile(item.sourcePath)
+    }
     if (!job) {
-      this.dropArtworkFile(item.sourcePath)
       this.put(moveTo(item, 'failed', 'The conversion could not be queued.'))
       return
     }

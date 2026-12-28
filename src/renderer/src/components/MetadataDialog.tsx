@@ -210,6 +210,25 @@ export default function MetadataDialog({
   const wholeCost = useMemo(() => writeCost(preview, settings), [preview, settings])
   const worthDoing = !isEmptyEdit(edit) && changesAnything(edit, file)
 
+  /**
+   * A tag typed by hand, and the match it makes stale.
+   *
+   * `identified` is the whole answer a lookup came back with, kept so the
+   * artwork ladder can ask the same service for that film's poster. The
+   * moment somebody edits a field by hand it may no longer describe the
+   * film on screen — change the title from one film to another and the
+   * match still names the first — and the fetch rung would then write the
+   * wrong film's poster into the file. Rung 1 usually saves it; a film with
+   * no neighbours is exactly the case rung 2 exists for.
+   *
+   * So a hand edit drops it. Looking it up again is one click, and a wrong
+   * poster written into a file is worse than no poster at all.
+   */
+  const editTag = (key: string, value: string): void => {
+    setTags((previous) => ({ ...previous, [key]: value }))
+    setIdentified(undefined)
+  }
+
   const setTrack = (index: number, patch: TrackEdit): void => {
     setTracks((previous) => ({ ...previous, [index]: { ...previous[index], ...patch } }))
   }
@@ -339,12 +358,12 @@ export default function MetadataDialog({
                   <textarea
                     value={tags[tag.key] ?? ''}
                     placeholder={existing[tag.key] ?? ''}
-                    onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
+                    onChange={(event) => editTag(tag.key, event.target.value)}
                   />
                 ) : tag.input === 'choice' ? (
                   <select
                     value={tags[tag.key] ?? existing[tag.key] ?? ''}
-                    onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
+                    onChange={(event) => editTag(tag.key, event.target.value)}
                   >
                     {(tag.choices ?? []).map((choice) => (
                       <option key={choice.value} value={choice.value}>
@@ -367,7 +386,7 @@ export default function MetadataDialog({
                     inputMode={tag.input === 'number' ? 'numeric' : undefined}
                     value={tags[tag.key] ?? ''}
                     placeholder={existing[tag.key] ?? ''}
-                    onChange={(event) => setTags((p) => ({ ...p, [tag.key]: event.target.value }))}
+                    onChange={(event) => editTag(tag.key, event.target.value)}
                   />
                 )}
               </label>
