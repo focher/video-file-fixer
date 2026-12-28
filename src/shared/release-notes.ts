@@ -34,6 +34,56 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.9',
+    headline: 'Files carry artwork now — taken from the episodes beside them, or from Apple, and no key is needed for it.',
+    changes: [
+      {
+        title: 'A repaired file comes out with a picture',
+        body:
+          'Nothing this app wrote had artwork at all. A picture now rides in with the rest of a repair, ' +
+          'written into the header beside the tags that were already there — and where a file only needs ' +
+          'the picture and nothing else, it is written where the file lies without copying the film. ' +
+          'Matroska has nowhere to put one, so a file on its way to Matroska is not offered one and is no ' +
+          'longer told a picture was written when none could be.'
+      },
+      {
+        title: 'The episodes beside it are asked first, then Apple',
+        body:
+          'A new episode dropped into a season takes the artwork the rest of that season already uses, so ' +
+          'it matches the files beside it without asking anybody. Only where there is nobody in is one ' +
+          'looked up online — Apple first, which needs no key at all, and themoviedb.org after it, which ' +
+          'needs the key under Settings → Metadata. The series is checked as well as the season, so a flat ' +
+          'folder holding several programmes cannot hand one show’s poster to another.'
+      },
+      {
+        title: 'See the picture, copy it out, paste one in',
+        body:
+          'The metadata screen shows what the file carries and what it is about to be given, side by side, ' +
+          'which is the only way to answer “is this the wrong picture” without opening the file somewhere ' +
+          'else. Copy puts it on the clipboard; Paste takes one off it — ⌘V works too — and a pasted ' +
+          'picture is written exactly like a found one. Anything that is not a JPEG or a PNG, is empty, or ' +
+          'is over 8 MiB is refused, and says which.'
+      },
+      {
+        title: 'Give a whole selection its artwork at once',
+        body:
+          'Bulk → Give artwork walks the files you have selected and gives a picture to every one that has ' +
+          'none. It reads a folder once for a whole season rather than once per episode, works through them ' +
+          'one at a time so the window stays usable on a share, and stops when you ask it to. Every file is ' +
+          'accounted for afterwards: given one, already had one, nothing found, or no room — and neither of ' +
+          'the last two is a failure or marks the file as one.'
+      },
+      {
+        title: 'An arrival is converted looking like the rest of its season',
+        body:
+          'The same ladder runs on the way out of the hold folder, so a file converted from a watch folder ' +
+          'arrives in the library already matching its neighbours instead of being the one blank tile. ' +
+          'Artwork is off by default and lives under Settings → Metadata, next to the choice between a tall ' +
+          'poster and a wide still.'
+      }
+    ]
+  },
+  {
     version: '0.8.8',
     headline: 'A file you have dealt with stays dealt with, and a programme can be dismissed once instead of nightly.',
     changes: [
