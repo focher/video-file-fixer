@@ -132,6 +132,78 @@ export interface ArtworkAnswer {
  */
 const READ_CAP = 24
 
+/**
+ * How many pictures a finder keeps the bytes of at once.
+ *
+ * The finder's cache used to hold the whole `ArtworkAnswer` — bytes
+ * included — for the life of the finder, keyed per film or per show and
+ * season. A run over a selection spanning twenty shows therefore held
+ * twenty posters, which is not "a few pictures at a time" by any reading,
+ * and this library is on a share belonging to somebody who has reported the
+ * window going unresponsive.
+ *
+ * What is kept for good is the **decision** — which neighbour answered, and
+ * what to call it — because that is what cost the folder read. The bytes
+ * are a cache in front of it and nothing more: evicted, they are read
+ * again, and one header read is a stat and a handful of short ranges where
+ * a folder walk is the whole tree. So the economy the shared finder exists
+ * for is untouched and the memory is flat.
+ *
+ * Four, because a run goes through a selection one file at a time and a
+ * selection is almost always grouped by folder: the working set is one
+ * show, and four is room for a selection that alternates between a couple
+ * of them without reading anything twice.
+ */
+export const HELD_PICTURES = 4
+
+/**
+ * The most recently used pictures, and no more than `limit` of them.
+ *
+ * Its own function so that the bound is a thing a test can hold still and
+ * count, rather than a `Map` buried in a closure that nothing outside can
+ * ask the size of.
+ */
+export function heldPictures(limit: number = HELD_PICTURES): {
+  get: (path: string) => Artwork | undefined
+  put: (path: string, artwork: Artwork) => void
+  size: () => number
+} {
+  /** Insertion order is the recency order; re-inserting moves to the end. */
+  const kept = new Map<string, Artwork>()
+  return {
+    get(path) {
+      const found = kept.get(path)
+      if (!found) return undefined
+      kept.delete(path)
+      kept.set(path, found)
+      return found
+    },
+    put(path, artwork) {
+      kept.delete(path)
+      kept.set(path, artwork)
+      while (kept.size > limit) {
+        const oldest = kept.keys().next().value
+        if (oldest === undefined) break
+        kept.delete(oldest)
+      }
+    },
+    size: () => kept.size
+  }
+}
+
+/**
+ * Which neighbour answered, and what to call it.
+ *
+ * The cached half: a path and a sentence, which together weigh nothing. The
+ * bytes behind the path are fetched through `heldPictures` when they are
+ * actually wanted.
+ */
+interface SiblingChoice {
+  path: string
+  /** `from` completes "Took the artwork from …". */
+  from: string
+}
+
 /** How far below the show folder the scan will look. */
 const DEPTH = 3
 
@@ -168,8 +240,13 @@ export function artworkFinder(deps: ArtworkDeps): {
    * key is the folder and, for an episode, the season: a flat show keeps every
    * season in one folder, and season 1's poster must not answer for season 2.
    * The promise is cached, so concurrent callers share one scan.
+   *
+   * What is kept is the decision, not the picture: a path and a sentence.
+   * See `HELD_PICTURES` for why the bytes are not in here.
    */
-  const scans = new Map<string, Promise<ArtworkAnswer | undefined>>()
+  const scans = new Map<string, Promise<SiblingChoice | undefined>>()
+  /** The bytes behind those paths, bounded. */
+  const pictures = heldPictures()
 
   async function names(directory: string): Promise<{ name: string; isDirectory: boolean }[]> {
     try {
@@ -192,17 +269,24 @@ export function artworkFinder(deps: ArtworkDeps): {
     return found
   }
 
-  /** Read candidates in order, stopping at the first picture or the cap. */
-  async function firstPicture(
-    candidates: readonly Candidate[]
-  ): Promise<{ artwork: Artwork; season: number } | undefined> {
+  /**
+   * Read candidates in order, stopping at the first picture or the cap.
+   *
+   * The winner's bytes are kept on the way past, so the file that triggered
+   * the scan does not immediately read them a second time. Everything else
+   * read here is dropped where it stands.
+   */
+  async function firstPicture(candidates: readonly Candidate[]): Promise<Candidate | undefined> {
     let read = 0
     for (const candidate of candidates) {
       if (read >= READ_CAP) return undefined
       read++
       try {
         const artwork = await readArtwork(candidate.path, host)
-        if (artwork) return { artwork, season: candidate.season }
+        if (artwork) {
+          pictures.put(candidate.path, artwork)
+          return candidate
+        }
       } catch {
         // A file that vanished or a read that timed out is one neighbour fewer.
       }
@@ -210,7 +294,20 @@ export function artworkFinder(deps: ArtworkDeps): {
     return undefined
   }
 
-  async function fromEpisodes(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+  /** The bytes behind a path that answered once, read again if they have gone. */
+  async function bytesOf(path: string): Promise<Artwork | undefined> {
+    const kept = pictures.get(path)
+    if (kept) return kept
+    try {
+      const artwork = await readArtwork(path, host)
+      if (artwork) pictures.put(path, artwork)
+      return artwork
+    } catch {
+      return undefined
+    }
+  }
+
+  async function fromEpisodes(request: ArtworkRequest): Promise<SiblingChoice | undefined> {
     // Under `Show/Season NN/` the show is the parent. Under a flat show the
     // folder is the show, and its parent is the whole library.
     const show = isSeasonFolder(paths.basename(request.directory))
@@ -242,10 +339,10 @@ export function artworkFinder(deps: ArtworkDeps): {
     )
 
     const found = await firstPicture(candidates)
-    return found ? { artwork: found.artwork, from: `the other files in Season ${found.season}` } : undefined
+    return found ? { path: found.path, from: `the other files in Season ${found.season}` } : undefined
   }
 
-  async function fromFilm(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+  async function fromFilm(request: ArtworkRequest): Promise<SiblingChoice | undefined> {
     // A wrong poster written into a file is worse than none, so a neighbour
     // counts only when it is this film and not whatever else shares the folder.
     const candidates: Candidate[] = []
@@ -260,10 +357,10 @@ export function artworkFinder(deps: ArtworkDeps): {
     }
     candidates.sort((a, b) => (a.path < b.path ? -1 : 1))
     const found = await firstPicture(candidates)
-    return found ? { artwork: found.artwork, from: 'another copy of this film' } : undefined
+    return found ? { path: found.path, from: 'another copy of this film' } : undefined
   }
 
-  function sibling(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
+  function sibling(request: ArtworkRequest): Promise<SiblingChoice | undefined> {
     /*
      * An excluded file is part of the key, because the answer is only an
      * answer for the file it was computed for. It is also absent for every
@@ -317,7 +414,19 @@ export function artworkFinder(deps: ArtworkDeps): {
   return {
     async find(request) {
       if (!settings.artwork) return undefined
-      return (await sibling(request)) ?? (await fetched(request))
+      /*
+       * The decision first, which is cached; then its bytes, which are
+       * not kept past a handful of files. A neighbour that has been moved
+       * or emptied since the scan reads as nothing here and the ladder
+       * carries on to the services, which is better than handing back
+       * bytes remembered from a file that no longer holds them.
+       */
+      const choice = await sibling(request)
+      if (choice) {
+        const artwork = await bytesOf(choice.path)
+        if (artwork) return { artwork, from: choice.from }
+      }
+      return await fetched(request)
     }
   }
 }

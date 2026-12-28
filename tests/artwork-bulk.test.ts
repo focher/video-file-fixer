@@ -36,12 +36,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
+import { HELD_PICTURES, heldPictures } from '@shared/plex/artwork-source.js'
 import {
   ARTWORK_RUN_WORDS,
   artworkForSelection,
   artworkRunProblems,
   describeArtworkRun,
   posterStore,
+  type ArtworkRunOutcome,
   type ArtworkRunRow
 } from '@shared/plex/library-artwork.js'
 import { summarizeOutcomes } from '@shared/jobs.js'
@@ -183,18 +185,29 @@ const KEY = '0123456789abcdef0123456789abcdef'
  * season read once rather than once per episode. Nothing else in the run
  * lists a folder, so the count is the finder's and nobody else's.
  */
-function countingHost(): { host: RepairHost; listed: () => readonly string[] } {
+function countingHost(): {
+  host: RepairHost
+  listed: () => readonly string[]
+  /** One per `readArtwork`, which stats the file exactly once. */
+  headerReads: (path: string) => number
+} {
   const base = localHost()
   const listed: string[] = []
+  const statted: string[] = []
   return {
     host: {
       ...base,
       list: (path: string) => {
         listed.push(path)
         return base.list(path)
+      },
+      stat: (path: string) => {
+        statted.push(path)
+        return base.stat(path)
       }
     },
-    listed: (): readonly string[] => listed
+    listed: (): readonly string[] => listed,
+    headerReads: (path: string): number => statted.filter((one) => one === path).length
   }
 }
 
@@ -698,14 +711,133 @@ describe('giving a whole selection its artwork', () => {
     expect((await readdir(join(library, 'A (2001)'))).sort()).toEqual(['.A (2001).artwork.jpg'])
   })
 
-  /** The words the summary is built from, which nothing may quietly drop. */
-  it('has a word for every outcome a run can report', () => {
-    expect(Object.keys(ARTWORK_RUN_WORDS).sort()).toEqual([
-      'already-there',
-      'cannot-carry',
-      'could-not-look',
-      'given',
-      'nothing-found'
+  /* ---------------------------------------------------------------- *
+   * What the run holds while it runs
+   * ---------------------------------------------------------------- */
+
+  /*
+   * The finder's cache used to keep whole posters, one per film or per
+   * show and season, for the life of the run — so a selection across
+   * twenty shows held twenty pictures. What is kept now is the decision;
+   * the bytes are a bounded cache in front of it.
+   */
+  it('keeps no more than a few pictures however many shows a run crosses', () => {
+    const picture = { kind: 'jpeg' as const, bytes: JPEG }
+    const store = heldPictures(HELD_PICTURES)
+    for (let n = 0; n < HELD_PICTURES + 3; n++) store.put(`/shows/${n}.m4v`, picture)
+
+    expect(HELD_PICTURES, 'a few, stated as a number something can hold still').toBe(4)
+    expect(store.size()).toBe(HELD_PICTURES)
+    // The three oldest are gone and the four newest are there, exactly.
+    expect(store.get('/shows/0.m4v')).toBeUndefined()
+    expect(store.get('/shows/2.m4v')).toBeUndefined()
+    expect(store.get('/shows/3.m4v')).toBe(picture)
+    expect(store.get('/shows/6.m4v')).toBe(picture)
+
+    // Reading one moves it to the front, so the thing in use is not the
+    // thing evicted: `3` was the oldest until it was read just now.
+    store.put('/shows/7.m4v', picture)
+    expect(store.get('/shows/3.m4v'), 'the one just used survives').toBe(picture)
+    expect(store.get('/shows/4.m4v'), 'the one not used does not').toBeUndefined()
+    expect(store.size()).toBe(HELD_PICTURES)
+  })
+
+  /*
+   * And the half that must not have been paid for it: the folder scan is
+   * what the shared finder exists for, and bounding the bytes must not cost
+   * one extra read of a folder.
+   */
+  it.skipIf(!enabled)('still reads each season once, and reads a picture again only once evicted', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    const shows: string[] = []
+    for (let n = 1; n <= HELD_PICTURES + 2; n++) {
+      const folder = join(library, `Show ${n}`, 'Season 01')
+      await film(join(folder, `Show ${n} - S01E01.m4v`), art)
+      for (const number of [2, 3]) await film(join(folder, `Show ${n} - S01E0${number}.m4v`))
+      shows.push(folder)
+    }
+    const first = await Promise.all(shows.map((folder, n) => probe(join(folder, `Show ${n + 1} - S01E02.m4v`))))
+    const again = await probe(join(shows[0], 'Show 1 - S01E03.m4v'))
+
+    const { host, listed, headerReads } = countingHost()
+    const { deps } = kit(settings(), host)
+    // Every show once, then back to the first — which by then is five shows
+    // ago and so no longer held.
+    const report = await artworkForSelection(deps, [...first, again])
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(Array(shows.length + 1).fill('given'))
+    // The economy is exactly as it was: two folders read per show, once.
+    expect(listed()).toEqual(shows.flatMap((folder) => [join(folder, '..'), folder]))
+    // And the picture of the show we came back to was read a second time,
+    // which is what "not kept" means and what the folder count is not.
+    expect(headerReads(join(shows[0], 'Show 1 - S01E01.m4v'))).toBe(2)
+    expect(headerReads(join(shows[shows.length - 1], `Show ${shows.length} - S01E01.m4v`))).toBe(1)
+  }, 240_000)
+
+  /*
+   * The banner is not worth a run. `onProgress` is somebody else's code and
+   * is called outside the per-file guard, so without one of its own a
+   * listener that throws comes back out of a function whose whole contract
+   * is that it does not — taking the caller's cleanup with it and leaving a
+   * hidden picture beside every film it had got to.
+   */
+  it.skipIf(!enabled)('is not brought down by a progress listener that throws', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    for (const number of [2, 3, 4]) await film(join(season, `The Show - S01E0${number}.m4v`))
+    const files = await Promise.all([2, 3, 4].map((number) => probe(join(season, `The Show - S01E0${number}.m4v`))))
+
+    const { deps } = kit(settings())
+    const seen: number[] = []
+    const report = await artworkForSelection(deps, files, {
+      onProgress: (at) => {
+        seen.push(at)
+        throw new Error('the banner blew up')
+      }
+    })
+
+    // It ran to the end, and it answered for every file.
+    expect(seen).toEqual([1, 2, 3])
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given', 'given', 'given'])
+    expect(report.stopped).toBe(false)
+    expect(report.notReached).toBe(0)
+    // And the caller got its report, so it can hand every picture to a
+    // repair or take it away again. Nothing is orphaned.
+    expect((await readdir(season)).sort()).toEqual([
+      '.The Show - S01E02.artwork.jpg',
+      '.The Show - S01E03.artwork.jpg',
+      '.The Show - S01E04.artwork.jpg',
+      'The Show - S01E01.m4v',
+      'The Show - S01E02.m4v',
+      'The Show - S01E03.m4v',
+      'The Show - S01E04.m4v'
+    ])
+  }, 240_000)
+
+  /*
+   * Not that the `Record` has a key for every outcome — the compiler says
+   * that and says it better. That the sentence somebody reads uses every
+   * one of them, that no two of them read as the same thing, and that the
+   * four which are not faults do not sound like faults.
+   */
+  it('says every outcome in words of its own, and only one of them sounds like a fault', () => {
+    const every = Object.keys(ARTWORK_RUN_WORDS) as ArtworkRunOutcome[]
+    const rows: ArtworkRunRow[] = every.map((outcome, n) => ({
+      path: join(library, `${n}.m4v`),
+      fileName: `${n}.m4v`,
+      outcome
+    }))
+    const line = describeArtworkRun({ rows, stopped: false, notReached: 0 })
+
+    // Every outcome reaches the sentence; none can be counted and unsaid.
+    expect(line).toBe('1 given a picture · 1 already had one · 1 nothing found · 1 cannot carry one · 1 could not be looked at')
+    // And no two of them read as the same thing.
+    expect(new Set(Object.values(ARTWORK_RUN_WORDS)).size).toBe(every.length)
+    // The one that is a fault is the only one that sounds like one.
+    const faulty = every.filter((outcome) => /could not|fail|error|problem/i.test(ARTWORK_RUN_WORDS[outcome]))
+    expect(faulty).toEqual(['could-not-look'])
+    expect(artworkRunProblems({ rows, stopped: false, notReached: 0 }).map((row) => row.outcome)).toEqual([
+      'could-not-look'
     ])
   })
 })

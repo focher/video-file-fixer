@@ -162,14 +162,20 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
     async stage(request) {
       const { file, edits } = request
       /*
-       * A picture chosen by hand, which outranks the ladder entirely.
+       * A picture already chosen, which outranks the ladder entirely.
        *
-       * `artworkPath` is already set when somebody pasted a picture on the
-       * metadata screen. Looking anyway would find a neighbour's poster and
-       * the caller would write it over the answer somebody gave by hand —
-       * the one outcome nobody could want, and most likely in exactly the
-       * case the paste exists for: a file with no picture, in a folder whose
-       * neighbours have one that is wrong.
+       * `artworkPath` is already set two ways: somebody pasted a picture on
+       * the metadata screen, or a run over a selection resolved one and is
+       * now queueing the repair to carry it in. Looking anyway would find a
+       * neighbour's poster and the caller would write it over the answer
+       * already settled — the one outcome nobody could want, and most
+       * likely in exactly the case the paste exists for: a file with no
+       * picture, in a folder whose neighbours have one that is wrong.
+       *
+       * The sentence it hands back says only that, because only that is
+       * true of both. It reaches the batch log, and calling a picture the
+       * run found a minute ago "pasted in by hand" was a false line in
+       * somebody's record of what happened to their files.
        *
        * It is handed straight back rather than merely declined, because the
        * caller does two things with what this returns: it puts the path on
@@ -184,7 +190,7 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
        * the file would sit beside the film for good. Handing it back writes
        * nothing new and is the only thing that gives it an owner.
        */
-      if (edits?.artworkPath) return { path: edits.artworkPath, from: 'a picture pasted in by hand' }
+      if (edits?.artworkPath) return { path: edits.artworkPath, from: 'a picture already chosen for this file' }
       if (!settings.artwork) return undefined
       /*
        * Matroska has no `covr` and no attached-picture disposition, so a file
@@ -403,7 +409,20 @@ export async function artworkForSelection(
     seen += 1
     const row = await oneFileInTheRun(picker, file, options.identify)
     rows.push(row)
-    options.onProgress?.(seen, files.length, row)
+    /*
+     * Outside this file's own `try`, and so needing one of its own.
+     *
+     * A listener that throws would otherwise come back out of here — which
+     * the paragraph above says cannot happen — and take the caller's
+     * cleanup with it, orphaning every picture staged so far beside
+     * somebody's films. Somebody else's banner is not worth that, and a
+     * run that has done its work is not failed by the reporting of it.
+     */
+    try {
+      options.onProgress?.(seen, files.length, row)
+    } catch {
+      // Nothing. There is nowhere to report a failure to report.
+    }
   }
   return { rows, stopped: false, notReached: 0 }
 }

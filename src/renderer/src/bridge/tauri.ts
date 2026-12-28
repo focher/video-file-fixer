@@ -1871,11 +1871,13 @@ function buildApi() {
               // something written.
               const runAs = repairModeFor(probed.path, overrides, settings.defaultMode, mode)
               /*
-               * A picture pasted in by hand comes back out of this too: the
-               * ladder hands a chosen one straight back rather than looking,
-               * so everything below — the path on the edit, the repair
-               * owning the file, the cleanup when it ends — is one path for
-               * a found picture and a given one alike.
+               * A picture already chosen comes back out of this too — a
+               * paste on the metadata screen, or one the run over a
+               * selection resolved before queueing this repair. The ladder
+               * hands a chosen one straight back rather than looking, so
+               * everything below — the path on the edit, the repair owning
+               * the file, the cleanup when it ends — is one path for a
+               * found picture and a given one alike.
                */
               const picture = await timed('batch', `artwork for ${probed.fileName}`, () =>
                 posters.stage({

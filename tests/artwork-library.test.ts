@@ -383,7 +383,7 @@ describe('whether the Library goes looking at all', () => {
       match: dune()
     })
 
-    expect(staged).toEqual({ path: pasted, from: 'a picture pasted in by hand' })
+    expect(staged).toEqual({ path: pasted, from: 'a picture already chosen for this file' })
     // The regression this exists for: the database had a poster ready and
     // would have answered, and the caller would have written its path over
     // the one somebody chose by hand.
@@ -437,7 +437,7 @@ describe('whether the Library goes looking at all', () => {
       match: dune()
     })
 
-    expect(staged).toEqual({ path: pasted, from: 'a picture pasted in by hand' })
+    expect(staged).toEqual({ path: pasted, from: 'a picture already chosen for this file' })
     expect(asked(), 'report mode still asks nobody for anything').toEqual([])
     expect(await readdir(library), 'and still writes nothing beside the film').toEqual([])
   })

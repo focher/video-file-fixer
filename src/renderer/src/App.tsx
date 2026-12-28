@@ -263,6 +263,8 @@ export default function App(): React.JSX.Element {
   const [artworkRun, setArtworkRun] = useState<{ id: string; seen: number; total: number }>()
   /** What the last one did, per file, until it is dismissed. */
   const [artworkReport, setArtworkReport] = useState<ArtworkRunReport>()
+  /** Why the last one could not start at all, which is never one file's fault. */
+  const [artworkProblem, setArtworkProblem] = useState<string>()
   /** The arrival whose file is being read, before its metadata screen opens. */
   const [identifyingArrival, setIdentifyingArrival] = useState<string>()
   /** Which arrivals are ticked, for Bulk to act on. */
@@ -1139,6 +1141,7 @@ export default function App(): React.JSX.Element {
       if (files.length === 0) return
       const id = newId()
       setArtworkReport(undefined)
+      setArtworkProblem(undefined)
       setArtworkRun({ id, seen: 0, total: files.length })
 
       let report: ArtworkRunReport | undefined
@@ -1551,7 +1554,15 @@ export default function App(): React.JSX.Element {
                       disabledHint: artworkRun
                         ? 'One run at a time \u2014 stop the one going before starting another'
                         : 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Metadata first',
-                      onSelect: () => void giveArtwork(selectedPaths)
+                      onSelect: () =>
+                        void giveArtwork(selectedPaths).catch((error: unknown) => {
+                          // The one failure mode that is not one file's: no
+                          // FFmpeg, no host, settings that will not read. It
+                          // belongs in the banner the run reports through,
+                          // not in an unhandled rejection nobody sees.
+                          setArtworkRun(undefined)
+                          setArtworkProblem(error instanceof Error ? error.message : String(error))
+                        })
                     },
                     {
                       key: 'metadata',
@@ -1658,6 +1669,15 @@ export default function App(): React.JSX.Element {
                     onClick={() => window.videofilefixer.metadata.stopArtworkRun(artworkRun.id)}
                   >
                     Stop
+                  </button>
+                </div>
+              ) : null}
+
+              {artworkProblem ? (
+                <div className="banner error">
+                  <strong>Artwork could not be looked for.</strong> {artworkProblem}
+                  <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setArtworkProblem(undefined)}>
+                    Dismiss
                   </button>
                 </div>
               ) : null}
