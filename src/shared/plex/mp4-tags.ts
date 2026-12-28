@@ -20,7 +20,7 @@
  * up writing an episode number into a field nothing reads.
  */
 
-import type { AnalysisResult } from '../types.js'
+import type { AnalysisResult, RepairPlan } from '../types.js'
 import { isFreeformTag } from './itunes-atoms.js'
 
 /**
@@ -150,21 +150,81 @@ export function isTagEditOnly(result: AnalysisResult): boolean {
 }
 
 /**
+ * Every field a plan can carry, and whether a header write may carry it.
+ *
+ * A whitelist, and typed as one on purpose. This used to be a list of the
+ * fields that disqualify a plan, and that list was wrong twice: it never
+ * knew about `replaceAudio`, and it never knew about `dolbyVision7To81` — so
+ * a film needing a Dolby Vision conversion, handed a poster, finished as
+ * "repaired" with the conversion never run. An app whose whole promise is
+ * that an approved file direct plays cannot have a predicate that fails open.
+ *
+ * `Record<keyof RepairPlan, …>` is what keeps it honest: adding a field to
+ * `RepairPlan` and not classifying it here does not compile. The cost of
+ * marking one wrongly as `needs-a-rewrite` is a header edit that takes the
+ * slow path, which is slow and still correct; the cost of the other mistake
+ * is a repair that silently did not happen.
+ */
+const PLAN_FIELDS: Record<keyof RepairPlan, 'header-safe' | 'needs-a-rewrite'> = {
+  // Said rather than done: descriptions, costs, verdicts, and the name.
+  actions: 'header-safe',
+  askedFor: 'header-safe',
+  costNote: 'header-safe',
+  lookup: 'header-safe',
+  rename: 'header-safe',
+  unresolved: 'header-safe',
+  // Allowed, and then checked for a value below.
+  faststart: 'header-safe',
+  metadataTags: 'header-safe',
+  requiresTranscode: 'header-safe',
+  resyncSubtitles: 'header-safe',
+  strategy: 'header-safe',
+  targetContainer: 'header-safe',
+  trackChanges: 'header-safe',
+  // Every one of these is a reason to write the file again.
+  addCompatibilityAudio: 'needs-a-rewrite',
+  dolbyVision7To81: 'needs-a-rewrite',
+  // Which track comes first is part of the file's layout, not its header.
+  firstTracks: 'needs-a-rewrite',
+  replaceAudio: 'needs-a-rewrite',
+  transcodeReason: 'needs-a-rewrite',
+  videoCodecTag: 'needs-a-rewrite',
+  videoLevel: 'needs-a-rewrite',
+  videoTranscode: 'needs-a-rewrite'
+}
+
+/** Which fields a plan is actually carrying, ignoring ones set to nothing. */
+function fieldsOn(plan: RepairPlan): string[] {
+  return Object.entries(plan)
+    .filter(([, value]) => value !== undefined && !(Array.isArray(value) && value.length === 0))
+    .map(([key]) => key)
+}
+
+/**
  * Whether there is nothing in this plan that needs the film copied.
  *
  * The half of the question above that is not about tags. Two things can be
- * written into an MP4's header without touching the film — the tags, and the
+ * written into an MP4's header without touching the film — the tags and the
  * picture — and both are only ever allowed when the rest of the plan is
- * empty, for the same reason and by the same list.
+ * empty.
+ *
+ * A field nobody has classified counts as a rewrite, which is the whole
+ * point: an unrecognised field is a field this does not understand, and the
+ * safe answer to not understanding a plan is to write the file properly.
  */
 export function isHeaderOnlyPlan(result: AnalysisResult): boolean {
   const { plan, file } = result
-  if (plan.strategy === 'transcode-video' || plan.requiresTranscode) return false
-  if (plan.videoTranscode || plan.addCompatibilityAudio) return false
+
+  for (const field of fieldsOn(plan)) {
+    if (PLAN_FIELDS[field as keyof RepairPlan] !== 'header-safe') return false
+  }
+
+  if (plan.strategy !== 'remux') return false
+  // Both ends of it: a file that is not already an MP4 has no MP4 header to
+  // write into, and one on its way to Matroska is being rewritten anyway.
+  if (plan.targetContainer !== 'mp4' || file.container !== 'mp4') return false
+  if (plan.requiresTranscode) return false
   if (plan.trackChanges.length > 0 || plan.resyncSubtitles.length > 0) return false
-  // Which track comes first is part of the file's layout, not its header.
-  if (plan.firstTracks) return false
-  if (plan.targetContainer !== 'mp4' || plan.videoCodecTag || plan.videoLevel != null) return false
   // Moving the index is a rewrite of the file by definition.
   if (plan.faststart && file.faststart !== true) return false
 
@@ -179,9 +239,18 @@ export function isHeaderOnlyPlan(result: AnalysisResult): boolean {
  * the plan would fall through to the ordinary remux and copy a
  * multi-gigabyte film to change a poster, which is the thing this app exists
  * not to do.
+ *
+ * `askedFor` is the second half of the test and it is not decoration. A plan
+ * built by the rules is an *opinion about the file*, and one of them — a
+ * rewrite asked for by a person's own script rule — asks for the whole film
+ * to be written again while setting no field that says so. Only
+ * `analyzeEditOnly` builds a plan that is an *instruction*, and only an
+ * instruction sets `askedFor`, so requiring it is what keeps a rules-built
+ * plan out of here whatever it does or does not record.
  */
 export function isArtworkEditOnly(result: AnalysisResult): boolean {
-  const tags = result.plan.metadataTags
-  if (tags && Object.keys(tags).length > 0) return false
+  const { plan } = result
+  if (plan.metadataTags && Object.keys(plan.metadataTags).length > 0) return false
+  if (plan.askedFor === undefined) return false
   return isHeaderOnlyPlan(result)
 }

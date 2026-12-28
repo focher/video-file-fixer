@@ -562,9 +562,11 @@ describe('an edit whose only content is the picture', () => {
   })
 
   /*
-   * And where it will not fit, the same answer the rest of the feature
-   * gives: the file is left exactly as it was, the log says a rewrite is
-   * what would carry one in, and the film is not copied on the off chance.
+   * And where it will not fit, the file is left exactly as it was and the
+   * film is not copied on the off chance. What the log says here is *not*
+   * what the tag path says: "waiting for a rewrite" would point at a button
+   * that does not exist, because this file has nothing else wrong with it
+   * and so nothing will ever rewrite it.
    */
   it.skipIf(!enabled)('says so, and copies nothing, when there is no room for it', async () => {
     // Replacing a small picture with a much bigger one: the header would
@@ -582,7 +584,8 @@ describe('an edit whose only content is the picture', () => {
     expect(job.state, said(job)).toBe('done')
     expect(job.outcome, 'not reported as a repair, because nothing was repaired').toBe('blocked')
     expect(said(job)).toContain('no room for it beside the header')
-    expect(said(job)).toContain('waiting for a rewrite')
+    expect(said(job)).toContain('Nothing else about this file needs changing, so nothing is going to rewrite it')
+    expect(said(job), 'no promise of a rewrite nobody will perform').not.toContain('waiting for a rewrite')
     expect(job.command, 'and no film was copied to force it in').toBeUndefined()
 
     // The file is exactly as it was.

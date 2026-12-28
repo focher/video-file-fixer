@@ -1500,7 +1500,12 @@ export class RepairRunner {
    * is deliberate: the caller's `false` means "rewrite the whole film", and a
    * poster that did not fit must never mean that.
    */
-  private async putArtworkInPlace(id: string, options: EnqueueOptions, path: string): Promise<boolean> {
+  private async putArtworkInPlace(
+    id: string,
+    options: EnqueueOptions,
+    path: string,
+    noRoomNext = 'It is waiting for a rewrite to carry one in — anything that converts this file will.'
+  ): Promise<boolean> {
     const from = options.edits?.artworkPath
     if (!from) return false
     try {
@@ -1523,7 +1528,7 @@ export class RepairRunner {
         id,
         'info',
         'No artwork: there is no room for it beside the header',
-        `${written.note} It is waiting for a rewrite to carry one in — anything that converts this file will.`
+        `${written.note} ${noRoomNext}`
       )
       return false
     } catch (error) {
@@ -1544,7 +1549,7 @@ export class RepairRunner {
    * Returns false for anything it will not do, and the ordinary remux
    * follows. It returns *true* for a picture that would not fit, because
    * there is a real answer in that case and it is already in the log: the
-   * file is unchanged and waiting for a rewrite to carry one in. Falling
+   * file is unchanged, and nothing is going to rewrite it. Falling
    * through to the remux there would be a copy of the film nobody asked for,
    * which is exactly the thing being avoided.
    */
@@ -1576,16 +1581,26 @@ export class RepairRunner {
     }
     if (backupPath) this.noteBackup(backupPath, result.file.path, true)
 
-    const written = await this.putArtworkInPlace(id, options, result.file.path)
+    const written = await this.putArtworkInPlace(
+      id,
+      options,
+      result.file.path,
+      // The usual line — "waiting for a rewrite" — points at a button that is
+      // not there. This edit asks for a picture and nothing else, so there is
+      // no conversion for the picture to ride in on, and a file with nothing
+      // else wrong with it is planned as `none` and skipped. Saying so is
+      // kinder than implying somebody could press something.
+      'Nothing else about this file needs changing, so nothing is going to rewrite it, and only a rewrite could make room.'
+    )
     this.finishHeaderWrite(
       id,
       result.file.path,
       written ? 'artwork written in place — nothing copied' : 'no artwork written; the file is unchanged',
       backupPath,
       // Not "repaired" when nothing was: the log already says there was no
-      // room and that a rewrite is what would carry one in, and a green row
-      // over a file that did not change is the one thing that would make
-      // that line easy to miss.
+      // room and that nothing is going to make any, and a green row over a
+      // file that did not change is the one thing that would make that line
+      // easy to miss.
       written ? 'repaired' : 'blocked'
     )
     return true
