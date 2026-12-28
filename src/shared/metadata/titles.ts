@@ -14,11 +14,31 @@
  * ladder import a provider. It knows about neither, and about nothing else:
  * pure functions, no files, no hosts, no settings.
  *
+ * `foldAccents` is exported for a third caller that does *not* share the
+ * rest: `providers/names.ts` compares release names and needs its words kept
+ * apart by spaces, where a title is reduced to one run of characters. The
+ * folding is the same problem; the output shape is not, so only the folding
+ * is shared.
+ *
  * **Equality, never resemblance.** What survives the reduction is compared
  * whole. A prefix or a contains would let `The Office UK` answer for
  * `The Office`, and `Part Two`'s poster land on `Part One`, which is the
  * mistake this exists to prevent.
  */
+
+/**
+ * An accented letter reduced to the letter, leaving everything else alone.
+ *
+ * NFKD splits `é` into `e` and a combining acute; removing the combining
+ * marks leaves the `e`. Only marks are removed — not every character Unicode
+ * calls a diacritic, which would also swallow a standalone `^` or a backtick
+ * and so change what a caller sees for input that was pure ASCII all along.
+ * Every combining mark sits above U+0300, so ASCII passes through untouched,
+ * byte for byte.
+ */
+export function foldAccents(name: string): string {
+  return name.normalize('NFKD').replace(/\p{Mark}/gu, '')
+}
 
 /**
  * A title reduced to what two spellings of it have in common.
@@ -43,9 +63,7 @@
  * no match, and whatever the caller does when it has no match.
  */
 export function bareTitle(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{Diacritic}/gu, '')
+  return foldAccents(name)
     .toLowerCase()
     .replace(/[^\p{Letter}\p{Number}]+/gu, '')
 }

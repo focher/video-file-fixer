@@ -22,6 +22,8 @@
  * a search somebody confirms.
  */
 
+import { foldAccents } from '../titles.js'
+
 /**
  * Extensions stripped before comparing, so a file matches the folder it is in.
  *
@@ -45,14 +47,28 @@ function withoutExtension(name: string): string {
  * Dots, dashes, underscores, brackets and runs of spaces all mean the same
  * thing in a release name: a gap between words. A path is reduced to its last
  * segment first, because that is the part two systems share.
+ *
+ * "Not a word" is a letter-or-digit test in any script, and not `[a-z0-9]`,
+ * which it used to be. Twenty-six letters is not what a word is made of: a
+ * series named in Cyrillic reduced to the empty string, and `sonarr.ts`
+ * reads `wanted === '' ? []`, so Sonarr name matching returned *no matches
+ * at all* for it — in the matching path, which is where a file gets
+ * identified. Accents are folded for the same reason they are folded in
+ * `titles.ts`: `Amélie` must not become `Aml ie`.
+ *
+ * **ASCII in, identical bytes out.** `foldAccents` only removes combining
+ * marks, every one of which is above U+0300, and `\p{Letter}\p{Number}` is a
+ * superset of `a-z0-9` over the ASCII range. A release name with nothing but
+ * ASCII in it reduces exactly as it always did, which is the overwhelming
+ * majority of them and is pinned by a test.
  */
 export function normalizeName(raw: string | undefined): string {
   if (!raw) return ''
   const segments = raw.replace(/\\/g, '/').replace(/\/+$/, '').split('/')
   const last = segments[segments.length - 1] ?? ''
-  return withoutExtension(last)
+  return foldAccents(withoutExtension(last))
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{Letter}\p{Number}]+/gu, ' ')
     .trim()
 }
 

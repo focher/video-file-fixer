@@ -46,6 +46,14 @@ type Fetch = (request: HttpRequest) => Promise<HttpReply>
  */
 type Lookup = { answered: true; images?: Record<string, unknown> } | { answered: false }
 
+/**
+ * One reply, under the same distinction.
+ *
+ * `answered: true` with no body is Apple answering 429 — a refusal, but a
+ * deliberate one, and the only refusal worth remembering.
+ */
+type Reply = { answered: true; body?: unknown } | { answered: false }
+
 const API = 'https://uts-api.itunes.apple.com/uts/v3'
 
 /** `sf=143441` is the US storefront; `caller=js` is what the web player sends. */
@@ -212,7 +220,7 @@ function candidates(images: Record<string, unknown> | undefined, shape: ArtworkS
  * artwork.
  */
 export function appleImages(fetch: Fetch): ArtworkProvider {
-  let handshake: Promise<string | undefined> | undefined
+  let handshake: Promise<Reply> | undefined
 
   /*
    * What Apple turned out to hold for one title, keyed by everything that
@@ -235,32 +243,45 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
   /**
    * What Apple said, or nothing at all when it could not be got to say it.
    *
-   * The distinction the cache turns on, so it is drawn here where the reply
-   * is: a refusal, a break and a body that is not JSON are all "no answer",
-   * and only a reply that parsed is an answer — even if what it says is no.
+   * The distinction the caches turn on, so it is drawn here where the reply
+   * is: a 5xx, a dropped connection and a body that is not JSON are all "no
+   * answer", and a reply that parsed is an answer even when what it says is
+   * no.
+   *
+   * 429 is the exception, and it is an answer. It is the one status that
+   * explicitly means stop asking, so retrying it once per file would be the
+   * worst available response — hammering hardest at the moment we have been
+   * told to stop. It answers with no body, which costs this run its Apple
+   * artwork and nothing else: a picture is never worth failing anything
+   * over, which makes losing one the cheap side of this trade.
    */
-  async function read(url: string): Promise<{ body: unknown } | undefined> {
+  async function read(url: string): Promise<Reply> {
     const reply = await fetch({ url })
-    if (reply.status >= 400) return undefined
+    if (reply.status === 429) return { answered: true }
+    if (reply.status >= 400) return { answered: false }
     try {
-      return { body: JSON.parse(reply.text ?? '') as unknown }
+      return { answered: true, body: JSON.parse(reply.text ?? '') as unknown }
     } catch {
-      return undefined
+      return { answered: false }
     }
   }
 
   async function params(): Promise<string | undefined> {
-    // `.catch` and not `.then`'s second argument: that one handles a rejected
-    // `read` and lets anything `requiredParams` itself threw straight through,
-    // which would leave a rejected promise cached here for good. Nothing in
-    // `requiredParams` throws today; this file's one promise is that nothing
-    // ever will, and a trap this cheap to close is not worth leaving open.
-    const pending = (handshake ??= read(CONFIGURATION)
-      .then((answer) => requiredParams(answer?.body))
-      .catch(() => undefined))
-    const found = await pending
-    if (found === undefined) handshake = undefined
-    return found
+    // What is cached is the reply and not the query built from it, so that
+    // the one question the cache has to answer — did Apple answer? — is still
+    // askable here. `requiredParams` is six string operations; running it per
+    // file is cheaper than a second flag to carry the reason around.
+    //
+    // The `.catch` is what keeps a rejected promise out of the cache: without
+    // it a transport that threw would sit here rejected for the life of the
+    // provider, and every later file would inherit one bad second.
+    const pending = (handshake ??= read(CONFIGURATION).catch(() => ({ answered: false }) as Reply))
+    const answer = await pending
+    // Cleared only when Apple never answered. A 429 *is* an answer, and it is
+    // kept, which is what turns a rate limit into "no Apple this run" rather
+    // than one more request per file.
+    if (!answer.answered) handshake = undefined
+    return answer.answered ? requiredParams(answer.body) : undefined
   }
 
   /** Search for a title, then read its images. One round trip pair, once. */
@@ -271,13 +292,16 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
     year: string | undefined
   ): Promise<Lookup> {
     const found = await read(`${API}/search?${query}&searchTerm=${encodeURIComponent(title)}`)
-    if (!found) return { answered: false }
+    if (!found.answered) return { answered: false }
+    // A 429 answers with no body, so there are no results and no such title:
+    // the empty answer is kept, which is the whole point of treating it as
+    // an answer.
     const id = chosenResult(searchResults(found.body), title, kind, year)
     // Apple answered and holds no such title. That is an answer, and it keeps.
     if (id === undefined) return { answered: true }
     const resource = kind === 'movie' ? 'movies' : 'shows'
     const details = await read(`${API}/${resource}/${encodeURIComponent(id)}?${query}`)
-    if (!details) return { answered: false }
+    if (!details.answered) return { answered: false }
     return { answered: true, images: asRecord(asRecord(asRecord(asRecord(details.body)?.data)?.content)?.images) }
   }
 

@@ -291,6 +291,29 @@ describe('tv.apple.com as a provider', () => {
     expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(4)
   })
 
+  it('stops asking when told to, because 429 is an answer', async () => {
+    // The one status that means stop. Retrying it once per file would hammer
+    // hardest at the moment we have been asked to stop, and the thing lost by
+    // obeying is a picture — which is never worth failing anything over.
+    const net = transport((request) => {
+      if (request.url.includes('/configurations')) return { status: 200, text: CONFIGURATION }
+      if (request.url.includes('/search')) return { status: 429, text: 'Too Many Requests' }
+      return { status: 200, text: DETAILS }
+    })
+    const apple = appleImages(net.fetch)
+    for (let file = 0; file < 5; file += 1) expect(await apple.ask(film, 'wide')).toEqual([])
+    expect(net.urls().filter((url) => url.includes('/search'))).toHaveLength(1)
+
+    // And a 429 on the handshake takes Apple out for the run, rather than
+    // costing one request per file for the rest of it.
+    const atTheDoor = transport((request) =>
+      request.url.includes('/configurations') ? { status: 429 } : { status: 200, text: SEARCH }
+    )
+    const shut = appleImages(atTheDoor.fetch)
+    for (let file = 0; file < 5; file += 1) expect(await shut.ask(film, 'wide')).toEqual([])
+    expect(atTheDoor.urls()).toHaveLength(1)
+  })
+
   it('does not cache a details call that never landed', async () => {
     // The search found the film; the second leg is what broke. Nothing about
     // that says Apple has no picture, so it is asked again.

@@ -57,6 +57,53 @@ describe('reading a release name', () => {
     expect(normalizeName('Dune.2021')).toBe('dune 2021')
   })
 
+  /*
+   * The reduction used to keep `[a-z0-9]` and throw the rest away, which is
+   * not what a word is made of. A series named in Cyrillic came out of it as
+   * the empty string, and `sonarr.ts` reads `wanted === '' ? []` — so Sonarr
+   * name matching returned no matches at all for it, in the path that decides
+   * what a file *is*. Letters and digits are now letters and digits in any
+   * script, and accents are folded rather than deleted.
+   */
+  it('reads a name that is not written in Latin letters', () => {
+    expect(normalizeName('Со мною вот что происходит (1981)')).toBe('со мною вот что происходит 1981')
+    expect(normalizeName('Со.мною.вот.что.происходит.1981.1080p.mkv')).toBe(
+      'со мною вот что происходит 1981 1080p'
+    )
+    expect(worthMatching(normalizeName('Со мною вот что происходит'))).toBe(true)
+  })
+
+  it('folds an accent to its letter instead of deleting it', () => {
+    expect(normalizeName('Amélie.2001.1080p.mkv')).toBe('amelie 2001 1080p')
+    expect(normalizeName('Amelie 2001 1080p')).toBe('amelie 2001 1080p')
+    expect(normalizeName('Mluvčí.S01E01')).toBe('mluvci s01e01')
+  })
+
+  /*
+   * The guard on the change above. Release names are overwhelmingly ASCII,
+   * and for ASCII this reduction must be the same function it has always
+   * been, character for character — a widened character class that quietly
+   * moved a space would break matching for everything.
+   */
+  it('reduces a pure-ASCII name exactly as it always has', () => {
+    const asIs: [string, string][] = [
+      ['Dune.2021.2160p.UHD.BluRay.x265-TERMiNAL', 'dune 2021 2160p uhd bluray x265 terminal'],
+      ['Severance.S02E07.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb', 'severance s02e07 1080p atvp web dl ddp5 1 h 264 ntb'],
+      ['[SubsPlease] Frieren - 28 (1080p) [A1B2C3D4].mkv', 'subsplease frieren 28 1080p a1b2c3d4'],
+      ['Mission.Impossible.-.Dead.Reckoning.Part.One.2023', 'mission impossible dead reckoning part one 2023'],
+      ["Marvel's.Daredevil.S03.COMPLETE.720p.NF.WEBRip", 'marvel s daredevil s03 complete 720p nf webrip'],
+      ['9-1-1.Lone.Star.S05E01.WEB.h264-ETHEL', '9 1 1 lone star s05e01 web h264 ethel'],
+      ['WALL·E (2008) [1080p]', 'wall e 2008 1080p'],
+      // The two ASCII characters Unicode itself calls diacritics. Folding on
+      // "diacritic" rather than on combining marks would delete these and
+      // close the gap they stand for.
+      ['Spinal^Tap`1984', 'spinal tap 1984'],
+      ['  ', ''],
+      ['dune.mkv', 'dune']
+    ]
+    for (const [raw, expected] of asIs) expect(normalizeName(raw), raw).toBe(expected)
+  })
+
   it('refuses to match on the name of a cupboard', () => {
     expect(worthMatching('downloads')).toBe(false)
     expect(worthMatching('seedbox')).toBe(false)
