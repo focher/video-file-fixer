@@ -83,30 +83,58 @@ describe('copying a picture out and pasting one in', () => {
   it('offers copy and paste only where the container can carry a picture', () => {
     // Matroska: no `covr`, nowhere to put one, so neither control is a
     // truthful offer however much picture there is to copy.
-    expect(artworkControls(false, true)).toEqual({ copy: false, paste: false })
-    expect(artworkControls(false, false)).toEqual({ copy: false, paste: false })
+    expect(artworkControls(false, true, true)).toEqual({ copy: false, paste: false })
+    expect(artworkControls(false, false, true)).toEqual({ copy: false, paste: false })
     // MP4, with a picture in it: both.
-    expect(artworkControls(true, true)).toEqual({ copy: true, paste: true })
+    expect(artworkControls(true, true, true)).toEqual({ copy: true, paste: true })
 
     // And the dialog asks that question rather than answering it again: the
-    // container test it already had, and whether the `covr` read came back.
-    expect(dialogSource).toContain('const controls = artworkControls(canCarryArtwork, carried !== undefined)')
+    // container test it already had, whether the `covr` read came back, and
+    // whether this screen's answer is a write to this file at all.
+    expect(dialogSource).toContain(
+      'const controls = artworkControls(canCarryArtwork, carried !== undefined, intent === undefined)'
+    )
   })
 
   it('offers paste on a file that has no picture', () => {
     // The whole point. A file with nothing in its slot is the file somebody
     // most wants to give a picture to, and the one the ladder most often
     // comes back empty for.
-    expect(artworkControls(true, false).paste).toBe(true)
+    expect(artworkControls(true, false, true).paste).toBe(true)
     expect(dialogSource).toContain('{controls.paste ? (')
     expect(dialogSource).toContain('Paste')
   })
 
   it('offers no copy on a file that has no picture', () => {
-    expect(artworkControls(true, false).copy).toBe(false)
+    expect(artworkControls(true, false, true).copy).toBe(false)
     expect(dialogSource).toContain('{controls.copy ? (')
     // Not a disabled button: absent. The slot already says "No picture".
     expect(dialogSource).not.toContain('disabled={!carried}')
+  })
+
+  it('offers no paste in the arrivals dialog, where nothing is written to the file', () => {
+    /*
+     * The same screen, pointed at a file somebody else still owns. It makes
+     * the promise itself, in the note under its one button: "nothing is
+     * written to the file that arrived; it is left exactly where it is."
+     * Staging a poster beside that file would break it in the one place it
+     * is made — and the paste would be inert anyway, because nothing in the
+     * conveyor reads `artworkPath`.
+     */
+    expect(artworkControls(true, true, false).paste).toBe(false)
+    expect(artworkControls(true, false, false).paste).toBe(false)
+
+    /*
+     * Copy is untouched, and that is the point of the distinction. It reads
+     * bytes the screen already holds and puts them on the clipboard: nothing
+     * is written, no promise is broken, and looking at what arrived and
+     * taking its picture out is a real thing to want to do.
+     */
+    expect(artworkControls(true, true, false).copy).toBe(true)
+
+    // The ⌘V route is held to the same answer, rather than being a second
+    // door into the thing the button no longer offers.
+    expect(dialogSource).toContain('if (!controls.paste) return')
   })
 
   it('refuses bytes that are not an image, and says so', () => {

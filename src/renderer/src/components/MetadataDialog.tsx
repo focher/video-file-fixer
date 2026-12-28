@@ -200,7 +200,7 @@ export default function MetadataDialog({
   const [pasted, setPasted] = useState<ArtworkBytes>()
   const [pastedPath, setPastedPath] = useState<string>()
   const [pasteProblem, setPasteProblem] = useState<string>()
-  const controls = artworkControls(canCarryArtwork, carried !== undefined)
+  const controls = artworkControls(canCarryArtwork, carried !== undefined, intent === undefined)
   /*
    * Where the staged picture is, and whether anybody still owns it.
    *

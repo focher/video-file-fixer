@@ -80,12 +80,32 @@ export function acceptPastedArtwork(bytes: Uint8Array | undefined): PastedArtwor
   return { artwork: sniffed }
 }
 
-/** Which of the two clipboard controls the artwork slot offers for a file. */
+/**
+ * Which of the two clipboard controls the artwork slot offers for a file.
+ *
+ * The two are asked different questions, because they are different acts.
+ * Copy reads bytes the screen already has and puts them somewhere else;
+ * nothing about the file changes and nothing is written anywhere. Paste
+ * writes a picture down and puts it on an edit. So the conditions are not
+ * the same condition, and bundling them would cost one of them somewhere it
+ * works perfectly well.
+ */
 export function artworkControls(
   /** Whether the container has anywhere to put a picture at all. */
   canCarry: boolean,
   /** Whether the file has one now, which is the only thing there is to copy. */
-  hasPicture: boolean
+  hasPicture: boolean,
+  /**
+   * Whether this screen's answer is a write to this very file.
+   *
+   * False for the arrivals dialog, which is the same screen pointed at a
+   * file somebody else still owns. It says so in as many words — "nothing is
+   * written to the file that arrived; it is left exactly where it is" — and
+   * the details it collects are used by a conversion written somewhere else
+   * entirely. A pasted picture is inert there besides: nothing in the
+   * conveyor reads `artworkPath`.
+   */
+  writesToThisFile: boolean
 ): { copy: boolean; paste: boolean } {
   /*
    * Neither, where there is nowhere to put one. Matroska has no `covr`: a
@@ -94,15 +114,19 @@ export function artworkControls(
    */
   if (!canCarry) return { copy: false, paste: false }
   /*
-   * Paste always, and that is the whole point of it. The file with no
-   * picture is exactly the file somebody wants to give one to, and it is
-   * the one place the ladder most often comes back empty.
+   * Copy wherever there is something to copy, including on a screen that
+   * writes nothing — looking at what arrived and taking its picture out is
+   * a real thing to want, and it breaks no promise to anybody. A disabled
+   * button on an empty slot would be one more thing to read and decide
+   * about on a screen that already has two, so it is absent rather than
+   * greyed.
    *
-   * Copy only where there is something to copy. A disabled button on an
-   * empty slot would be one more thing to read and decide about on a screen
-   * that already has two.
+   * Paste only where the answer lands on this file. Everywhere else it is
+   * the whole point of the control: the file with no picture is exactly the
+   * file somebody wants to give one to, and the one the ladder most often
+   * comes back empty for.
    */
-  return { copy: hasPicture, paste: true }
+  return { copy: hasPicture, paste: writesToThisFile }
 }
 
 /** What a host must be able to do for a pasted picture to be written down. */
