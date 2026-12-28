@@ -55,6 +55,20 @@ type Phase =
 /** Gentle on a free API, and fast enough that nobody watches it. */
 const AT_ONCE = 4
 
+/**
+ * Past this many rows, nobody's artwork is read.
+ *
+ * Reading one file's header is a stat and a handful of short range reads —
+ * cheap for a season, and in remote mode every one of them is a process over
+ * SSH. Select-all has no ceiling of its own, so a library of two thousand
+ * files would mean two thousand header reads before the first picture
+ * appeared, on a machine whose share is already the slow part. A picture is a
+ * help while reviewing a season and is not worth making the screen that does
+ * the bulk work the screen that hangs, so above this the rows simply look as
+ * they did before there were pictures.
+ */
+const ARTWORK_ROWS = 50
+
 /** Run `work` over `items`, a few at a time, reporting as each finishes. */
 async function eachInTurn<T, R>(
   items: readonly T[],
@@ -257,8 +271,13 @@ export default function BulkMetadataDialog({
    * looks exactly as it did before there were any. A file with none, a
    * container that cannot hold one and a share that went away are all the
    * same answer, so none of them is reported.
+   *
+   * Bounded by `ARTWORK_ROWS`, and bounded by refusing rather than by reading
+   * the first fifty of a thousand: half a list of pictures reads as a list
+   * where half the files have none.
    */
   async function readCarriedArtwork(rows: readonly Proposal[]): Promise<void> {
+    if (rows.length > ARTWORK_ROWS) return
     const found = new Map<string, ArtworkBytes>()
     await eachInTurn(
       rows,
@@ -476,9 +495,14 @@ function BulkRow({
       {/*
         Small, and captionless: the row beside it already says which file this
         is, and a caption under every one of them would be three lines of the
-        same four words down the whole list.
+        same four words down the whole list. Absent rather than an empty slot,
+        for the same reason — and because past `ARTWORK_ROWS` nothing is read
+        at all, and a column of empty slots would read as a library with no
+        pictures in it.
       */}
-      <Artwork artwork={artwork} label={`The picture ${row.fileName} carries`} size="thumb" />
+      {artwork ? (
+        <Artwork artwork={artwork} label={`The picture ${row.fileName} carries`} size="thumb" />
+      ) : null}
       <div className="bulk-metadata-body">
         <div className="mono bulk-metadata-file">{row.fileName}</div>
 

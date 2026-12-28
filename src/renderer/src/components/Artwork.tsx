@@ -46,7 +46,7 @@ export default function Artwork({
   size?: 'tile' | 'thumb'
   /** Room for a control or two beneath the caption. */
   children?: React.ReactNode
-}): React.JSX.Element | null {
+}): React.JSX.Element {
   const [url, setUrl] = useState<string>()
 
   useEffect(() => {
@@ -66,10 +66,28 @@ export default function Artwork({
     }
   }, [artwork])
 
-  // No picture is not a failure and says nothing: a file without one, a
-  // malformed `covr` and a read that could not be made all land here, and the
-  // pane around this carries on exactly as it did before there were pictures.
-  if (!artwork || !url) return null
+  /*
+   * No picture is still a place.
+   *
+   * A file without one, a malformed `covr` and a read that could not be made
+   * all land here, and none of them is a failure — but none of them is
+   * nothing on screen either. A file with no artwork is exactly the file
+   * somebody wants to give one to, so the slot and its label stay, which is
+   * where the control to do that will go. The same box covers the frame
+   * between the bytes arriving and the object URL being made, so the picture
+   * appears in a space already the right width.
+   */
+  if (!artwork || !url) {
+    return (
+      <figure className={size === 'thumb' ? 'artwork thumb empty' : 'artwork empty'}>
+        <div className="artwork-blank" title={label}>
+          {size === 'tile' ? 'No picture' : null}
+        </div>
+        {size === 'tile' ? <figcaption>{label}</figcaption> : null}
+        {children}
+      </figure>
+    )
+  }
 
   return (
     <figure className={size === 'thumb' ? 'artwork thumb' : 'artwork'}>

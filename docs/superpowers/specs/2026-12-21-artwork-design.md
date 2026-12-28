@@ -388,19 +388,43 @@ Three places, all loading the image on demand:
 - The **metadata dialogs**, single and bulk.
 
 Each shows the artwork the file carries now — one `covr` read, local and
-cheap. Where the app **already has** a different image in hand for that file,
-both are shown side by side, labelled as what is there and what would be
-written.
+cheap.
 
-**Opening a pane never runs the ladder.** A candidate appears only when one
-already exists: an arrival in flight, or a metadata dialog the user opened and
-which did the lookup. Clicking a row must not set off a recursive folder scan
-over SMB and a TMDB round trip, and `FileDetail` stays presentation with no
-host access of its own. *My call.*
+**The side by side is the Arrivals pane, and only there.** An arrival that has
+been converted is two files on disk: what landed in the watch folder, and the
+converted copy waiting in staging or in the hold folder. Both headers can be
+read the same cheap way, so both pictures are facts, and they are labelled as
+what it carries now and what will be written — "was written", once it is
+placed.
+
+*Amended during Task 10, having tried to write the other half.* This section
+first asked for the same pairing in **the metadata dialogs**, on the grounds
+that a dialog which had done a lookup had a candidate in hand. It does not.
+A `MetadataMatch` carries titles, dates, credits and ids and **no image at
+all**, so the only way to put a picture beside the current one there is a TMDB
+images call and a fetch — which is the ladder's second rung, and this same
+section forbids running the ladder when a pane opens. Worse, it would be
+wrong: the ladder is `sibling() ?? fetched()`, so for any file with a
+neighbour carrying a picture — most of this library — a fetched poster
+labelled "what would be written" would name a picture that is not going to be
+written. A label that lies about what will be written is worse than no label.
+So the dialogs, single and bulk, show what the file carries and nothing else.
+
+**Opening a pane never runs the ladder.** Clicking a row must not set off a
+recursive folder scan over SMB and a TMDB round trip, and `FileDetail` stays
+presentation with no host access of its own. *My call.*
 
 **Not in list rows.** Pulling a poster out of two thousand files over SMB to
 paint a table is not worth it, and the detail pane is where somebody is
-actually looking at one file.
+actually looking at one file. The bulk lookup dialog is the one list that
+shows pictures, because its rows are a selection somebody is reading one by
+one and each has already cost a network lookup — and it is capped: past a
+few dozen rows nothing is read at all, because select-all has no ceiling of
+its own.
+
+**A file with no picture still gets the slot**, labelled and empty, rather
+than nothing on screen. A file with no artwork is the one somebody most wants
+to give one to.
 
 The bytes come back through the existing `host_read_range` path and become an
 object URL for an `<img>`; nothing new is needed on the Rust side for this.

@@ -366,11 +366,9 @@ export default function MetadataDialog({
               the artwork this file already has" is a much easier question to
               answer with the artwork in front of you.
             */}
-            {carried ? (
-              <ArtworkRow>
-                <Artwork artwork={carried} label="What this file carries" />
-              </ArtworkRow>
-            ) : null}
+            <ArtworkRow>
+              <Artwork artwork={carried} label="What this file carries" />
+            </ArtworkRow>
             {/*
               * Only where there is a picture to replace. A file with none is
               * given one without being asked, so an unticked box offering to

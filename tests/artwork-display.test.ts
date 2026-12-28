@@ -146,6 +146,33 @@ describe('showing the artwork a file carries', () => {
     // Revoking anywhere but the cleanup either leaks or kills the live <img>.
     expect(effect.slice(0, cleanupAt)).not.toContain('revokeObjectURL')
     expect(effect.slice(cleanupAt)).toContain(`URL.revokeObjectURL(${made?.[1]})`)
+    /*
+     * And the cleanup has to run on every change of picture.
+     *
+     * An empty dependency array keeps the cleanup exactly where it is and
+     * still leaks a blob per click: the effect runs once, and React only
+     * calls the cleanup when the component unmounts, so every picture after
+     * the first makes a URL that is never released — and shows the first
+     * file's artwork besides.
+     */
+    expect(effect.trimEnd()).toMatch(/\}, \[artwork\]\)$/)
+  })
+
+  it('reads no artwork at all for a selection past the ceiling', () => {
+    // Select-all has no ceiling of its own, and each row costs a stat and a
+    // run of short range reads — over SSH in remote mode. Above the cap the
+    // sweep does not start, rather than reading the first fifty of a thousand.
+    expect(bulk).toMatch(/const ARTWORK_ROWS = \d+/)
+    const cap = Number(/const ARTWORK_ROWS = (\d+)/.exec(bulk)?.[1])
+    expect(cap).toBeGreaterThan(0)
+    expect(cap).toBeLessThanOrEqual(50)
+
+    const sweep = bulk.slice(bulk.indexOf('async function readCarriedArtwork'))
+    const guard = sweep.indexOf('if (rows.length > ARTWORK_ROWS) return')
+    expect(guard, 'the sweep should refuse a long selection').toBeGreaterThan(-1)
+    // Before any reading, not after it.
+    expect(guard).toBeLessThan(sweep.indexOf('eachInTurn'))
+    expect(guard).toBeLessThan(sweep.indexOf('metadata.artwork('))
   })
 
   it('lays two pictures out side by side without stretching either', () => {

@@ -1579,6 +1579,31 @@ button.expander:hover:not(:disabled) {
   color: var(--text-faint);
 }
 
+/*
+ * The slot a file with no picture still gets.
+ *
+ * Dashed, because it is a space rather than a thing: the file has nothing,
+ * and this is where what it could have would go. Shorter than a poster so
+ * that an empty pane is not dominated by a hole the size of one.
+ */
+.artwork-blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 120px;
+  height: 72px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-sunken);
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.artwork.thumb .artwork-blank {
+  width: 44px;
+  height: 44px;
+}
+
 /* In a list row, where the row itself says which file this is. */
 .artwork.thumb {
   max-width: 44px;

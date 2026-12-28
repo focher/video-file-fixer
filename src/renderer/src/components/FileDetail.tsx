@@ -363,15 +363,13 @@ export default function FileDetail({
       </div>
 
       {/*
-        What this file carries, where there is something to show. No heading:
-        most files have no picture and a heading over nothing reads as a
-        feature that is broken rather than one that had nothing to say.
+        What this file carries, and the empty slot where it does not. No
+        heading: the caption says what the picture is, and a file with no
+        picture is the one most worth being able to point at.
       */}
-      {artwork ? (
-        <ArtworkRow>
-          <Artwork artwork={artwork} label="Artwork in this file" />
-        </ArtworkRow>
-      ) : null}
+      <ArtworkRow>
+        <Artwork artwork={artwork} label="Artwork in this file" />
+      </ArtworkRow>
 
       {editingMetadata && settings && onApplyMetadata ? (
         <MetadataDialog

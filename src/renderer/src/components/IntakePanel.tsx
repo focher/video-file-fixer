@@ -543,15 +543,20 @@ export default function IntakePanel({
                       fact rather than a guess, because the converted file is
                       on disk and its header can be read like any other.
                     */}
-                    {art.carries || art.written ? (
-                      <ArtworkRow>
-                        <Artwork artwork={art.carries} label="What it carries now" />
+                    <ArtworkRow>
+                      <Artwork artwork={art.carries} label="What it carries now" />
+                      {/*
+                        Only once there is a converted copy to read: before
+                        that there is no second file, so a second slot would
+                        be a promise about a picture nothing has chosen yet.
+                      */}
+                      {hasConverted(item) ? (
                         <Artwork
                           artwork={art.written}
                           label={item.stage === 'done' ? 'What was written' : 'What will be written'}
                         />
-                      </ArtworkRow>
-                    ) : null}
+                      ) : null}
+                    </ArtworkRow>
 
                     <dl className="intake-facts">
                       <dt>Came from</dt>
