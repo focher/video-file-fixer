@@ -13,7 +13,8 @@
  * scratch file and re-probes it before replacing anything.
  */
 
-import type { AnalysisResult, TrackPlanChange } from '../types.js'
+import type { AnalysisResult, RepairPlan, TrackPlanChange } from '../types.js'
+import { rewriteFields } from './mp4-tags.js'
 
 export type InPlaceRefusal =
   | 'not-editable'
@@ -21,6 +22,10 @@ export type InPlaceRefusal =
   | 'not-a-remux'
   | 'needs-reencode'
   | 'adds-audio'
+  | 'replaces-audio'
+  | 'converts-dolby-vision'
+  | 'a-rewrite-was-asked-for'
+  | 'needs-a-rewrite'
   | 'drops-a-track'
   | 'resyncs-subtitles'
   | 'converts-a-subtitle'
@@ -46,6 +51,11 @@ export const REFUSAL_REASON: Record<InPlaceRefusal, string> = {
   'not-a-remux': 'the repair is not a stream copy',
   'needs-reencode': 'the video has to be re-encoded',
   'adds-audio': 'an AAC track is being added, which has to be encoded and written in',
+  'replaces-audio': 'an audio track is being re-encoded in place of itself, which means writing the file again',
+  'converts-dolby-vision':
+    'the Dolby Vision metadata is being converted from profile 7 to 8.1, which replaces the video track',
+  'a-rewrite-was-asked-for': 'a rule you wrote asked for this file to be written again',
+  'needs-a-rewrite': 'the repair asks for something a header edit cannot do',
   'drops-a-track': 'a track is being dropped, which means rewriting the file without it',
   'resyncs-subtitles': 'a subtitle track is being retimed, which rewrites its cues',
   'converts-a-subtitle': 'a subtitle track is being rewritten in another format',
@@ -68,6 +78,40 @@ export interface InPlaceVerdict {
 }
 
 /**
+ * The sentence each refused plan field earns, in the order one wins.
+ *
+ * Every key here is a field `PLAN_FIELDS` classifies as `needs-a-rewrite`,
+ * and the classification is what refuses it — this only chooses the words.
+ * That is the whole of the change: this predicate used to enumerate the
+ * fields that disqualify a plan, which is the shape that had already been
+ * found wrong in three other predicates, and it was wrong in the same way.
+ * It had never heard of `dolbyVision7To81`, `replaceAudio` or
+ * `userRewrites`, so a profile 7 film with its index already at the front
+ * and one untagged audio track had four bytes patched into its header and
+ * was reported repaired, with the Dolby Vision conversion never run.
+ *
+ * A field classified as needing a rewrite and given no words here still
+ * refuses the edit; it merely says so in general terms. That is the safe
+ * direction, and `Record<keyof RepairPlan, …>` over in `mp4-tags.ts` is
+ * what makes somebody notice the new field in the first place.
+ *
+ * The order is the order the old checks ran in, so the plans that carry two
+ * of these still explain themselves the same way: the biggest piece of work
+ * is the one worth naming.
+ */
+const REFUSAL_FOR_FIELD: Partial<Record<keyof RepairPlan, InPlaceRefusal>> = {
+  videoTranscode: 'needs-reencode',
+  transcodeReason: 'needs-reencode',
+  addCompatibilityAudio: 'adds-audio',
+  replaceAudio: 'replaces-audio',
+  dolbyVision7To81: 'converts-dolby-vision',
+  firstTracks: 'reorders-tracks',
+  videoCodecTag: 'changes-the-codec-tag',
+  videoLevel: 'changes-the-level',
+  userRewrites: 'a-rewrite-was-asked-for'
+}
+
+/**
  * Whether this plan is nothing but language tags and default flags.
  *
  * The caller must also be writing back over the original: producing a copy
@@ -84,31 +128,41 @@ export function inPlaceVerdict(result: AnalysisResult): InPlaceVerdict {
   // writing the wrong file.
   if (plan.targetContainer !== container) return { refusal: 'container-change' }
   if (plan.strategy !== 'remux') return { refusal: plan.strategy === 'none' ? 'nothing-to-do' : 'not-a-remux' }
-  if (plan.videoTranscode || plan.requiresTranscode) return { refusal: 'needs-reencode' }
-  if (plan.addCompatibilityAudio) return { refusal: 'adds-audio' }
+  if (plan.requiresTranscode) return { refusal: 'needs-reencode' }
+
+  /*
+   * Everything in the plan that the whitelist says needs the film written.
+   *
+   * The one reading of `PLAN_FIELDS`, which `isHeaderOnlyPlan` and
+   * `isIndexMoveOnly` also read. A fourth copy of "here is what disqualifies
+   * a plan" is a fourth thing to forget to update, and it had been forgotten
+   * three times over.
+   *
+   * `videoCodecTag` comes off first where it asks for nothing: the engine
+   * sets it on every HEVC MP4 plan whether or not it is a change, and a tag
+   * the file already carries is not a field the plan is carrying. One that
+   * asks for something stays on, where the table refuses it — the codec tag
+   * also rewrites bits inside the codec configuration, which is ffmpeg's job.
+   */
+  const asked: RepairPlan = { ...plan }
+  if (plan.videoCodecTag) {
+    const primary = file.streams.find((s) => s.kind === 'video')
+    const current = primary && 'codecTag' in primary ? (primary.codecTag ?? '') : ''
+    if (current.toLowerCase() === plan.videoCodecTag.toLowerCase()) delete asked.videoCodecTag
+  }
+  const refused = new Set(rewriteFields(asked))
+  if (refused.size > 0) {
+    for (const [field, reason] of Object.entries(REFUSAL_FOR_FIELD)) {
+      if (refused.has(field)) return { refusal: reason }
+    }
+    return { refusal: 'needs-a-rewrite' }
+  }
+
   if (plan.resyncSubtitles.length > 0) return { refusal: 'resyncs-subtitles' }
 
   // Moving the index to the front is a rewrite of the whole file by
   // definition; only a file that already has it there can be edited in place.
   if (plan.faststart && file.faststart !== true) return { refusal: 'moves-the-index' }
-
-  // Which track comes first is part of the file's layout, not a field in its
-  // header: the only way to move one is to write the file again.
-  if (plan.firstTracks) return { refusal: 'reorders-tracks' }
-
-  // A codec tag change also rewrites bits inside the codec configuration, so
-  // it is left to ffmpeg.
-  if (plan.videoCodecTag) {
-    const primary = file.streams.find((s) => s.kind === 'video')
-    const current = primary && 'codecTag' in primary ? primary.codecTag : undefined
-    if ((current ?? '').toLowerCase() !== plan.videoCodecTag.toLowerCase()) {
-      return { refusal: 'changes-the-codec-tag' }
-    }
-  }
-
-  // The level lives in the SPS, which can repeat inside the stream; rewriting
-  // it is ffmpeg's job, with the usual re-probe before anything is replaced.
-  if (plan.videoLevel != null) return { refusal: 'changes-the-level' }
 
   // Text set by hand is any length, so it cannot be written over what is
   // already there; only fixed-width fields can be edited where they lie.

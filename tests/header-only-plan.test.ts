@@ -39,6 +39,7 @@ import { analyzeFile } from '@shared/plex/analyze.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { isArtworkEditOnly, isHeaderOnlyPlan, isTagEditOnly } from '@shared/plex/mp4-tags.js'
 import { isIndexMoveOnly } from '@shared/plex/faststart.js'
+import { inPlaceVerdict } from '@shared/plex/inplace.js'
 import { REPAIR_MODULES } from '@shared/plex/modules/registry.js'
 import type { AnalysisResult, AppSettings, MediaFile, MetadataEdit, RepairPlan } from '@shared/types.js'
 import { audio, coverArt, flags, mainAudio, mkv, mp4, subtitle, video } from './fixtures.js'
@@ -411,6 +412,18 @@ interface Pin {
    * shortcut must not do it anyway.
    */
   indexMove?: { verdict?: 'index-move-safe' | 'needs-a-rewrite'; sample?: unknown; dominated?: string }
+  /**
+   * And what the *in-place header patch* makes of it, where that differs.
+   *
+   * The fourth predicate to ask the same question, and the most reachable
+   * of them: it needs no index at the back and no hand edit, only a plan
+   * whose track changes are language tags and default flags. Three fields
+   * are answered by a check of its own rather than by the table — the file
+   * tags and a subtitle retime are refused where the table allows them, and
+   * a language tag in `trackChanges` is the one thing this predicate exists
+   * to permit.
+   */
+  inPlace?: { allowed?: boolean; sample?: unknown; note?: string }
 }
 
 /*
@@ -441,7 +454,8 @@ const PINS: Record<keyof RepairPlan, Pin> = {
     verdict: 'header-safe',
     // Written into the header by the path that exists to write it, and
     // silently dropped by the one that moves the index.
-    indexMove: { verdict: 'needs-a-rewrite' }
+    indexMove: { verdict: 'needs-a-rewrite' },
+    inPlace: { allowed: false, note: 'refused by a check of its own: text is not a fixed-width field' }
   },
   rename: { sample: { from: 'a.mp4', to: 'b.mp4' }, verdict: 'header-safe' },
   requiresTranscode: { sample: false, verdict: 'header-safe' },
@@ -459,11 +473,17 @@ const PINS: Record<keyof RepairPlan, Pin> = {
     ],
     verdict: 'header-safe'
   },
-  resyncSubtitles: { sample: [2], verdict: 'header-safe', dominated: 'rejected by its length' },
+  resyncSubtitles: {
+    sample: [2],
+    verdict: 'header-safe',
+    dominated: 'rejected by its length',
+    inPlace: { allowed: false, note: 'refused by its length: a retime rewrites the track’s payload' }
+  },
   trackChanges: {
     sample: [{ streamIndex: 1, kind: 'audio', setLanguage: 'eng', reason: 'Set by hand' }],
     verdict: 'header-safe',
-    dominated: 'rejected by its length'
+    dominated: 'rejected by its length',
+    inPlace: { allowed: true, note: 'a language tag is the thing this predicate exists to allow' }
   },
   // And the nine that mean the film has to be written again.
   userRewrites: { sample: ['Normalise everything'], verdict: 'needs-a-rewrite' },
@@ -582,6 +602,56 @@ describe('every field of a plan, put to the index-move question', () => {
 })
 
 /* ------------------------------------------------------------------ *
+ * And the fourth predicate, which asks it of the cheapest write of all
+ * ------------------------------------------------------------------ */
+
+/**
+ * Two English audio tracks and neither of them default: a plan whose whole
+ * content is one flag, patched into `tkhd` where the file lies.
+ *
+ * The index is already at the front, nothing was typed, and no rule was
+ * written — which is what makes this predicate the most reachable of the
+ * four. `isIndexMoveOnly` needs the index at the back and `isTagEditOnly`
+ * needs a tag; this needs an ordinary file with an ordinary fault.
+ */
+const inPlaceEdit = (): AnalysisResult =>
+  analyzeFile(
+    mp4(
+      [
+        video({ index: 0, language: 'eng' }),
+        audio({ index: 1, codec: 'aac', language: 'eng' }),
+        audio({ index: 2, codec: 'aac', language: 'eng' })
+      ],
+      { faststart: true }
+    ),
+    settings()
+  )
+
+describe('every field of a plan, put to the in-place question', () => {
+  for (const [field, pin] of Object.entries(PINS)) {
+    const allowed = pin.inPlace?.allowed ?? pin.verdict === 'header-safe'
+    const note = pin.inPlace?.note
+
+    it(`${field}: ${note ?? (allowed ? 'in-place-safe' : 'needs-a-rewrite')}`, () => {
+      const base = inPlaceEdit()
+      expect(
+        inPlaceVerdict(base).changes?.length,
+        'the premise: without it, this is four bytes written where the file lies'
+      ).toBeGreaterThan(0)
+
+      const sample = pin.inPlace && 'sample' in pin.inPlace ? pin.inPlace.sample : pin.sample
+      const verdict = inPlaceVerdict(carrying(base, field, sample))
+      if (allowed) {
+        expect(verdict.refusal, note ?? 'nothing here needs the film written').toBeUndefined()
+      } else {
+        expect(verdict.refusal, note ?? 'the plan needs the film written').toBeDefined()
+        expect(verdict.changes, 'and nothing is patched into a file about to be replaced').toBeUndefined()
+      }
+    })
+  }
+})
+
+/* ------------------------------------------------------------------ *
  * The three plans that reported `repaired` without doing the repair
  * ------------------------------------------------------------------ */
 
@@ -658,6 +728,64 @@ describe('a repair that did not happen never reports that it did', () => {
     expect(result.plan.faststart, 'the premise: the edit declined the move').toBe(false)
     expect(result.plan.metadataTags?.title).toBe('Dune')
     expect(isIndexMoveOnly(result), 'the tags would have been dropped and the index moved anyway').toBe(false)
+  })
+
+  /*
+   * The same Dolby Vision film again, at the other predicate — and reachable
+   * without any of the previous one's preconditions. Its index is already at
+   * the front, so nothing routes it to qt-faststart; it has one untagged
+   * audio track, which is the commonest fault in a library; and that fault
+   * alone used to be enough to have four bytes patched into its header and
+   * the job reported `repaired`, with the conversion never run.
+   */
+  it('refuses the in-place patch for a Dolby Vision 7 file with an untagged track', () => {
+    const result = analyzeFile(
+      mp4(
+        [
+          video({
+            codec: 'hevc',
+            profile: 'Main 10',
+            bitDepth: 10,
+            pixFmt: 'yuv420p10le',
+            isHdr: true,
+            dolbyVisionProfile: 7,
+            codecTag: 'dvh1',
+            language: 'eng'
+          }),
+          mainAudio({ index: 1, language: 'und' })
+        ],
+        { faststart: true }
+      ),
+      settings({ dolbyVision7: 'profile8' })
+    )
+    expect(result.plan.dolbyVision7To81, 'the premise: the conversion is planned').toBeDefined()
+    expect(
+      result.plan.trackChanges.filter((change) => change.setLanguage != null),
+      'and there is a language tag, which is all a header patch needs'
+    ).toHaveLength(1)
+    expect(result.file.faststart, 'and the index is already where it belongs').toBe(true)
+
+    const verdict = inPlaceVerdict(result)
+    expect(verdict.changes, 'four bytes would have finished the job').toBeUndefined()
+    expect(verdict.refusal).toBe('converts-dolby-vision')
+  })
+
+  /** And a rule-requested rewrite, which reaches the same place. */
+  it('refuses the in-place patch when a rule asked for the file to be rewritten', () => {
+    const result = analyzeFile(
+      mp4(
+        [
+          video({ index: 0, language: 'eng' }),
+          audio({ index: 1, codec: 'aac', language: 'eng' }),
+          audio({ index: 2, codec: 'aac', language: 'eng' })
+        ],
+        { faststart: true }
+      ),
+      rules('name Normalise everything\nwhen container is mp4\nfix remux')
+    )
+    expect(result.plan.userRewrites).toEqual(['Normalise everything'])
+    expect(inPlaceVerdict(result).changes).toBeUndefined()
+    expect(inPlaceVerdict(result).refusal).toBe('a-rewrite-was-asked-for')
   })
 
   /** And the same tags on a plan that does want the move: qt-faststart writes none. */
