@@ -160,6 +160,30 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
   return {
     async stage(request) {
       const { file, edits } = request
+      /*
+       * A picture chosen by hand, which outranks the ladder entirely.
+       *
+       * `artworkPath` is already set when somebody pasted a picture on the
+       * metadata screen. Looking anyway would find a neighbour's poster and
+       * the caller would write it over the answer somebody gave by hand —
+       * the one outcome nobody could want, and most likely in exactly the
+       * case the paste exists for: a file with no picture, in a folder whose
+       * neighbours have one that is wrong.
+       *
+       * It is handed straight back rather than merely declined, because the
+       * caller does two things with what this returns: it puts the path on
+       * the edit, and it makes the repair the *owner* of the file, so that
+       * the picture is removed when that repair ends. Declining would leave
+       * the path on the edit and nobody owning the file.
+       *
+       * And it is first, before every other guard, for that second reason
+       * alone. Report-only mode writes nothing and so stages nothing — but
+       * this picture was written at paste time, before any run, and if this
+       * returned nothing for it there would be no repair to clean it up and
+       * the file would sit beside the film for good. Handing it back writes
+       * nothing new and is the only thing that gives it an owner.
+       */
+      if (edits?.artworkPath) return { path: edits.artworkPath, from: 'a picture pasted in by hand' }
       if (!settings.artwork) return undefined
       /*
        * Matroska has no `covr` and no attached-picture disposition, so a file

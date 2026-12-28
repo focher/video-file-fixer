@@ -379,10 +379,16 @@ export default function MetadataDialog({
         break
       }
     } catch {
-      // A refused permission, a clipboard this engine will not hand over,
-      // nothing copied yet: all of them are "no picture to paste", which is
-      // what `takePicture` says about no bytes.
-      bytes = undefined
+      /*
+       * Could not look, which is a different thing from having looked and
+       * found nothing — and it is the commoner of the two here, because the
+       * permission this needs is one WKWebView grants unevenly. Reported as
+       * an empty clipboard it would send somebody off to copy the picture
+       * again, which cannot help; reported as what it is, it points at ⌘V,
+       * which needs no permission and does work.
+       */
+      setPasteProblem(ARTWORK_REFUSED.notRead)
+      return
     }
     await takePicture(bytes)
   }
@@ -405,7 +411,10 @@ export default function MetadataDialog({
     const blob = item.getAsFile()
     void (async () => {
       await takePicture(blob ? new Uint8Array(await blob.arrayBuffer()) : undefined)
-    })().catch(() => setPasteProblem(ARTWORK_REFUSED.empty))
+      // The item was on the clipboard and would not come out of it as bytes.
+      // Saying the clipboard was empty would be untrue twice over, since
+      // something was plainly there to be pasted.
+    })().catch(() => setPasteProblem(ARTWORK_REFUSED.notTaken))
   }
 
   /** The other direction: the file's own picture, onto the clipboard. */

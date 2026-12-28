@@ -1754,30 +1754,21 @@ function buildApi() {
               // something written.
               const runAs = repairModeFor(probed.path, overrides, settings.defaultMode, mode)
               /*
-               * A picture chosen by hand outranks the ladder, and the ladder
-               * is not even asked.
-               *
-               * `artworkPath` is already set when somebody pasted a picture
-               * on the metadata screen. Running the ladder anyway would find
-               * a neighbour's poster and overwrite the answer with it, which
-               * is the one outcome nobody could want — and it would do it
-               * most reliably in exactly the case the paste exists for, a
-               * file with no picture in a folder where the neighbours have
-               * one that is wrong. Skipping the rung altogether also means
-               * no second poster is written beside the film to be cleaned up.
+               * A picture pasted in by hand comes back out of this too: the
+               * ladder hands a chosen one straight back rather than looking,
+               * so everything below — the path on the edit, the repair
+               * owning the file, the cleanup when it ends — is one path for
+               * a found picture and a given one alike.
                */
-              const pasted = planEdits?.artworkPath
-              const picture = pasted
-                ? { path: pasted, from: 'a picture pasted in by hand' }
-                : await timed('batch', `artwork for ${probed.fileName}`, () =>
-                    posters.stage({
-                      file: probed,
-                      targetContainer: analysed.plan.targetContainer,
-                      mode: runAs,
-                      edits: planEdits,
-                      match: identified ?? planEdits?.match
-                    })
-                  )
+              const picture = await timed('batch', `artwork for ${probed.fileName}`, () =>
+                posters.stage({
+                  file: probed,
+                  targetContainer: analysed.plan.targetContainer,
+                  mode: runAs,
+                  edits: planEdits,
+                  match: identified ?? planEdits?.match
+                })
+              )
               const withPicture = picture ? { ...(planEdits ?? {}), artworkPath: picture.path } : planEdits
 
               let job: Job

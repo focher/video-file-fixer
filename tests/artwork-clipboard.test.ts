@@ -50,6 +50,10 @@ const dialogSource = await readFile(
   fileURLToPath(new URL('../src/renderer/src/components/MetadataDialog.tsx', import.meta.url)),
   'utf8'
 )
+const appSource = await readFile(
+  fileURLToPath(new URL('../src/renderer/src/App.tsx', import.meta.url)),
+  'utf8'
+)
 const artworkSource = await readFile(
   fileURLToPath(new URL('../src/renderer/src/components/Artwork.tsx', import.meta.url)),
   'utf8'
@@ -152,6 +156,29 @@ describe('copying a picture out and pasting one in', () => {
     expect(refused).not.toEqual({ problem: ARTWORK_REFUSED.empty })
   })
 
+  it('says a clipboard it could not read is not a clipboard with nothing in it', () => {
+    /*
+     * The button needs a permission WKWebView grants unevenly, so "could not
+     * look" is commoner here than "looked and found nothing" — and reported
+     * as an empty clipboard it sends somebody off to copy the picture again,
+     * which cannot possibly help. It points at ⌘V instead, which needs no
+     * permission.
+     */
+    expect(ARTWORK_REFUSED.notRead).toBe(
+      'The clipboard could not be read — this system may not allow it. ' +
+        'Press ⌘V instead, which usually works where the button does not.'
+    )
+    expect(ARTWORK_REFUSED.notRead).not.toBe(ARTWORK_REFUSED.empty)
+    expect(dialogSource).toContain('setPasteProblem(ARTWORK_REFUSED.notRead)')
+
+    // And the ⌘V route's own failure: the item was plainly there and would
+    // not come out as bytes, which is untrue to call an empty clipboard
+    // twice over.
+    expect(ARTWORK_REFUSED.notTaken).toBe('That picture could not be read off the clipboard.')
+    expect(dialogSource).toContain('.catch(() => setPasteProblem(ARTWORK_REFUSED.notTaken))')
+    expect(dialogSource).not.toContain('ARTWORK_REFUSED.empty)')
+  })
+
   it('refuses an empty clipboard read, and says so', () => {
     // Nothing on the clipboard at all, and an image item that turned out to
     // hold no bytes. Both are "no picture", and both are checked before the
@@ -163,6 +190,9 @@ describe('copying a picture out and pasting one in', () => {
 
   it('refuses a picture past the ceiling, and names the ceiling', () => {
     expect(ARTWORK_CEILING_BYTES).toBe(8 * 1024 * 1024)
+    // Built from the constant rather than typed out beside it, so the
+    // sentence cannot come to name a ceiling that is no longer the ceiling.
+    expect(ARTWORK_REFUSED.tooBig).toContain(`${ARTWORK_CEILING_BYTES / 1024 / 1024} MiB`)
     // A real JPEG, one byte over.
     expect(acceptPastedArtwork(jpegOf(ARTWORK_CEILING_BYTES + 1))).toEqual({
       problem: 'That picture is larger than 8 MiB, which is the most that can be carried in.'
@@ -208,6 +238,29 @@ describe('copying a picture out and pasting one in', () => {
     // And the path is what reaches the writer, on the field the ladder's own
     // answer uses, so every guard downstream applies to both alike.
     expect(dialogSource).toContain('...(pastedPath ? { artworkPath: pastedPath } : {}),')
+  })
+
+  it('throws a staged picture away when the row it was for has gone', () => {
+    /*
+     * The dialog stops owning the picture the moment it hands the edit over,
+     * on the understanding that a repair now does. `applyMetadata` has one
+     * path where no repair ever will — the row was rescanned, removed or
+     * unmounted between the dialog opening and Save — and without this the
+     * hidden file stays beside the film with nothing left that knows it is
+     * there.
+     */
+    expect(appSource).toContain('if (edits.artworkPath) window.videofilefixer.metadata.dropArtwork(edits.artworkPath)')
+    // And in the early return itself, not somewhere later that a row which
+    // has gone never reaches. `applyMetadata` is sliced out by name, because
+    // several callbacks in this file look a row up the same way.
+    const from = appSource.indexOf('const applyMetadata = useCallback(')
+    expect(from, 'expected to find applyMetadata').toBeGreaterThan(-1)
+    const body = appSource.slice(from, appSource.indexOf('\n  }, [absorbProbes])', from))
+    const guard = body.indexOf('window.videofilefixer.metadata.dropArtwork(edits.artworkPath)')
+    const enqueue = body.indexOf('window.videofilefixer.jobs.enqueue')
+    expect(guard, 'the picture is thrown away inside applyMetadata').toBeGreaterThan(-1)
+    expect(enqueue, 'the premise: applyMetadata is what queues the repair').toBeGreaterThan(-1)
+    expect(guard, 'on the way out, before anything is queued').toBeLessThan(enqueue)
   })
 
   it('revokes the object URL it made for a pasted preview', () => {

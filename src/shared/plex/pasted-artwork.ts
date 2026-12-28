@@ -54,9 +54,22 @@ export const ARTWORK_REFUSED = {
   notAnImage:
     'What is on the clipboard is not a JPEG or a PNG, and those are the only two a file can carry. ' +
     'A picture copied out of some apps arrives as TIFF, which is neither — save it as a JPEG or a PNG first.',
-  tooBig: 'That picture is larger than 8 MiB, which is the most that can be carried in.',
+  // Built from the constant the check uses, so the sentence cannot come to
+  // name a ceiling that is no longer the ceiling.
+  tooBig: `That picture is larger than ${ARTWORK_CEILING_BYTES / 1024 / 1024} MiB, which is the most that can be carried in.`,
   notStaged: 'That picture could not be written down beside the file, so nothing has changed.',
-  notCopied: 'That picture could not be put on the clipboard.'
+  notCopied: 'That picture could not be put on the clipboard.',
+  /*
+   * The button could not look, which is not the same as there being nothing
+   * to find — and saying the clipboard was empty sends somebody off to copy
+   * the picture again, which will not help, instead of to the one route
+   * that will. `navigator.clipboard.read()` needs a permission WKWebView
+   * grants unevenly and a gesture it does not always recognise; the paste
+   * event has neither requirement.
+   */
+  notRead: 'The clipboard could not be read — this system may not allow it. Press ⌘V instead, which usually works where the button does not.',
+  /** The item was there and would not come out of the clipboard as bytes. */
+  notTaken: 'That picture could not be read off the clipboard.'
 } as const
 
 /** A picture taken off the clipboard, or the reason it was not. */

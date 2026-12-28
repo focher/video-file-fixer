@@ -49,6 +49,7 @@ import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { lookUpForRepair, wasFound } from '@shared/plex/auto-metadata.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
 import { libraryArtwork, posterStore } from '@shared/plex/library-artwork.js'
+import { stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import { changesAnything, isEmptyEdit } from '@shared/plex/metadata.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
@@ -358,6 +359,87 @@ describe('whether the Library goes looking at all', () => {
     expect(staged).toBeUndefined()
     expect(asked(), 'report mode asks nothing of anybody').toEqual([])
     expect(await readdir(library), 'and writes nothing beside the film').toEqual([])
+  })
+
+  /*
+   * A picture pasted in on the metadata screen arrives here as
+   * `edits.artworkPath`, and the ladder's job is then to get out of the way
+   * — but to get out of the way by handing it back, not by declining.
+   *
+   * The caller does two things with what `stage` returns: it puts the path
+   * on the edit, and it makes the repair the owner of the file so that it is
+   * removed when that repair ends. Declining would leave the path on the
+   * edit, which is where the dialog already put it, and nobody owning the
+   * hidden file.
+   */
+  it('hands a pasted picture straight back, and never goes looking', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const pasted = join(library, '.Dune (2021).artwork.png')
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      edits: { artworkPath: pasted },
+      match: dune()
+    })
+
+    expect(staged).toEqual({ path: pasted, from: 'a picture pasted in by hand' })
+    // The regression this exists for: the database had a poster ready and
+    // would have answered, and the caller would have written its path over
+    // the one somebody chose by hand.
+    expect(asked(), 'nobody is asked for a picture that is already chosen').toEqual([])
+    expect(await readdir(library), 'and no second poster is written beside the film').toEqual([])
+  })
+
+  /*
+   * And the other half of that, which is what stops the guard above from
+   * being "fixed" by switching the ladder off altogether: with nothing
+   * pasted, the same call in the same folder still goes and finds one.
+   */
+  it('still goes looking when nothing was pasted', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      edits: { tags: { title: 'Dune' } },
+      match: dune()
+    })
+
+    expect(staged?.from).toBe('themoviedb.org')
+    expect(asked()).toContain('https://image.tmdb.org/t/p/w780/dune.jpg')
+  })
+
+  /*
+   * Report-only mode, and the one case where "stage nothing" is the wrong
+   * answer.
+   *
+   * The rule above it is right and stands: report mode writes nothing, so
+   * the ladder does not go looking and no poster is written. But a pasted
+   * picture was written at paste time, before any run, by somebody who
+   * asked for it and watched it appear. Returning nothing for it here would
+   * mean no repair ever owned it — and a report-mode job is skipped the
+   * instant it is queued, so there would never be another chance. The file
+   * would sit beside the film for good.
+   *
+   * This project has shipped a report-mode write once already. The promise
+   * report mode makes is that the *run* changes nothing, and handing the
+   * path back writes nothing new: it only says who cleans it up.
+   */
+  it('hands a pasted picture back even in report mode, so something still owns it', async () => {
+    const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
+    const pasted = join(library, '.Dune (2021).artwork.png')
+    const staged = await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'report',
+      edits: { artworkPath: pasted },
+      match: dune()
+    })
+
+    expect(staged).toEqual({ path: pasted, from: 'a picture pasted in by hand' })
+    expect(asked(), 'report mode still asks nobody for anything').toEqual([])
+    expect(await readdir(library), 'and still writes nothing beside the film').toEqual([])
   })
 
   it('leaves a file that already has artwork alone', async () => {
@@ -950,6 +1032,59 @@ describe('the file the picture waited in', () => {
     store.noteJob(job)
     await settle()
     expect(existsSync(path), 'the poster went with it').toBe(false)
+  })
+
+  /*
+   * The whole chain for a pasted picture in report-only mode, end to end,
+   * because that is the one combination where nothing ever runs and the
+   * question "what removes it?" has to have an answer.
+   *
+   * The picture is written at paste time, which is before and independent of
+   * any run — the user asked for it and watched it appear, so that part is
+   * not report mode's business. What report mode must not do is leave it
+   * there. It is reconstructed here in the order the app does it: stage the
+   * paste, register the removal as the bridge does, queue a report-mode
+   * repair, hold, reconcile.
+   */
+  it('takes a pasted picture away again when the run was report-only', async () => {
+    const host = localHost()
+    const film = listed('Dune (2021).m4v')
+    await writeFile(film.path, 'not really a film')
+    const store = posterStore()
+
+    // What `metadata.stageArtwork` does on the bridge, both halves of it.
+    const staged = await stagePastedArtwork(host, film.path, { bytes: JPEG, kind: 'jpeg' })
+    expect(staged).toEqual({ path: join(library, '.Dune (2021).artwork.jpg') })
+    if (!('path' in staged)) return
+    store.keep(staged.path, () => host.remove(staged.path))
+    expect(existsSync(staged.path), 'the premise: the paste wrote it').toBe(true)
+
+    const runner = new RepairRunner(
+      { ffmpegPath: '/nonexistent/ffmpeg', ffprobePath: '/nonexistent/ffprobe' },
+      1,
+      (job) => store.noteJob(job),
+      host
+    )
+    const job = runner.enqueue({
+      result: analyzeFile(film, settings()),
+      settings: settings(),
+      mode: 'report',
+      edits: { artworkPath: staged.path, setArtwork: true }
+    })
+    expect(job.state, 'the premise: report mode is over before enqueue returns').toBe('skipped')
+
+    store.hold(job.id, staged.path)
+    store.noteJob(job)
+    await settle()
+    expect(existsSync(staged.path), 'report-only leaves nothing beside the film').toBe(false)
+    expect(await readdir(library), 'and nothing else either').toEqual(['Dune (2021).m4v'])
+
+    // The one link above that is the bridge's and not this file's: the
+    // removal has to be registered at paste time, or `noteJob` would have
+    // nothing to call and the chain would end one step short.
+    expect(await readFile(bridge, 'utf8')).toContain(
+      "if ('path' in staged) stagedPosters.keep(staged.path, () => host.remove(staged.path))"
+    )
   })
 
   it('is handed to the queue to look after, and reconciled at once', async () => {

@@ -1017,7 +1017,20 @@ export default function App(): React.JSX.Element {
    */
   const applyMetadata = useCallback(async (path: string, edits: MetadataEdit, onlyThis = false) => {
     const entry = libraryRef.current.get(path)
-    if (!entry) return
+    if (!entry) {
+      /*
+       * The row went away between the dialog opening and Save being
+       * pressed — rescanned, removed, the share unmounted.
+       *
+       * The dialog has already handed its edit over by this point and has
+       * stopped owning any picture staged for it, on the understanding that
+       * a repair now does. This is the one path where no repair ever will,
+       * so without this the hidden file stays beside the film with nothing
+       * left that knows it is there.
+       */
+      if (edits.artworkPath) window.videofilefixer.metadata.dropArtwork(edits.artworkPath)
+      return
+    }
     /*
      * An edit saved on its own does not move you to the queue.
      *
