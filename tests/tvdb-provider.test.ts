@@ -24,6 +24,7 @@ import { tvdb, TVDB_ID } from '@shared/metadata/providers/tvdb.js'
 import { placeInOrder } from '@shared/metadata/order.js'
 import { credentialFor } from '@shared/metadata/credentials.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { imageRequests } from '@shared/metadata/tmdb-artwork.js'
 import type { HttpReply, MetadataMatch, MetadataQuery } from '@shared/metadata/providers/types.js'
 
 const KEY = { apiKey: 'a-key-of-their-own' }
@@ -231,6 +232,74 @@ describe('searching', () => {
     expect(matches[0].imdbId).toBe('tt11280740')
   })
 
+  /*
+   * The id the artwork ladder spends.
+   *
+   * A match with no `tmdbId` cannot be asked for a poster — `imageRequests`
+   * answers `[]` and the rung is walked past — so a series TheTVDB named and
+   * Apple has never carried came back with no picture at all, from a ladder
+   * the person never changed. Every other provider hands the ladder a number
+   * it can spend; this one had to be taught to.
+   */
+  it('finds the themoviedb.org id in remote_ids, so the artwork ladder can spend it', () => {
+    const matches = tvdb.readSearch(ok({ data: [RESULT] }), QUERY)
+    if (isProblem(matches)) throw new Error('a good reply should be read')
+    expect(matches[0].tmdbId).toBe(11280740)
+    // The point of reading it, stated as the thing a person would notice.
+    expect(imageRequests(matches[0], 'poster')).toEqual(['tv/11280740/season/2/images'])
+  })
+
+  /*
+   * The recorded specification does not say what `sourceName` holds, so the
+   * spelling is matched by containment and these are the plausible ones.
+   * `/sources/types` is what would settle the set.
+   */
+  it('accepts the spellings a TMDB source could plausibly be given', () => {
+    for (const sourceName of ['TheMovieDB.com', 'themoviedb', 'TMDB', 'The Movie Database']) {
+      const reply = ok({ data: [{ ...RESULT, remote_ids: [{ id: '11280740', type: 2, sourceName }] }] })
+      const matches = tvdb.readSearch(reply, QUERY)
+      if (isProblem(matches)) throw new Error('a good reply should be read')
+      expect(matches[0].tmdbId, sourceName).toBe(11280740)
+    }
+  })
+
+  /*
+   * And absence is nothing to add, not a failure: the match is still the
+   * right answer about which series this is, and the ladder already knows
+   * how to walk past a rung that cannot answer.
+   */
+  it('leaves the id unset when no source offers one, and reads no other service as TMDB', () => {
+    const none = ok({
+      data: [
+        {
+          ...RESULT,
+          remote_ids: [
+            { id: 'tt11280740', type: 2, sourceName: 'IMDB' },
+            // A numeric id belonging to somebody else. Nothing in the shape
+            // of the entry says whose it is but the name, so a match that
+            // took the first number it saw would point the poster request
+            // at another service's series and get a stranger's artwork.
+            { id: '41428', type: 4, sourceName: 'TV Maze' }
+          ]
+        }
+      ]
+    })
+    const matches = tvdb.readSearch(none, QUERY)
+    if (isProblem(matches)) throw new Error('a good reply should be read')
+    expect(matches[0].tmdbId).toBeUndefined()
+    // The rest of the match survives it, which is the half that matters.
+    expect(matches[0].title).toBe('Severance')
+    expect(matches[0].imdbId).toBe('tt11280740')
+    expect(imageRequests(matches[0], 'poster')).toEqual([])
+
+    // An id that is not a number is the same answer rather than a number
+    // that would 404 somebody else's series into the poster.
+    const rubbish = ok({ data: [{ ...RESULT, remote_ids: [{ id: 'tv-11280740', sourceName: 'TheMovieDB.com' }] }] })
+    const read = tvdb.readSearch(rubbish, QUERY)
+    if (isProblem(read)) throw new Error('a good reply should be read')
+    expect(read[0].tmdbId).toBeUndefined()
+  })
+
   it('carries the season, the episode and the file path through from the query', () => {
     const matches = tvdb.readSearch(ok({ data: [RESULT] }), { ...QUERY, filePath: '/tv/Severance/s02e06.mkv' })
     if (isProblem(matches)) throw new Error('a good reply should be read')
@@ -285,6 +354,29 @@ describe('the series in full', () => {
     expect(request.url).toBe('https://api4.thetvdb.com/v4/series/371980/extended')
     // `short=true` is documented to drop `characters`, which is every credit.
     expect(request.url).not.toContain('short')
+  })
+
+  /*
+   * The second chance at the artwork id. The extended record spells the same
+   * list `remoteIds`, and the ladder reads the filled-in match — so a search
+   * reply that happened to omit `remote_ids` would otherwise have settled
+   * the question for the whole run.
+   */
+  it('picks the themoviedb.org id out of the extended record when the search had none', () => {
+    const reply = ok({ data: { ...EXTENDED.data, remoteIds: [{ id: '95396', type: 2, sourceName: 'TheMovieDB.com' }] } })
+    const filled = tvdb.readDetails?.(ok(EXTENDED), matched())
+    if (!filled || isProblem(filled)) throw new Error('a good reply should be read')
+    // The premise: this record carries none, and nothing is invented.
+    expect(filled.tmdbId).toBeUndefined()
+
+    const withId = tvdb.readDetails?.(reply, matched())
+    if (!withId || isProblem(withId)) throw new Error('a good reply should be read')
+    expect(withId.tmdbId).toBe(95396)
+
+    // And what the search already found is never overwritten by it.
+    const fromSearch = tvdb.readDetails?.(reply, matched({ tmdbId: 11280740 }))
+    if (!fromSearch || isProblem(fromSearch)) throw new Error('a good reply should be read')
+    expect(fromSearch.tmdbId).toBe(11280740)
   })
 
   it('refuses an id that still carries the series- prefix', () => {

@@ -126,6 +126,41 @@ function imdbFrom(value: unknown): string | undefined {
 }
 
 /**
+ * A themoviedb.org id out of the same `remote_ids` list, where one is given.
+ *
+ * Read because of what a match without one cannot do rather than because
+ * anything tags with it: `tmdb-artwork.ts` builds its image request out of
+ * this number and answers `[]` without it, so a series identified here would
+ * walk past the TMDB rung of the artwork ladder however well set up that rung
+ * is. Every other provider hands the ladder something it can spend — Sonarr
+ * reads one off its own series record — and TheTVDB was the first that never
+ * could, which quietly cost the posters a plain `['tmdb']` would have found
+ * for anything Apple has never carried.
+ *
+ * Matched by source name and defensively, as `imdbFrom` is, and for a
+ * stronger reason: **the recorded specification does not say which
+ * `sourceName` values exist**, only that the field is there. So "TheMovieDB",
+ * "TheMovieDB.com" and "TMDB" are all plausible spellings of the one source
+ * and all three are accepted, case ignored. `/sources/types` is the endpoint
+ * that would settle the set; until somebody calls it, no entry means nothing
+ * to add rather than an error, which is the answer the artwork ladder already
+ * knows how to walk past.
+ */
+function tmdbFrom(value: unknown): number | undefined {
+  for (const entry of asArray(value)) {
+    const remote = asRecord(entry)
+    if (!remote) continue
+    const source = asText(remote.sourceName)?.toLowerCase() ?? ''
+    if (!source.includes('moviedb') && !source.includes('tmdb') && !source.includes('movie database')) continue
+    const id = asNumber(remote.id)
+    // A TMDB id is a positive integer and the field is a string here; a
+    // record that says anything else is one this cannot use.
+    if (id !== undefined && Number.isInteger(id) && id > 0) return id
+  }
+  return undefined
+}
+
+/**
  * The certificate, preferring the American one.
  *
  * A series carries a content rating per country and they do not agree, so one
@@ -350,6 +385,9 @@ export const tvdb: MetadataProvider = {
         // case it is ever sent as the number it plainly is.
         tvdbId: asNumber(result.tvdb_id),
         imdbId: imdbFrom(result.remote_ids),
+        // Not for tagging: this is what the artwork ladder's TMDB rung needs
+        // before it can ask for a poster. See `tmdbFrom`.
+        tmdbId: tmdbFrom(result.remote_ids),
         network: asText(result.network),
         genres: genres.length > 0 ? genres : undefined,
         // TheTVDB has never seen this machine.
@@ -408,6 +446,11 @@ export const tvdb: MetadataProvider = {
         asText(asRecord(series.latestNetwork)?.name) ??
         match.network,
       certification: certificationFrom(series.contentRatings) ?? match.certification,
+      // The extended record carries the same list under a different spelling.
+      // Worth a second look because the artwork ladder reads the filled-in
+      // match, and a search reply that omitted `remote_ids` would otherwise
+      // have settled the question for good.
+      tmdbId: match.tmdbId ?? tmdbFrom(series.remoteIds),
       ...creditsFrom(series.characters)
     }
   },
