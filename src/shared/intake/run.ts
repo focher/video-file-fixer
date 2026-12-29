@@ -805,10 +805,30 @@ export class IntakeRun {
      * here, and only where nobody has already said otherwise.
      */
     const hd = hdVideoFor(probed)
-    const withHd: MetadataEdit =
+    const hdEdit: MetadataEdit =
       hd !== undefined && (edits.tags?.hd_video ?? '') === ''
         ? { ...edits, tags: { ...(edits.tags ?? {}), hd_video: hd } }
         : edits
+
+    /*
+     * And the answer those tags were made from, carried down with them.
+     *
+     * An arrival's tags are `tagsFor(item.match)` and nothing else, so the
+     * match is what the name on the row, the name of the file being written
+     * and every tag in it all come from. It was being dropped here, which
+     * went unnoticed until TheTVDB became one of the services that can give
+     * that answer: `MetadataEdit.match` is how the runner is told whose
+     * answer a job is showing, and without it an arrival identified by
+     * TheTVDB reached the Jobs panel, the clipboard and a diagnostics report
+     * with its series and episode names uncredited. Arrivals' own pane
+     * credits it from `item.match`; this is the same fact, sent where the
+     * item does not go.
+     *
+     * An edit made by hand keeps its own `match` where it has one: that is
+     * the answer the person was looking at when they typed, and this must
+     * not overwrite it with whatever the automatic pass had settled on.
+     */
+    const withHd: MetadataEdit = { ...hdEdit, match: hdEdit.match ?? item.match }
 
     const tags = withHd.tags ?? {}
 

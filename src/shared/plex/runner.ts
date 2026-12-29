@@ -123,8 +123,16 @@ export type LookupNote =
        * opens a screen that could carry the credit beside it. So the match
        * comes with the note and `creditsTvdb` reads the provider off it, the
        * same question every other surface asks. Nothing else here reads it.
+       *
+       * Required, although nothing would break if it were missing — which is
+       * exactly the problem. A note built without it credits nobody and says
+       * nothing about having done so, so the next caller to construct one of
+       * these would have to remember a licence term unprompted. This way the
+       * compiler remembers instead: `found: true` means an answer was had,
+       * and an answer that cannot be shown to the type system cannot be shown
+       * to a person either.
        */
-      match?: MetadataMatch
+      match: MetadataMatch
     }
   | { found: false; problem: string; asked: string }
 
@@ -947,6 +955,33 @@ export class RepairRunner {
     /** The whole job is a new name: nothing is read, copied or rewritten. */
     const renameOnly = nameOnly && outputPath !== result.file.path
 
+    /*
+     * Whether this job owes TheTVDB an attribution, asked of every answer the
+     * job was built out of.
+     *
+     * Two of them, because there are two ways an answer gets this far. A
+     * repair that identified itself carries the match on its `LookupNote`.
+     * Everything else — an arrival, a file named on the metadata screen —
+     * carries it on the edit the plan was built from, and that route had no
+     * credit at all: Arrivals passes `edits` and never a `lookup`, so the
+     * series and episode names in the target path below came from TheTVDB
+     * and said nothing about it. `creditsTvdb` is asked once, over both, and
+     * is the only thing that decides; see `metadata/credit.ts` for why it is
+     * never the naming list that is asked instead.
+     */
+    const creditTvdb = creditsTvdb([lookup?.found === true ? lookup.match : undefined, options.edits?.match])
+
+    /*
+     * And where the line goes, which is wherever the answer is named.
+     *
+     * A found lookup gets an entry of its own below, saying what this file
+     * was matched as, and that is the entry the attribution belongs beside.
+     * With no such entry the only place TheTVDB's words appear is the target
+     * path in the line below, so the line goes there instead. One copy
+     * either way: a licence term printed twice in one log reads as a bug.
+     */
+    const creditWhenQueued = creditTvdb && lookup?.found !== true
+
     const base: Job = {
       id,
       sourcePath: result.file.path,
@@ -977,7 +1012,8 @@ export class RepairRunner {
             // the one thing it never does: it either renamed or it said why.
             (namingProblem && namingProblem.kind !== 'no-template'
               ? `\nnaming     ${explainProblem(namingProblem)}`
-              : '')
+              : '') +
+            (creditWhenQueued ? `\n\n${TVDB_CREDIT_LINE}` : '')
         }
       ]
     }
@@ -997,9 +1033,8 @@ export class RepairRunner {
      * attribution goes into the entry itself, in text, because this log is
      * copied to the clipboard and written into report files where markup
      * cannot follow it. The Jobs panel carries the linked form of the same
-     * line off `Job.creditsTvdb`, which is set just below.
+     * line off `Job.creditsTvdb`, which is set here.
      */
-    const creditTvdb = lookup?.found === true && creditsTvdb([lookup.match])
     if (creditTvdb) base.creditsTvdb = true
     if (lookup) {
       base.log.push(

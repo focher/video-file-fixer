@@ -6,6 +6,12 @@
  * plan was built from: the tags the lookup matched and the `hd_video` read off
  * the film. Without them the staged file is written without its tags and under
  * a name derived from them.
+ *
+ * The answer those tags were made from travels with them for a different
+ * reason. Arrivals searches before any job exists, so the runner never sees a
+ * lookup note on this route and `MetadataEdit.match` is the only thing that
+ * can tell it whose answer the job is about to show — which is how a job named
+ * out of TheTVDB's records comes to carry their attribution.
  */
 
 import { execFile } from 'node:child_process'
@@ -38,7 +44,7 @@ afterEach(async () => {
 })
 
 describe.runIf(Boolean(FFMPEG && FFPROBE))('an arrival being converted', () => {
-  it('passes the matched tags and the hd flag to the conversion', async () => {
+  it('passes the matched tags, the hd flag and the answer they came from', async () => {
     const watch = join(dir, 'downloads')
     const folder = join(watch, 'Dune.2021.1080p')
     const movies = join(dir, 'Movies')
@@ -98,5 +104,9 @@ describe.runIf(Boolean(FFMPEG && FFPROBE))('an arrival being converted', () => {
 
     expect(given?.tags?.title).toBe('Dune')
     expect(given?.tags?.hd_video).toBeDefined()
+    // And the match itself, which is not written anywhere: it is how the
+    // runner is told which service's words the job is about to show.
+    expect(given?.match?.provider).toBe('radarr')
+    expect(given?.match?.title).toBe('Dune')
   }, 60_000)
 })

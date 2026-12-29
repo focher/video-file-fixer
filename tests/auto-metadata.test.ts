@@ -236,7 +236,7 @@ describe('the job’s account of the lookup', () => {
       result: analyzeFile(untagged(RELEASE), settings()),
       settings: settings(),
       mode: 'report',
-      lookup: { found: true, label: 'Dune (2021)', why: 'the year agreed', asked: RELEASE }
+      lookup: { found: true, label: 'Dune (2021)', why: 'the year agreed', asked: RELEASE, match: match() }
     })
     const line = job.log.find((one) => one.text.startsWith('Identified as'))
     expect(line?.text).toContain('Dune (2021)')
@@ -276,6 +276,62 @@ describe('the job’s account of the lookup', () => {
     expect(job.creditsTvdb).toBe(true)
     // And the report that can be saved out of the panel carries it too.
     expect(buildJobReport({ job, settings: settings() })).toContain('https://thetvdb.com')
+  })
+
+  /*
+   * The same debt on the route that has no lookup note at all.
+   *
+   * Arrivals does its own searching before a job exists and hands the runner
+   * the answer on the edit the plan was built from — so a series identified
+   * by TheTVDB reached the queue, the clipboard and a saved report with its
+   * name in the target path and nothing to say where that name came from.
+   * The question is asked of both places an answer can arrive from, and the
+   * line goes into the only entry this path has.
+   */
+  it('credits TheTVDB for an answer carried on the edit, where there is no lookup note', () => {
+    const job = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      edits: { match: match({ provider: 'tvdb', kind: 'tv', id: '70523', title: 'Dark' }) }
+    })
+
+    expect(job.creditsTvdb).toBe(true)
+    const queued = job.log.find((one) => one.text.startsWith('Queued'))
+    expect(queued?.detail).toContain('https://thetvdb.com')
+    expect(queued?.detail).toContain('Please consider adding missing information or subscribing.')
+    // Once, not once per entry: a licence line printed twice reads as a bug.
+    expect(job.log.filter((one) => one.detail?.includes('thetvdb.com'))).toHaveLength(1)
+  })
+
+  it('leaves the queued entry alone when the edit came from somewhere else', () => {
+    const job = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      edits: { match: match() }
+    })
+    expect(job.creditsTvdb).toBeUndefined()
+    expect(job.log.find((one) => one.text.startsWith('Queued'))?.detail).not.toContain('TheTVDB')
+  })
+
+  /*
+   * And where both exist the line is written once, beside the entry that
+   * names the answer rather than beside the one that only shows its effect.
+   */
+  it('puts the line in the entry that names the match when a lookup note is there too', () => {
+    const tvdb = match({ provider: 'tvdb', kind: 'tv', id: '70523', title: 'Dark' })
+    const job = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      lookup: { found: true, label: 'Dark S1E3', why: 'the year agreed', asked: RELEASE, match: tvdb },
+      edits: { match: tvdb }
+    })
+
+    expect(job.log.filter((one) => one.detail?.includes('thetvdb.com'))).toHaveLength(1)
+    expect(job.log.find((one) => one.text.startsWith('Identified as'))?.detail).toContain('thetvdb.com')
+    expect(job.log.find((one) => one.text.startsWith('Queued'))?.detail).not.toContain('thetvdb.com')
   })
 
   /*
