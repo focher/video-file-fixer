@@ -19,7 +19,9 @@
  * the ladder and nothing else: it is handed `ArtworkProvider`s, finds each one
  * the order names by its `id`, takes the first picture any rung yields, and
  * reports it under the name that provider gave. An id nothing answers to is
- * skipped and one named twice is asked once. The implementations live in
+ * skipped, one named twice is asked once, and one switched on without the
+ * credential it needs is skipped before it costs anything — which is
+ * `isSetUp`'s answer and not a judgement made here. The implementations live in
  * `artwork-providers.ts`, and adding one there must never mean editing this
  * file — which is the point of the provider being injected at all.
  *
@@ -36,6 +38,7 @@
 
 import type { RepairHost } from '../host.js'
 import { pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import { isSetUp } from '../metadata/credentials.js'
 import { savedOrder } from '../metadata/order.js'
 import { sameTitle } from '../metadata/titles.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
@@ -510,6 +513,32 @@ export function artworkFinder(deps: ArtworkDeps): {
         // build removed — is skipped, not an error and not the end of the walk.
         const provider = deps.providers.find((one) => one.id === id)
         if (!provider) continue
+        /*
+         * Above `whoThisIs()`, because a rung that cannot use the answer has
+         * not really been reached.
+         *
+         * That function is a closure for one reason: the question "who is
+         * this?" costs a round trip, so it is asked the moment a rung that
+         * needs the answer is reached and not a moment sooner. A source
+         * switched on without the credential it needs will answer nothing
+         * whatever it is told, so a lookup made on its behalf is spent before
+         * it is asked for — `['neighbours', 'tmdb']` with no key was four
+         * hundred round trips over a four hundred file run, every one of them
+         * for a rung with nowhere to put the answer.
+         *
+         * `isSetUp` rather than a key check written here: it is already the
+         * one question the engine and both lists in Settings ask, and a third
+         * opinion about whether a source is usable is how a row reading "not
+         * set up" and a ladder that asks anyway come to disagree. It does
+         * mean a provider whose id is in nobody's registry is never asked —
+         * in the app it cannot happen, since the order is drawn from the same
+         * registry the question reads.
+         *
+         * The skip sits above the memo as well as above the call, so a rung
+         * passed over here does not count as "nobody could say": a later rung
+         * that *is* set up still gets its lookup.
+         */
+        if (!isSetUp(id, settings)) continue
         /*
          * Only here, which is the whole economy of it: the question "who is
          * this?" is a round trip to a service, and it is asked when a rung

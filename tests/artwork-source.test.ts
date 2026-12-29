@@ -165,7 +165,11 @@ beforeEach(() => {
   seen = new Set()
   listed = []
   asked = []
-  settings = { ...DEFAULT_SETTINGS, artwork: true, artworkShape: 'poster' }
+  // A source is only asked when it is set up, so the file that stands in for
+  // themoviedb.org throughout is given the key it would need in the app.
+  // 'a source nobody has given a key to' takes it away again, which is the
+  // whole of what that describe is about.
+  settings = { ...DEFAULT_SETTINGS, artwork: true, artworkShape: 'poster', tmdbCredential: 'a-key' }
   host = makeHost()
   // A real provider reads the match to work out what to request, so the fake
   // does too: that is what keeps "a match that throws while being read" a
@@ -562,7 +566,13 @@ describe('with artwork turned off', () => {
  * Everything below registers a service `artwork-source.ts` has never heard
  * of — no path vocabulary of ours, no URL shape of ours, a name of its own —
  * and the ladder consults it, ranks what it offers by the shape setting, and
- * reports it by its own name. Nothing in `artwork-source.ts` knows it exists.
+ * reports it by its own name. Nothing in `artwork-source.ts` knows what is on
+ * the other end.
+ *
+ * The one thing it does know is the id, because the id is what the order
+ * names and what `isSetUp` is asked about. So these fakes borrow the shipped
+ * ids and keep names, URLs and bytes entirely their own, which is where the
+ * seam actually is.
  *
  * If this file ever has to be edited to add a source, the seam has gone.
  */
@@ -571,9 +581,9 @@ describe('a second service registered beside the first', () => {
   const theirs = JPEG(7)
 
   /** A service with its own name, its own addresses and its own pictures. */
-  function fake(name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
+  function fake(id: string, name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
     return {
-      id: name,
+      id,
       name,
       ask: async () => Object.keys(pictures).map((url) => ({ url, aspectRatio: shape })),
       get: async (url) => pictures[url]
@@ -581,17 +591,17 @@ describe('a second service registered beside the first', () => {
   }
 
   it('is consulted, and answers in its own name', async () => {
-    finder = make([fake('tv.apple.com', { 'https://is1-ssl.mzstatic.example/800x450.jpg': theirs })])
+    finder = make([fake('apple', 'tv.apple.com', { 'https://is1-ssl.mzstatic.example/800x450.jpg': theirs })])
     const found = await finder.find(episodeRequest({ season: 1, match }))
     expect(found?.artwork.bytes).toEqual(theirs)
     expect(found?.from).toBe('tv.apple.com')
   })
 
   it('is asked only after the one before it has nothing', async () => {
-    const second = fake('second.example', { 'https://second.example/p.jpg': theirs })
+    const second = fake('tmdb', 'second.example', { 'https://second.example/p.jpg': theirs })
     const order: string[] = []
     const first: ArtworkProvider = {
-      id: 'first.example',
+      id: 'apple',
       name: 'first.example',
       ask: async () => {
         order.push('first')
@@ -617,8 +627,8 @@ describe('a second service registered beside the first', () => {
   it('never reaches the second when the first answers', async () => {
     const second = vi.fn(async () => [])
     finder = make([
-      fake('first.example', { 'https://first.example/p.jpg': theirs }),
-      { id: 'second.example', name: 'second.example', ask: second as never, get: async () => undefined }
+      fake('apple', 'first.example', { 'https://first.example/p.jpg': theirs }),
+      { id: 'tmdb', name: 'second.example', ask: second as never, get: async () => undefined }
     ])
     expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('first.example')
     expect(second).not.toHaveBeenCalled()
@@ -626,21 +636,21 @@ describe('a second service registered beside the first', () => {
 
   it('lets the next one answer when one of them throws', async () => {
     const broken: ArtworkProvider = {
-      id: 'broken.example',
+      id: 'apple',
       name: 'broken.example',
       ask: () => {
         throw new Error('a provider is somebody else’s code')
       },
       get: async () => undefined
     }
-    finder = make([broken, fake('second.example', { 'https://second.example/p.jpg': theirs })])
+    finder = make([broken, fake('tmdb', 'second.example', { 'https://second.example/p.jpg': theirs })])
     const found = await finder.find(episodeRequest({ season: 1, match }))
     expect(found?.from).toBe('second.example')
   })
 
   it('moves on when what one of them served is not a picture', async () => {
-    const notAPicture = fake('first.example', { 'https://first.example/p.jpg': new Uint8Array([1, 2, 3, 4]) })
-    finder = make([notAPicture, fake('second.example', { 'https://second.example/p.jpg': theirs })])
+    const notAPicture = fake('apple', 'first.example', { 'https://first.example/p.jpg': new Uint8Array([1, 2, 3, 4]) })
+    finder = make([notAPicture, fake('tmdb', 'second.example', { 'https://second.example/p.jpg': theirs })])
     expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('second.example')
   })
 
@@ -978,5 +988,111 @@ describe('finding out who this file is', () => {
     })
     expect(found).toBeUndefined()
     expect(lookups).toBe(0)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * A rung that cannot be used costs nothing
+ * ------------------------------------------------------------------ */
+
+/*
+ * The other half of the economy above. `whoThisIs` is asked for the sake of
+ * a rung that needs a title — but a source switched on without the key it
+ * needs will answer nothing whatever it is told, so the lookup made on its
+ * behalf buys nothing at all. Somebody holding `['neighbours', 'tmdb']` who
+ * never registered a key paid one naming round trip per file for it, which
+ * over a four-hundred file run is four hundred.
+ *
+ * Counted, not inferred from the result: the result of all three of these
+ * would be the same whether the lookup happened or not, which is exactly why
+ * it went unnoticed.
+ */
+describe('a source nobody has given a key to', () => {
+  const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'Andor', tmdbId: 83867, pathMatch: false }
+  let lookups: number
+  let appleAsks: number
+  let tmdbAsks: number
+
+  function identifier() {
+    return async (): Promise<MetadataMatch | undefined> => {
+      lookups++
+      return match
+    }
+  }
+
+  function apple(): ArtworkProvider {
+    return {
+      id: 'apple',
+      name: 'tv.apple.com',
+      ask: async () => {
+        appleAsks++
+        return [{ url: 'https://apple.example/p.jpg', aspectRatio: 0.667 }]
+      },
+      get: async () => JPEG(5)
+    }
+  }
+  /**
+   * Honours the key, as `tmdbImages` does: without one it answers nothing.
+   *
+   * Which is the point. A fake that served pictures regardless would make
+   * every test below pass or fail on its *result*, and the result is the one
+   * thing this bug never changed — the rung came back empty either way. What
+   * it cost is the only evidence there is, so the counters have to be what
+   * bites.
+   */
+  function tmdb(): ArtworkProvider {
+    return {
+      id: 'tmdb',
+      name: 'themoviedb.org',
+      ask: async () => {
+        tmdbAsks++
+        if (!settings.tmdbCredential) return []
+        return [{ url: 'https://tmdb.example/p.jpg', aspectRatio: 0.667 }]
+      },
+      get: async () => JPEG(9)
+    }
+  }
+
+  beforeEach(() => {
+    lookups = 0
+    appleAsks = 0
+    tmdbAsks = 0
+    // Nothing next door, so the walk really does reach the rung below it.
+    files.clear()
+  })
+
+  it('is not worth looking the file up for', async () => {
+    settings = { ...settings, tmdbCredential: '' }
+    const found = await make([tmdb()], ['neighbours', 'tmdb']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier()
+    })
+    expect(found).toBeUndefined()
+    expect(lookups, 'a lookup for a rung with nowhere to spend it').toBe(0)
+    expect(tmdbAsks).toBe(0)
+  })
+
+  it('is worth exactly one lookup once the key is there', async () => {
+    const found = await make([tmdb()], ['neighbours', 'tmdb']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier()
+    })
+    expect(found?.from).toBe('themoviedb.org')
+    expect(lookups).toBe(1)
+    expect(tmdbAsks).toBe(1)
+  })
+
+  it('does not take the rungs below it down with it', async () => {
+    // The skip sits above the memo as well as above the call, so passing
+    // over TMDB must not read as "nobody could say" and silence Apple too.
+    settings = { ...settings, tmdbCredential: '' }
+    const found = await make([apple(), tmdb()], ['tmdb', 'apple']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier()
+    })
+    expect(found?.from).toBe('tv.apple.com')
+    expect(tmdbAsks).toBe(0)
+    expect(appleAsks).toBe(1)
+    expect(lookups, 'Apple needs a title and nobody has asked for one yet').toBe(1)
   })
 })
