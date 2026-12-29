@@ -76,7 +76,7 @@ describe('the register of services', () => {
 })
 
 describe('the registry of sources', () => {
-  it('has a name and a hint for every id a shipped provider answers to', () => {
+  it('answers, for every shipped provider, to an id the registry knows', () => {
     const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
     for (const one of providers) expect(Object.keys(ARTWORK_SOURCES)).toContain(one.id)
   })

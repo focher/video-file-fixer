@@ -801,7 +801,11 @@ describe('the order the ladder is walked in', () => {
     expect(found?.from).toBe('themoviedb.org')
   })
 
-  it('lists the folder once when neighbours is named twice (the scan cache holds that, not the walk)', async () => {
+  // Two mechanisms each guarantee this on their own: the walk's `walked` Set
+  // and `sibling()`'s scan cache. This test cannot tell them apart and does
+  // not try; the walk's Set is pinned for the provider rungs by 'asks a
+  // source named twice only once'.
+  it('lists the folder once however many times neighbours appears in the order', async () => {
     await walk(['neighbours', 'neighbours']).find(episodeRequest({ season: 2, match }))
     expect(listed.length).toBe(new Set(listed).size)
   })
