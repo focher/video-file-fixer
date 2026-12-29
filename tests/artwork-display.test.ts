@@ -215,7 +215,7 @@ describe('saying where artwork comes from', () => {
 
   it('does not tell anyone artwork needs a key, since Apple needs none', () => {
     expect(hint()).toBe(
-      'hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one looked up online, which works without a key — the one above just gives it more places to look. A file that already has artwork is left alone.'
+      'hint="Switches artwork on or off. Where it comes from, and in what order, is the list below. A file that already has artwork is left alone.'
     )
     expect(hint()).not.toMatch(/needs the key/)
   })

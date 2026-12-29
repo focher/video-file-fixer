@@ -21,6 +21,7 @@
  */
 
 import type { AppSettings } from '../types.js'
+import { credentialFor, isSetUp } from './credentials.js'
 import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
 import type {
   HttpReply,
@@ -28,8 +29,7 @@ import type {
   MetadataMatch,
   MetadataProvider,
   MetadataQuery,
-  ProviderProblem,
-  ServiceCredential
+  ProviderProblem
 } from './providers/types.js'
 import { isProblem } from './providers/types.js'
 import { readRescan, rescanRequest, type RescanService } from './rescan.js'
@@ -55,25 +55,7 @@ export interface Refused extends ProviderProblem {
   refusals: string[]
 }
 
-/**
- * Whatever each service needs to be reached.
- *
- * TMDB's key and token are kept in one field and read apart by
- * `readCredential`, which is why this hands the whole string over rather than
- * trying to tell them apart here.
- */
-export function credentialFor(provider: MetadataProvider, settings: AppSettings): ServiceCredential {
-  switch (provider.id) {
-    case 'radarr':
-      return { url: settings.radarrUrl.trim() || undefined, apiKey: settings.radarrApiKey.trim() || undefined }
-    case 'sonarr':
-      return { url: settings.sonarrUrl.trim() || undefined, apiKey: settings.sonarrApiKey.trim() || undefined }
-    case 'tmdb':
-      return { apiKey: settings.tmdbCredential.trim() || undefined }
-    default:
-      return {}
-  }
-}
+export { credentialFor }
 
 /**
  * Which services are to be asked at all.
@@ -92,11 +74,7 @@ export function askable(settings: AppSettings): string[] {
     if (seen.has(id)) continue
     seen.add(id)
     const provider = metadataProviderById(id)
-    if (!provider) continue
-    const credential = credentialFor(provider, settings)
-    const needsBoth = provider.needs === 'url-and-api-key'
-    if (needsBoth && !(credential.url && credential.apiKey)) continue
-    if (provider.needs === 'api-key' && !credential.apiKey) continue
+    if (!provider || !isSetUp(provider.id, settings)) continue
     ids.push(provider.id)
   }
   return ids

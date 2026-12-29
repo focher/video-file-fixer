@@ -20,7 +20,9 @@ import { LLM_ENGINES, llmEngine, type LlmModel } from '@shared/subtitles/llm.js'
 import { ASR_SERVICES, asrService } from '@shared/subtitles/asr.js'
 import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.js'
 import { METADATA_PROVIDERS } from '@shared/metadata/providers/index.js'
-import { placeInOrder } from '@shared/metadata/order.js'
+import { isSetUp } from '@shared/metadata/credentials.js'
+import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
+import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
 import WhisperBuild from './WhisperBuild.js'
 import WhisperModels from './WhisperModels.js'
 import {
@@ -506,12 +508,13 @@ function ServiceFields(props: {
   example: string
   url: string
   apiKey: string
-  enabled: boolean
-  /** What switching it on means, where "ask it about files" does not say it. */
+  /** Omitted where the switch lives somewhere else. */
+  enabled?: boolean
+  /** What switching it on means. */
   toggleLabel?: string
   onUrl: (value: string) => void
   onApiKey: (value: string) => void
-  onEnabled: (value: boolean) => void
+  onEnabled?: (value: boolean) => void
 }): React.JSX.Element {
   const configured = props.url.trim() !== '' && props.apiKey.trim() !== ''
 
@@ -534,16 +537,18 @@ function ServiceFields(props: {
           spellCheck={false}
           onChange={(event) => props.onApiKey(event.target.value)}
         />
-        <label className={`toggle${props.enabled ? ' on' : ''}`}>
-          <input
-            type="checkbox"
-            checked={props.enabled}
-            disabled={!configured}
-            onChange={(event) => props.onEnabled(event.target.checked)}
-          />
-          <span className="switch" aria-hidden="true" />
-          {props.toggleLabel ?? 'Ask it about files'}
-        </label>
+        {props.onEnabled ? (
+          <label className={`toggle${props.enabled ? ' on' : ''}`}>
+            <input
+              type="checkbox"
+              checked={props.enabled ?? false}
+              disabled={!configured}
+              onChange={(event) => props.onEnabled?.(event.target.checked)}
+            />
+            <span className="switch" aria-hidden="true" />
+            {props.toggleLabel}
+          </label>
+        ) : null}
       </Field>
       <p className="section-hint">
         {configured
@@ -558,19 +563,13 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
 
-  /** Switch a provider on or off in the list, keeping the rest as they were. */
-  const setProvider = (id: string, on: boolean): void => {
-    const without = settings.namingOrder.filter((entry) => entry !== id)
-    set({ namingOrder: on ? placeInOrder(without, id, METADATA_PROVIDERS.map((provider) => provider.id)) : without })
-  }
-
   return (
     <section>
       <h3>Services</h3>
       <p className="section-hint">
         If you run Radarr or Sonarr, they already know what every file in your library is — they put it there.
         That is a better answer than the one Video File Fixer gets by reading a title out of a file name, and it is
-        why these are asked first when they are switched on. Bazarr is the same idea for subtitles: it already
+        why they are worth switching on under Metadata, where you choose the order they are asked in. Bazarr is the same idea for subtitles: it already
         has your accounts, your languages and your scoring. Nothing here is required; without any of them,
         titles come from themoviedb.org and subtitles from OpenSubtitles, as before.
       </p>
@@ -579,26 +578,22 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         name="Radarr"
         example="http://nas:7878"
         hint="Films. The address you open it at, and the key from Settings → General → Security inside Radarr."
-        where="Radarr identifies a film by where the file is, so it is right even when the file name is not."
+        where="Radarr identifies a film by where the file is, so it is right even when the file name is not. Whether to ask it, and before or after what, is switched on under Metadata."
         url={settings.radarrUrl}
         apiKey={settings.radarrApiKey}
-        enabled={settings.namingOrder.includes('radarr')}
         onUrl={(radarrUrl) => set({ radarrUrl })}
         onApiKey={(radarrApiKey) => set({ radarrApiKey })}
-        onEnabled={(on) => setProvider('radarr', on)}
       />
 
       <ServiceFields
         name="Sonarr"
         example="http://nas:8989"
         hint="Series. The address you open it at, and the key from Settings → General → Security inside Sonarr."
-        where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself."
+        where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself. Whether to ask it, and before or after what, is switched on under Metadata."
         url={settings.sonarrUrl}
         apiKey={settings.sonarrApiKey}
-        enabled={settings.namingOrder.includes('sonarr')}
         onUrl={(sonarrUrl) => set({ sonarrUrl })}
         onApiKey={(sonarrApiKey) => set({ sonarrApiKey })}
-        onEnabled={(on) => setProvider('sonarr', on)}
       />
 
       <ServiceFields
@@ -628,6 +623,25 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
   const credential = readCredential(settings.tmdbCredential)
+
+  const namingRows: Record<string, SourceRow> = {}
+  for (const provider of METADATA_PROVIDERS) {
+    namingRows[provider.id] = {
+      name: provider.name,
+      hint: provider.summary,
+      setUp: isSetUp(provider.id, settings),
+      setUpAt: provider.id === 'tmdb' ? 'Paste a key in the field above.' : 'Add its address and key under Services.'
+    }
+  }
+  const artworkRows: Record<string, SourceRow> = {}
+  for (const id of ARTWORK_SOURCE_ORDER) {
+    artworkRows[id] = {
+      name: ARTWORK_SOURCES[id].name,
+      hint: ARTWORK_SOURCES[id].hint,
+      setUp: isSetUp(id, settings),
+      setUpAt: 'Paste a key in the field above.'
+    }
+  }
 
   return (
     <section>
@@ -663,9 +677,21 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       <Field
+        label="Who names a file"
+        hint="Ticked services are asked about a file from the top down, and the first to know it wins. Put the one you trust most first; a service that does not know the file is skipped, not treated as a failure."
+      >
+        <SourceOrderList
+          value={settings.namingOrder}
+          registry={METADATA_PROVIDERS.map((provider) => provider.id)}
+          rows={namingRows}
+          onChange={(namingOrder) => set({ namingOrder })}
+        />
+      </Field>
+
+      <Field
         label="Artwork"
         inline
-        hint="A file is given the artwork its neighbours in the folder already have, so a new episode matches the ones beside it. Only where there is none to copy is one looked up online, which works without a key — the one above just gives it more places to look. A file that already has artwork is left alone."
+        hint="Switches artwork on or off. Where it comes from, and in what order, is the list below. A file that already has artwork is left alone."
       >
         <input
           type="checkbox"
@@ -687,6 +713,18 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
           <option value="poster">Poster (tall)</option>
           <option value="wide">Wide (16:9)</option>
         </select>
+      </Field>
+
+      <Field
+        label="Where artwork comes from"
+        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the others are for where there is nothing to copy."
+      >
+        <SourceOrderList
+          value={settings.artworkOrder}
+          registry={ARTWORK_SOURCE_ORDER}
+          rows={artworkRows}
+          onChange={(artworkOrder) => set({ artworkOrder })}
+        />
       </Field>
 
       <p className="section-hint">
