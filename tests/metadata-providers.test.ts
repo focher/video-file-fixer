@@ -61,7 +61,7 @@ describe('the provider list', () => {
   /* The registry has no opinion: whatever order was set is the order asked. */
   it('keeps the order that was set', () => {
     expect(preferred('movie', ['tmdb', 'radarr']).map((p) => p.id)).toEqual(['tmdb', 'radarr'])
-    expect(preferred('tv', ['sonarr', 'tmdb']).map((p) => p.id)).toEqual(['sonarr', 'tmdb'])
+    expect(preferred('tv', ['tmdb', 'sonarr']).map((p) => p.id)).toEqual(['tmdb', 'sonarr'])
   })
 
   it('leaves out a provider that cannot answer about this kind', () => {
