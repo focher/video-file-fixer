@@ -40,7 +40,13 @@ import { looksLikeEpisode } from '@shared/plex/naming.js'
 import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
 import { describeArtworkRun, type ArtworkRunReport } from '@shared/plex/library-artwork.js'
-import { anythingAskable, howToSetUpNaming, metadataSession, type MetadataSession } from '@shared/metadata/service.js'
+import {
+  anythingAskable,
+  howToSetUpNaming,
+  metadataSession,
+  nothingCanLookUp,
+  type MetadataSession
+} from '@shared/metadata/service.js'
 import { isProblem, type HttpRequest } from '@shared/metadata/providers/types.js'
 import type { FileStatus, ResultFacet } from '@shared/plex/facets.js'
 import { countFacets, countStatuses, fileStatus, filterResults, matchesStatus } from '@shared/plex/facets.js'
@@ -1948,10 +1954,17 @@ export default function App(): React.JSX.Element {
                     onContextMenu={(path) => void window.videofilefixer.shell.fileMenu(path)}
                     onRefresh={(path) => void refreshFile(path)}
                     onLookUp={(path) => setLookingUp([path])}
-                    lookUpDisabledHint={
-                      !anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')
-                        ? `Nothing is set up to work out which film or episode a file is. ${howToSetUpNaming(settings, 'either')}`
-                        : undefined
+                    /*
+                      Asked per row, because a provider can answer about one
+                      kind and not the other. The disjunction this used to be
+                      left a film row's button enabled for somebody holding a
+                      TheTVDB key and no themoviedb.org key — and the dialog
+                      it opened had a Search button that could never be
+                      pressed. The row knows which kind it is; the gate has
+                      to ask about that kind and no other.
+                    */
+                    lookUpDisabledHint={(kind) =>
+                      anythingAskable(settings, kind) ? undefined : nothingCanLookUp(settings, kind)
                     }
                     refreshing={refreshing}
                     activePath={openPath}

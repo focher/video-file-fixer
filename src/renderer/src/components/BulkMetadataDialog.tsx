@@ -22,7 +22,7 @@ import {
 } from '@shared/plex/bulk-metadata.js'
 import { kindOf, proposalFor } from '@shared/plex/auto-metadata.js'
 import type { TmdbKind } from '@shared/tmdb.js'
-import { anythingAskable, howToSetUpNaming, metadataSession } from '@shared/metadata/service.js'
+import { anythingAskable, howToSetUpNaming, metadataSession, nothingCanLookUp } from '@shared/metadata/service.js'
 import { isProblem, type MetadataMatch } from '@shared/metadata/providers/types.js'
 import Artwork from './Artwork.js'
 import TvdbCredit from './TvdbCredit.js'
@@ -238,11 +238,9 @@ export default function BulkMetadataDialog({
       setPhase({
         state: 'failed',
         message:
-          kinds.length === 1 && kinds[0] === 'tv'
-            ? `Nothing is set up to look episodes up. ${howToSetUpNaming(settings, 'tv')}`
-            : kinds.length === 1
-              ? `Nothing is set up to look films up. ${howToSetUpNaming(settings, 'movie')}`
-              : `Nothing is set up to look anything up. ${howToSetUpNaming(settings, 'either')}`
+          kinds.length === 1
+            ? nothingCanLookUp(settings, kinds[0])
+            : `Nothing is set up to look anything up. ${howToSetUpNaming(settings, 'either')}`
       })
       return
     }

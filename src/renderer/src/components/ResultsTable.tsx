@@ -17,6 +17,8 @@ import { formatAudioCodec, formatBytes, formatVideoCodec, parentDirectory } from
 import { defaultAudioStream, videoStreams } from '@shared/plex/tracks.js'
 import { BoltIcon, CheckIcon, CopyIcon, InfoIcon, RefreshIcon, TagIcon, WrenchIcon } from './icons.js'
 import { mediaKindLabel, mediaTitle } from '@shared/plex/title.js'
+import { kindOf } from '@shared/plex/auto-metadata.js'
+import type { TmdbKind } from '@shared/tmdb.js'
 import { useColumns } from '../columns.js'
 import { buildFileReport } from '@shared/report.js'
 import { blockingFindings } from '@shared/plex/blocked.js'
@@ -93,7 +95,7 @@ export interface ResultsTableProps {
   /** Re-analyse one file without rebuilding the whole table. */
   onRefresh: (path: string) => void
   /**
-   * Look one file up on themoviedb.org.
+   * Look one file up in the services that are set up for it.
    *
    * Per row as well as in the Bulk menu, because looking one film up is the
    * commoner thing by far — a new rip lands, its tags are whatever the ripper
@@ -101,8 +103,16 @@ export interface ResultsTableProps {
    * row is already offering two of.
    */
   onLookUp?: (path: string) => void
-  /** Why the lookup is unavailable, when it is. */
-  lookUpDisabledHint?: string
+  /**
+   * Why the lookup is unavailable for a file of this kind, when it is.
+   *
+   * A question and not a string, because the answer differs per row: a
+   * provider may answer about episodes and not about films, in which case
+   * the series rows here are fine and the film rows have nowhere to ask.
+   * One answer for the whole table enabled a button that led to a dialog
+   * whose Search could never be pressed.
+   */
+  lookUpDisabledHint?: (kind: TmdbKind) => string | undefined
   /** Paths with a refresh in flight. */
   refreshing: Set<string>
   /** Which column the table is ordered by. */
@@ -292,6 +302,10 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
         const showStrategy = !(manual && result.plan.strategy === 'none')
         const mode = resolveMode(path, props.overrides, props.defaultMode)
         const reportOnly = mode.mode === 'report'
+        // The kind this row is, which is the kind the lookup would be about:
+        // asking the gate anything else is how a film row came to offer a
+        // button that only episodes could use.
+        const lookUpHint = props.lookUpDisabledHint?.(kindOf(result.file))
 
         return (
           <div key={path}>
@@ -432,11 +446,15 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
                 <button
                   className="icon-button"
                   onClick={() => props.onLookUp?.(path)}
-                  disabled={!props.onLookUp || props.lookUpDisabledHint !== undefined}
+                  disabled={!props.onLookUp || lookUpHint !== undefined}
                   aria-label={`Look up ${result.file.fileName}`}
                   title={
-                    props.lookUpDisabledHint ??
-                    'Metadata lookup — search themoviedb.org and review the answer before writing'
+                    lookUpHint ??
+                    // Not the name of one service: which services are asked,
+                    // and in which order, is a setting now, and naming the
+                    // database here was wrong for anybody whose list does
+                    // not hold it.
+                    'Metadata lookup — work out which film or episode this is, and review the answer before writing'
                   }
                 >
                   <TagIcon />

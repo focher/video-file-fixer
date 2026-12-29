@@ -41,7 +41,12 @@ import {
 } from '@shared/plex/library-artwork.js'
 import { ARTWORK_REFUSED, type StagedPaste, stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
-import { anythingAskable, howToSetUpNaming, metadataSession, type MetadataSession } from '@shared/metadata/service.js'
+import {
+  anythingAskable,
+  metadataSession,
+  nothingCanLookUp,
+  type MetadataSession
+} from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
 import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
@@ -1832,14 +1837,7 @@ function buildApi() {
               if (analysed.plan.lookup && !request.edits) {
                 const kind = kindOf(probed)
                 if (!anythingAskable(settings, kind)) {
-                  lookupNote = {
-                    found: false,
-                    asked: probed.fileName,
-                    problem:
-                      kind === 'tv'
-                        ? `Nothing is set up to look episodes up. ${howToSetUpNaming(settings, 'tv')}`
-                        : `Nothing is set up to look films up. ${howToSetUpNaming(settings, 'movie')}`
-                  }
+                  lookupNote = { found: false, asked: probed.fileName, problem: nothingCanLookUp(settings, kind) }
                 } else {
                   const session = metadataSession({ fetch: fetchThroughRust }, settings)
                   const outcome = await timed('batch', `looking up ${probed.fileName}`, () =>

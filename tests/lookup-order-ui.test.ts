@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { credentialFor, isSetUp } from '@shared/metadata/credentials.js'
 import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { TVDB_CREDIT_LINE, creditsTvdb } from '@shared/metadata/credit.js'
-import { howToSetUpNaming } from '@shared/metadata/service.js'
+import { howToSetUpNaming, nothingCanLookUp } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
 const read = (name: string): string =>
@@ -285,7 +285,10 @@ describe('copy that used to describe the old order', () => {
    */
   it('builds the remedy in one place, and nowhere writes its own', () => {
     for (const text of [app, dialog, bulk, bridge]) {
-      expect(text).toContain('howToSetUpNaming(settings,')
+      // Either the remedy on its own, or the lead and the remedy together
+      // out of `nothingCanLookUp` — which is the same function reached one
+      // level up, and the only other way a screen may obtain the sentence.
+      expect(text).toMatch(/howToSetUpNaming\(settings,|nothingCanLookUp\(settings,/)
       expect(text).not.toContain('tick it in the naming list')
     }
     expect(service).toContain("hint: howToSetUpNaming(settings, 'either')")
@@ -296,12 +299,29 @@ describe('copy that used to describe the old order', () => {
     }
   })
 
-  it('keeps each screen\u2019s own lead sentence', () => {
-    expect(bulk).toContain('Nothing is set up to look episodes up.')
-    expect(bulk).toContain('Nothing is set up to look films up.')
+  /*
+   * The lead for one kind is now written once as well as the remedy, because
+   * a provider that answers about episodes and not about films made "which
+   * kind is this about" a question four screens have to get right rather
+   * than one. The screens that speak about both kinds at once still write
+   * their own, because that is a different sentence about a different state.
+   */
+  it('keeps a lead sentence for each state, and one copy of the per-kind pair', () => {
+    const onlyTvdb = { ...DEFAULT_SETTINGS, namingOrder: ['tvdb'], tvdbApiKey: 'a-key', tmdbCredential: '' }
+    expect(nothingCanLookUp(onlyTvdb, 'tv')).toContain('Nothing is set up to look episodes up.')
+    expect(nothingCanLookUp(onlyTvdb, 'movie')).toContain('Nothing is set up to look films up.')
+    // And each still carries the remedy for the kind it is about: the
+    // library manager that knows films is Radarr and not both of them.
+    expect(nothingCanLookUp(onlyTvdb, 'movie')).toContain('Radarr')
+    expect(nothingCanLookUp(onlyTvdb, 'movie')).not.toContain('Sonarr')
+    expect(nothingCanLookUp(onlyTvdb, 'tv')).toContain('Sonarr')
+
+    for (const [name, text] of [['BulkMetadataDialog.tsx', bulk], ['tauri.ts', bridge], ['MetadataDialog.tsx', dialog], ['App.tsx', app]] as const) {
+      expect(text, `${name} writes the per-kind lead itself`).not.toContain('Nothing is set up to look episodes up.')
+      expect(text, `${name} writes the per-kind lead itself`).not.toContain('Nothing is set up to look films up.')
+    }
+    // The two that are about no particular kind stay where they are.
     expect(bulk).toContain('Nothing is set up to look anything up.')
-    expect(bridge).toContain('Nothing is set up to look episodes up.')
-    expect(dialog).toContain('Nothing is set up to look this up.')
     expect(app).toContain('Nothing is set up to work out which film or episode a file is.')
   })
 
@@ -390,7 +410,9 @@ describe('copy that used to describe the old order', () => {
     const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
     expect(entry).toContain("disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv'))")
     const hint = app.slice(app.indexOf('lookUpDisabledHint={'), app.indexOf('refreshing={refreshing}'))
-    expect(hint).toContain("!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')")
+    // Per row and per kind: see the dead-button tests in tests/dom.
+    expect(hint).toContain('anythingAskable(settings, kind) ? undefined : nothingCanLookUp(settings, kind)')
+    expect(hint).not.toContain("anythingAskable(settings, 'movie')")
     const arrivals = app.slice(app.indexOf('const canLookUpArrivals'), app.indexOf('const libraryRoots'))
     expect(arrivals).toContain("anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')")
     expect(app).not.toContain("settings.tmdbCredential.trim() === ''")

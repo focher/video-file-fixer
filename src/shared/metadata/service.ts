@@ -147,6 +147,30 @@ export function anythingAskable(settings: AppSettings, kind: MetadataQuery['kind
 }
 
 /**
+ * What to tell somebody who cannot look *this kind of thing* up.
+ *
+ * The lead and the remedy together, because a provider that answers about
+ * one kind and not the other is now an ordinary state and the two halves
+ * have to agree about which kind they are talking about. TheTVDB is the
+ * first naming provider that is `kinds: ['tv']` with no path matching of its
+ * own: a person holding a TheTVDB key and no themoviedb.org key looks
+ * episodes up perfectly and cannot look a film up at all. Before it, any
+ * provider being set up made both kinds askable, so every gate in the
+ * renderer could ask the question once and share the answer — and the three
+ * that did were left offering a control that could never be pressed.
+ *
+ * Asking it is still the caller's business: this writes the sentence, and
+ * only `anythingAskable` decides whether it is owed. A screen that covers
+ * both kinds at once keeps writing its own lead, because "nothing can look
+ * anything up" is a different sentence about a different situation.
+ */
+export function nothingCanLookUp(settings: AppSettings, kind: MetadataQuery['kind']): string {
+  return kind === 'tv'
+    ? `Nothing is set up to look episodes up. ${howToSetUpNaming(settings, 'tv')}`
+    : `Nothing is set up to look films up. ${howToSetUpNaming(settings, 'movie')}`
+}
+
+/**
  * One run of lookups, sharing what it has already fetched.
  *
  * Held for as long as a dialog is open and thrown away with it. Only requests

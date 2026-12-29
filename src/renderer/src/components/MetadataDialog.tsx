@@ -29,7 +29,7 @@ import { isMp4Container } from '@shared/plex/mp4-tags.js'
 import { analyzeEditOnly, writeCost } from '@shared/plex/edit-only.js'
 import LanguagePicker from './LanguagePicker.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '@shared/tmdb.js'
-import { anythingAskable, howToSetUpNaming, metadataSession } from '@shared/metadata/service.js'
+import { anythingAskable, metadataSession, nothingCanLookUp } from '@shared/metadata/service.js'
 import { tagsFor } from '@shared/metadata/tags.js'
 import { isProblem, type MetadataMatch, type MetadataProvider } from '@shared/metadata/providers/types.js'
 import { TrashIcon, UndoIcon } from './icons.js'
@@ -476,6 +476,26 @@ export default function MetadataDialog({
     [settings]
   )
   const canAsk = anythingAskable(settings, kind)
+  /*
+   * Why Search is grey, when it is — and the way out.
+   *
+   * The gate is per kind and always was, but nothing before TheTVDB could
+   * make it answer differently for the two: a person with its key and no
+   * themoviedb.org key opens this on a film and finds a Search button that
+   * will never do anything. So the reason goes on the button itself, where
+   * the pointer already is, as well as in the note at the foot of the
+   * section — and where the *other* kind can be looked up, it says so,
+   * because the select above is the one control that would fix it and
+   * nothing on the screen said to try it.
+   */
+  const otherKind: TmdbKind = kind === 'tv' ? 'movie' : 'tv'
+  const whyNoSearch = canAsk
+    ? undefined
+    : anythingAskable(settings, otherKind)
+      ? `${nothingCanLookUp(settings, kind)} What is set up answers about ` +
+        `${otherKind === 'tv' ? 'episodes' : 'films'} — switching the selector beside the search box to ` +
+        `${KIND_LABEL[otherKind]} lets you search.`
+      : nothingCanLookUp(settings, kind)
 
   const wantsEpisode = kind === 'tv' && /^\d+$/.test(season.trim()) && /^\d+$/.test(episodeNumber.trim())
 
@@ -765,7 +785,11 @@ export default function MetadataDialog({
                 placeholder="Year"
                 onChange={(event) => setYear(event.target.value)}
               />
-              <button onClick={() => void lookItUp()} disabled={!canAsk || lookup.state === 'looking'}>
+              <button
+                onClick={() => void lookItUp()}
+                disabled={!canAsk || lookup.state === 'looking'}
+                title={whyNoSearch}
+              >
                 {lookup.state === 'looking' ? 'Looking…' : 'Search'}
               </button>
             </div>
@@ -805,9 +829,8 @@ export default function MetadataDialog({
                 : null}
             </p>
             <p className="block-note">
-              {canAsk
-                ? 'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'
-                : `Nothing is set up to look this up. ${howToSetUpNaming(settings, 'either')}`}
+              {whyNoSearch ??
+                'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'}
             </p>
             {creditTvdb ? <TvdbCredit /> : null}
           </section>
