@@ -362,6 +362,86 @@ describe('filling in what the search did not say', () => {
     expect(full.seriesOverview).toBe('TheTVDB on the series.')
   })
 
+  /*
+   * The same hazard arriving through the empty door.
+   *
+   * A gap is the one case the `??` above would have let the database fill,
+   * and for an episode that is no safer than an overwrite: the numbers it is
+   * asked with are still this match's, so the synopsis that comes back is
+   * still possibly the wrong instalment's, and it would still be tagged into
+   * the file under the identifying service's name. An episode nobody has a
+   * synopsis for shows none.
+   *
+   * The series' summary is a different question and keeps its fallback.
+   * There is no numbering in it to disagree about — it describes the show —
+   * so the database under the id the first service carried is describing the
+   * same thing.
+   */
+  it('leaves an episode with no synopsis without one, rather than taking the database’s', async () => {
+    const net = transport({
+      '/v4/series/371980/extended': {
+        // No `overview`: TheTVDB has nothing to say about the series either.
+        data: { id: 371_980, name: 'Severance', remoteIds: [{ id: '95396', type: 2, sourceName: 'TheMovieDB.com' }] }
+      },
+      // The episode is known by name and number and by nothing else.
+      'episodes/default': { data: { episodes: [{ name: 'Hello, Ms. Cobel', seasonNumber: 2, number: 6 }] } },
+      'tv/95396?': { id: 95_396, name: 'Severance', overview: 'TMDB on the series.' },
+      'season/2/episode/6': {
+        name: 'Attila',
+        overview: 'TMDB on some episode or other.',
+        credits: { cast: [{ name: 'Adam Scott' }] }
+      }
+    })
+    const session = metadataSession(net, { ...EVERYTHING, namingOrder: ['tvdb', 'tmdb'], tvdbApiKey: 'a-tvdb-key' })
+
+    const full = await session.fillIn({
+      provider: 'tvdb',
+      id: '371980',
+      kind: 'tv',
+      title: 'Severance',
+      season: 2,
+      episode: 6,
+      pathMatch: false
+    })
+    if (isProblem(full)) throw new Error(full.problem)
+
+    // The call happened — this is not a test of a lookup that never ran.
+    expect(full.cast).toEqual(['Adam Scott'])
+    // The episode's own summary is simply missing, and stays missing.
+    expect(full.overview).toBeUndefined()
+    // The series' is not, because the series is not numbered.
+    expect(full.seriesOverview).toBe('TMDB on the series.')
+  })
+
+  /*
+   * And the other half of the same rule. TheTVDB answers about television
+   * only, so the film shape of this is a library manager's match — which is
+   * what `withCredits` was written for in the first place. There are no
+   * numbers in a film for two services to count differently: asked under the
+   * id Radarr carried, the database is describing the same film, so a
+   * missing synopsis is one it can fill.
+   */
+  it('lets the database fill in a film’s missing synopsis, where there is nothing to miscount', async () => {
+    const net = transport({
+      '/api/v3/movie': RADARR,
+      'themoviedb.org/3/movie/593': {
+        id: 593,
+        title: 'Solaris',
+        overview: 'TMDB on the film.',
+        credits: { cast: [{ name: 'Donatas Banionis' }] }
+      }
+    })
+    const session = metadataSession(net, EVERYTHING)
+
+    const answer = await session.lookUp({ kind: 'movie', filePath: FILM })
+    if (isProblem(answer)) throw new Error(answer.problem)
+    const full = await session.fillIn(answer.matches[0])
+    if (isProblem(full)) throw new Error(full.problem)
+
+    expect(full.provider).toBe('radarr')
+    expect(full.overview).toBe('TMDB on the film.')
+  })
+
   it('asks nobody else when there is no database set up to ask', async () => {
     const net = transport({ '/api/v3/movie': RADARR })
     const session = metadataSession(net, { ...EVERYTHING, tmdbCredential: '' })

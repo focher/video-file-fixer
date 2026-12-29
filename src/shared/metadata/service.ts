@@ -43,6 +43,7 @@ import type {
 } from './providers/types.js'
 import { isProblem } from './providers/types.js'
 import { readRescan, rescanRequest, type RescanService } from './rescan.js'
+import { isEpisodeMatch } from './tags.js'
 
 /** The transport, which is a Tauri command on the other side of this. */
 export interface MetadataNet {
@@ -676,14 +677,26 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
        *
        * These two go into `synopsis`, `description` and `sdes`, so a match
        * labelled as one service's and carrying another's summary is the
-       * visible kind of wrong. It is worst for a series: the database is
-       * asked by *this* match's season and episode numbers, and where the
-       * two services order a show differently — anime, aired against DVD —
-       * the episode that comes back is a real episode of the right series
-       * and the wrong instalment, whose summary would then be tagged into
-       * the file as if the service that identified it had said so.
+       * visible kind of wrong.
+       *
+       * The series' own summary takes the database's where there is none to
+       * keep, like everything above it: it describes the show rather than an
+       * instalment, so there is no numbering for the two services to
+       * disagree about, and a film has no numbering either — asked under the
+       * id the identifying service carried, the database is describing the
+       * same film.
+       *
+       * An episode is the exception, and takes nothing. The database is
+       * addressed with *this* match's season and episode numbers, and where
+       * the two services order a show differently — anime, aired against DVD
+       * — what comes back is a real episode of the right series and the
+       * wrong instalment. Letting it fill an empty `overview` would be the
+       * very defect this list exists to stop, arriving through the empty
+       * door instead of the full one. An episode the identifying service has
+       * no synopsis for shows none, which is honest; a possibly-wrong one is
+       * not.
        */
-      overview: match.overview ?? filled.overview,
+      overview: isEpisodeMatch(match) ? match.overview : (match.overview ?? filled.overview),
       seriesOverview: match.seriesOverview ?? filled.seriesOverview
     }
   }
