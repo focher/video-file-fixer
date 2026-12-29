@@ -6,13 +6,15 @@
  * refuses without a token, signs in when asked, and puts the token in a
  * header, which is where a real one puts it.
  *
- * What is actually at stake is the number of round trips. Signing in before
- * every lookup would double every request; signing in and then forgetting the
- * token would do the same thing one refusal later. So the four things worth
- * proving are that the retry happens, that it happens once, that the token
- * outlives the request that earned it, and that a new key in Settings is not
- * answered with the token the old one bought. The transport records every
- * request, so each of those is counted rather than inferred.
+ * What is actually at stake is the number of round trips, and which refusals
+ * are worth one. So the things proved here are that the retry happens, that
+ * it happens once, that the token outlives the request that earned it and
+ * reaches the details call as well, that four files looked up at once buy one
+ * login between them, that a new key in Settings is not answered with the
+ * token the old one bought — and that a refusal meaning "there is no key in
+ * Settings" never signs in, because signing in to that would send the empty
+ * key the person never pasted. The transport records every request, so each
+ * of those is counted rather than inferred.
  *
  * The fake stands in the registry where themoviedb.org sits, because
  * `credentialFor` decides what a provider is handed by its id and this task
@@ -20,7 +22,7 @@
  * passed an empty credential and the key could never change.
  */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { METADATA_PROVIDERS, TMDB_ID } from '@shared/metadata/providers/index.js'
 import {
@@ -30,9 +32,10 @@ import {
   readJson,
   type HttpReply,
   type HttpRequest,
+  type MetadataMatch,
   type MetadataProvider
 } from '@shared/metadata/providers/types.js'
-import { metadataSession, type MetadataNet } from '@shared/metadata/service.js'
+import { forgetTokens, metadataSession, type MetadataNet } from '@shared/metadata/service.js'
 import type { AppSettings } from '@shared/types.js'
 
 const TOKEN = 'a-token-the-service-minted'
@@ -42,13 +45,27 @@ const TOKEN = 'a-token-the-service-minted'
  * ------------------------------------------------------------------ */
 
 /**
- * Everything a provider has to be, and nothing it does not.
+ * Everything a provider has to be, and only the parts a test needs.
  *
- * `signsIn` is left off for the one case that matters most: a provider
- * without the pair must never be retried, however loudly it says a sign-in
- * would help, because there is nothing to sign in with.
+ * `signsIn` is left off for the case that matters most: a provider without
+ * the pair must never be retried, however loudly it says a sign-in would
+ * help, because there is nothing to sign in with. `hasDetails` is for the
+ * second half of a lookup, where a token earned identifying a file is spent.
  */
-function fake(signsIn: boolean): MetadataProvider {
+function fake(options: { signsIn?: boolean; hasDetails?: boolean } = {}): MetadataProvider {
+  const { signsIn = true, hasDetails = false } = options
+
+  /** Every refusal this fake can make, which is the whole point of it. */
+  function refusal(reply: HttpReply): { problem: string; needsLogin?: boolean; tokenRejected?: true } | undefined {
+    if (reply.status === 200) return undefined
+    // The service turned the token down. The one refusal worth a sign-in.
+    if (reply.status === 401) return { problem: 'Fakedb turned the token down.', tokenRejected: true }
+    // No key in Settings at all — the house meaning of `needsLogin`, and the
+    // refusal a sign-in must never be attempted for.
+    if (reply.status === 403) return { problem: 'No Fakedb key.', needsLogin: true }
+    return { problem: `Fakedb answered ${reply.status}.` }
+  }
+
   const provider: MetadataProvider = {
     id: TMDB_ID,
     name: 'Fakedb',
@@ -67,8 +84,8 @@ function fake(signsIn: boolean): MetadataProvider {
     },
 
     readSearch(reply, query) {
-      if (reply.status === 401) return { problem: 'Fakedb wants a token.', needsLogin: true }
-      if (reply.status !== 200) return { problem: `Fakedb answered ${reply.status}.` }
+      const refused = refusal(reply)
+      if (refused) return refused
       const body = readJson(reply, 'Fakedb')
       if (isProblem(body)) return body
       const title = asText(asRecord(body)?.title)
@@ -77,25 +94,37 @@ function fake(signsIn: boolean): MetadataProvider {
     }
   }
 
-  if (!signsIn) return provider
-
-  return {
-    ...provider,
-    login(credential) {
-      return {
-        url: 'https://fakedb.invalid/login',
-        method: 'POST',
-        body: JSON.stringify({ apikey: credential.apiKey ?? '' })
-      }
-    },
-    readLogin(reply) {
-      if (reply.status !== 200) return { problem: 'Fakedb would not accept that key.' }
+  if (hasDetails) {
+    provider.details = (match, credential) => {
+      const url = `https://fakedb.invalid/episode/${match.id}`
+      return credential.token ? { url, headers: { Authorization: `Bearer ${credential.token}` } } : { url }
+    }
+    provider.readDetails = (reply, match) => {
+      const refused = refusal(reply)
+      if (refused) return refused
       const body = readJson(reply, 'Fakedb')
       if (isProblem(body)) return body
-      const token = asText(asRecord(asRecord(body)?.data)?.token)
-      return token ? { token } : { problem: 'Fakedb signed in and sent no token.' }
+      const episodeTitle = asText(asRecord(body)?.episodeTitle)
+      return episodeTitle ? { ...match, episodeTitle } : { problem: 'Fakedb knows no such episode.' }
     }
   }
+
+  if (!signsIn) return provider
+
+  provider.login = (credential) => ({
+    url: 'https://fakedb.invalid/login',
+    method: 'POST',
+    body: JSON.stringify({ apikey: credential.apiKey ?? '' })
+  })
+  provider.readLogin = (reply) => {
+    if (reply.status !== 200) return { problem: 'Fakedb would not accept that key.' }
+    const body = readJson(reply, 'Fakedb')
+    if (isProblem(body)) return body
+    const token = asText(asRecord(asRecord(body)?.data)?.token)
+    return token ? { token } : { problem: 'Fakedb signed in and sent no token.' }
+  }
+
+  return provider
 }
 
 /**
@@ -103,19 +132,28 @@ function fake(signsIn: boolean): MetadataProvider {
  *
  * The registry is a module-level list and every caller reads it through
  * `metadataProviderById`, so swapping the entry is the only way to put a
- * provider of this file's own in front of the engine. Put back afterwards,
- * because the rest of the suite expects the real one.
+ * provider of this file's own in front of the engine. It is safe because of
+ * Vitest's defaults and only because of them: pool `forks` with
+ * `isolate: true` gives this file its own process and module registry, and
+ * `sequence.concurrent` false keeps these tests from overlapping. Turning
+ * either off puts the fake into every other test file in the worker, and
+ * since the list is reached through a cast nothing would warn.
  */
 const registry = METADATA_PROVIDERS as MetadataProvider[]
 const slot = registry.findIndex((provider) => provider.id === TMDB_ID)
+if (slot < 0) throw new Error('No themoviedb.org in the registry: this file has nothing to stand in for.')
 const realProvider = registry[slot]
 
 function install(provider: MetadataProvider): void {
   registry[slot] = provider
 }
 
-afterEach(() => {
+beforeEach(() => {
   registry[slot] = realProvider
+  // The token cache outlives a session on purpose, so without this a test
+  // would find a token it never earned, never sign in, and pass while
+  // proving nothing.
+  forgetTokens()
 })
 
 /* ------------------------------------------------------------------ *
@@ -126,6 +164,8 @@ interface Recorder extends MetadataNet {
   requests: HttpRequest[]
   urls: string[]
   logins: number
+  /** Make the token the service has already issued stop working. */
+  expireTheToken: () => void
 }
 
 /**
@@ -133,10 +173,14 @@ interface Recorder extends MetadataNet {
  *
  * `acceptsTheKey` is how a failed sign-in is staged: the key is refused at
  * the login call, which is the only place a service can refuse one.
+ * `refuses` is the status for a request that carries no usable token, so a
+ * test can ask for the other two refusals — no key in Settings, and a
+ * service that is simply broken.
  */
-function service(options: { acceptsTheKey?: boolean; status?: number } = {}): Recorder {
-  const { acceptsTheKey = true, status = 401 } = options
+function service(options: { acceptsTheKey?: boolean; refuses?: number } = {}): Recorder {
+  const { acceptsTheKey = true, refuses = 401 } = options
   const requests: HttpRequest[] = []
+  let expired = false
 
   return {
     requests,
@@ -146,89 +190,105 @@ function service(options: { acceptsTheKey?: boolean; status?: number } = {}): Re
     get logins() {
       return requests.filter((request) => request.url.endsWith('/login')).length
     },
+    expireTheToken: () => {
+      expired = true
+    },
     fetch: async (request: HttpRequest): Promise<HttpReply> => {
       requests.push(request)
       if (request.url.endsWith('/login')) {
-        return acceptsTheKey
-          ? { status: 200, text: JSON.stringify({ data: { token: TOKEN } }) }
-          : { status: 401, text: JSON.stringify({ message: 'no' }) }
+        if (!acceptsTheKey) return { status: 401, text: JSON.stringify({ message: 'no' }) }
+        // The same string every time, deliberately: a service that keeps one
+        // token per key re-issues the one it just turned down.
+        expired = false
+        return { status: 200, text: JSON.stringify({ data: { token: TOKEN } }) }
       }
-      if (request.headers?.Authorization === `Bearer ${TOKEN}`) {
-        return { status: 200, text: JSON.stringify({ title: 'Dark' }) }
+      if (!expired && request.headers?.Authorization === `Bearer ${TOKEN}`) {
+        return request.url.includes('/episode/')
+          ? { status: 200, text: JSON.stringify({ episodeTitle: 'Past and Present' }) }
+          : { status: 200, text: JSON.stringify({ title: 'Dark' }) }
       }
-      return { status, text: JSON.stringify({ message: 'sign in' }) }
+      return { status: refuses, text: JSON.stringify({ message: 'sign in' }) }
     }
   }
 }
 
-/**
- * A key of this test's own.
- *
- * The token cache is module-level on purpose — a token earned naming one file
- * is good for the next dialog too — so two tests sharing a key would share a
- * token, and whichever ran second would never sign in.
- */
-let keys = 0
-function settingsWithAFreshKey(): AppSettings {
-  keys += 1
-  return { ...DEFAULT_SETTINGS, namingOrder: [TMDB_ID], tmdbCredential: `key-${keys}` }
+function settingsWithKey(key: string): AppSettings {
+  return { ...DEFAULT_SETTINGS, namingOrder: [TMDB_ID], tmdbCredential: key }
 }
 
+const SETTINGS = settingsWithKey('the-key')
 const DARK = { kind: 'tv', title: 'Dark' } as const
 const ANOTHER = { kind: 'tv', title: 'Severance' } as const
+const MATCH: MetadataMatch = { provider: TMDB_ID, id: '1', kind: 'tv', title: 'Dark', pathMatch: false }
+
+const SEARCH = 'https://fakedb.invalid/search?q=Dark'
+const LOGIN = 'https://fakedb.invalid/login'
+const DETAILS = 'https://fakedb.invalid/episode/1'
 
 /* ------------------------------------------------------------------ *
- * The tests
+ * When a sign-in is not the answer
  * ------------------------------------------------------------------ */
 
-describe('a service that cannot sign in', () => {
-  it('is not retried, however much it says a sign-in would help', async () => {
-    install(fake(false))
+describe('a refusal that is not worth signing in for', () => {
+  it('is not retried when the service cannot sign in at all', async () => {
+    install(fake({ signsIn: false }))
     const net = service()
 
-    const answer = await metadataSession(net, settingsWithAFreshKey()).lookUp(DARK)
+    const answer = await metadataSession(net, SETTINGS).lookUp(DARK)
 
     expect(isProblem(answer)).toBe(true)
-    expect(net.urls).toHaveLength(1)
-    expect(net.logins).toBe(0)
+    expect(net.urls).toEqual([SEARCH])
   })
 
-  it('is not retried when the refusal says nothing about signing in', async () => {
-    // The provider here *can* sign in. The refusal is what decides, and a
-    // service that is merely broken is not a service that wants a token.
-    install(fake(true))
-    const net = service({ status: 503 })
+  it('is not retried when it means there is no key in Settings', async () => {
+    // The whole of this test. `needsLogin` across the metadata providers
+    // means "the credential in Settings is absent or wrong", which a
+    // sign-in cannot fix: it would post the empty key the person never
+    // pasted and then report that their key was not accepted.
+    install(fake())
+    const net = service({ refuses: 403 })
 
-    const answer = await metadataSession(net, settingsWithAFreshKey()).lookUp(DARK)
+    const answer = await metadataSession(net, SETTINGS).lookUp(DARK)
+
+    expect(isProblem(answer) && answer.problem).toContain('No Fakedb key.')
+    expect(net.logins).toBe(0)
+    expect(net.urls).toEqual([SEARCH])
+  })
+
+  it('is not retried when the service is simply broken', async () => {
+    install(fake())
+    const net = service({ refuses: 503 })
+
+    const answer = await metadataSession(net, SETTINGS).lookUp(DARK)
 
     expect(isProblem(answer) && answer.problem).toContain('503')
     expect(net.logins).toBe(0)
-    expect(net.urls).toHaveLength(1)
+    expect(net.urls).toEqual([SEARCH])
   })
 })
 
+/* ------------------------------------------------------------------ *
+ * When it is
+ * ------------------------------------------------------------------ */
+
 describe('a service that signs in', () => {
-  it('signs in on a refusal and asks again with the token', async () => {
-    install(fake(true))
+  it('signs in when the token is turned down, and asks again with the new one', async () => {
+    install(fake())
     const net = service()
 
-    const answer = await metadataSession(net, settingsWithAFreshKey()).lookUp(DARK)
+    const answer = await metadataSession(net, SETTINGS).lookUp(DARK)
 
     expect(isProblem(answer)).toBe(false)
     expect(!isProblem(answer) && answer.matches[0]?.title).toBe('Dark')
-    expect(net.urls).toEqual([
-      'https://fakedb.invalid/search?q=Dark',
-      'https://fakedb.invalid/login',
-      'https://fakedb.invalid/search?q=Dark'
-    ])
+    expect(net.urls).toEqual([SEARCH, LOGIN, SEARCH])
     expect(net.requests[0]?.headers).toBeUndefined()
     expect(net.requests[2]?.headers?.Authorization).toBe(`Bearer ${TOKEN}`)
   })
 
   it('keeps the token for the next file rather than signing in again', async () => {
-    install(fake(true))
+    install(fake())
     const net = service()
-    const session = metadataSession(net, settingsWithAFreshKey())
+    const session = metadataSession(net, SETTINGS)
 
     await session.lookUp(DARK)
     const second = await session.lookUp(ANOTHER)
@@ -237,35 +297,124 @@ describe('a service that signs in', () => {
     expect(net.logins).toBe(1)
     // Not merely "no second login": the second file's very first request
     // carries the token, which is what saves the round trip.
-    expect(net.urls).toEqual([
-      'https://fakedb.invalid/search?q=Dark',
-      'https://fakedb.invalid/login',
-      'https://fakedb.invalid/search?q=Dark',
-      'https://fakedb.invalid/search?q=Severance'
-    ])
+    expect(net.urls).toEqual([SEARCH, LOGIN, SEARCH, 'https://fakedb.invalid/search?q=Severance'])
     expect(net.requests[3]?.headers?.Authorization).toBe(`Bearer ${TOKEN}`)
   })
 
-  it('signs in again once the key in Settings is a different key', async () => {
-    install(fake(true))
+  it('keeps the token for the next dialog, which is a new session', async () => {
+    // A session is thrown away when the dialog that opened it closes. If the
+    // cache went with it, somebody tagging files one at a time would sign in
+    // once per file and the cache would be worth nothing.
+    install(fake())
     const first = service()
-    await metadataSession(first, settingsWithAFreshKey()).lookUp(DARK)
+    await metadataSession(first, SETTINGS).lookUp(DARK)
     expect(first.logins).toBe(1)
 
     const second = service()
-    const answer = await metadataSession(second, settingsWithAFreshKey()).lookUp(DARK)
+    const answer = await metadataSession(second, SETTINGS).lookUp(DARK)
+
+    expect(isProblem(answer)).toBe(false)
+    expect(second.logins).toBe(0)
+    expect(second.urls).toEqual([SEARCH])
+  })
+
+  it('signs in again, with the new key, once the key in Settings has changed', async () => {
+    install(fake())
+    const first = service()
+    await metadataSession(first, settingsWithKey('the-old-key')).lookUp(DARK)
+    expect(first.logins).toBe(1)
+
+    const second = service()
+    const answer = await metadataSession(second, settingsWithKey('the-new-key')).lookUp(DARK)
 
     expect(isProblem(answer)).toBe(false)
     expect(second.logins).toBe(1)
+    // And it is the new key that was sent, which is the reason there was a
+    // second login at all.
+    const sent = asRecord(JSON.parse(second.requests[1]?.body ?? '{}'))
+    expect(sent?.apikey).toBe('the-new-key')
   })
 
   it('reports a sign-in that was refused, and does not ask again', async () => {
-    install(fake(true))
+    install(fake())
     const net = service({ acceptsTheKey: false })
 
-    const answer = await metadataSession(net, settingsWithAFreshKey()).lookUp(DARK)
+    const answer = await metadataSession(net, SETTINGS).lookUp(DARK)
 
     expect(isProblem(answer) && answer.problem).toContain('would not accept that key')
-    expect(net.urls).toEqual(['https://fakedb.invalid/search?q=Dark', 'https://fakedb.invalid/login'])
+    expect(net.urls).toEqual([SEARCH, LOGIN])
+  })
+
+  it('buys one sign-in between four files looked up at once', async () => {
+    // The bulk screen runs four lookups over one session. Each builds its own
+    // credential before any of them has a token, so without one sign-in
+    // shared between them the first sweep of a run sends four logins and
+    // throws three of the tokens away.
+    install(fake())
+    const net = service()
+    const session = metadataSession(net, SETTINGS)
+
+    const answers = await Promise.all(
+      ['Dark', 'Severance', 'Andor', 'Chernobyl'].map((title) => session.lookUp({ kind: 'tv', title }))
+    )
+
+    expect(answers.every((answer) => !isProblem(answer))).toBe(true)
+    expect(net.logins).toBe(1)
+  })
+
+  it('gets through even when the service hands back the token it just refused', async () => {
+    // A service that keeps one token per key re-issues the same string, so
+    // the retry is byte for byte the request that was refused — and the
+    // session remembers GETs by what they are, so the refusal would be
+    // handed straight back to it.
+    install(fake())
+    const net = service()
+    const session = metadataSession(net, SETTINGS)
+
+    await session.lookUp(DARK)
+    net.expireTheToken()
+    const second = await session.lookUp(ANOTHER)
+
+    expect(isProblem(second)).toBe(false)
+    expect(net.urls.slice(3)).toEqual([
+      'https://fakedb.invalid/search?q=Severance',
+      LOGIN,
+      'https://fakedb.invalid/search?q=Severance'
+    ])
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The rest of a lookup
+ * ------------------------------------------------------------------ */
+
+describe('filling a match in', () => {
+  it('signs in for the details call as well', async () => {
+    // The details call is where the episode's own title, summary and cast
+    // come from. A 401 read as "nothing more to say" tags the file with the
+    // search reply alone, for ever, and says nothing went wrong.
+    install(fake({ hasDetails: true }))
+    const net = service()
+
+    const filled = await metadataSession(net, SETTINGS).fillIn(MATCH)
+
+    expect(isProblem(filled)).toBe(false)
+    expect(!isProblem(filled) && filled.episodeTitle).toBe('Past and Present')
+    expect(net.urls).toEqual([DETAILS, LOGIN, DETAILS])
+  })
+
+  it('spends the token the lookup earned instead of signing in twice', async () => {
+    install(fake({ hasDetails: true }))
+    const net = service()
+    const session = metadataSession(net, SETTINGS)
+
+    const answer = await session.lookUp(DARK)
+    expect(isProblem(answer)).toBe(false)
+    const filled = await session.fillIn(MATCH)
+
+    expect(!isProblem(filled) && filled.episodeTitle).toBe('Past and Present')
+    expect(net.logins).toBe(1)
+    expect(net.urls).toEqual([SEARCH, LOGIN, SEARCH, DETAILS])
+    expect(net.requests[3]?.headers?.Authorization).toBe(`Bearer ${TOKEN}`)
   })
 })

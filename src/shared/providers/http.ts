@@ -67,6 +67,22 @@ export interface ProviderProblem {
   hint?: string
   /** True when signing in, or signing in again, would fix it. */
   needsLogin?: boolean
+  /**
+   * A request was made, and the service answered that the token was missing,
+   * stale or refused.
+   *
+   * The narrow half of `needsLogin`, and the only thing that makes a service
+   * layer sign in again. The two are not interchangeable: across the metadata
+   * providers `needsLogin` already means "the credential in Settings is
+   * absent or wrong" — `tmdb.ts:71`, `radarr.ts:50`, `sonarr.ts:58`,
+   * `queue.ts:108`, `activity.ts:136` all set it on a refusal built before
+   * any request leaves — and signing in to fix *that* would send the empty
+   * key the user never pasted, then replace "No key — paste one under
+   * Metadata" with "that key was not accepted" and send them to check a key
+   * that does not exist. So only a reply can set this, and only a reply that
+   * was about the token.
+   */
+  tokenRejected?: true
 }
 
 export function isProblem<T>(value: T | ProviderProblem): value is ProviderProblem {

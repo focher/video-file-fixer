@@ -39,6 +39,7 @@
 
 import type {
   ProviderCredential,
+  ProviderProblem,
   SavedSubtitle,
   SubtitleCandidate,
   SubtitleProvider,
@@ -101,7 +102,13 @@ function headers(credential: ProviderCredential): Record<string, string> {
   return { 'X-API-KEY': credential.apiKey ?? '', Accept: 'application/json' }
 }
 
-function ready(credential: ProviderCredential): { base: string } | { problem: string; hint?: string; needsLogin?: boolean } {
+/*
+ * The refusal half is `ProviderProblem` itself rather than a copy of its
+ * shape. A copy stops being the same type the moment a field is added to the
+ * original, and `isProblem` then cannot narrow it away — which is how a new
+ * optional flag on a refusal broke every reader of `.base` in this file.
+ */
+function ready(credential: ProviderCredential): { base: string } | ProviderProblem {
   const base = bazarrBase(credential.url)
   if (!base) {
     return { problem: 'No Bazarr address.', hint: 'Set one under Services in Settings.', needsLogin: true }

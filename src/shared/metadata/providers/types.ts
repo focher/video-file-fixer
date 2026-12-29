@@ -160,9 +160,16 @@ export interface ProviderLookup {
  * A service that signs in says so with `login`/`readLogin` below, and the
  * sign-in is reactive: nothing here asks whether a token is wanted or whether
  * one has gone stale, because only the service knows. A provider that offers
- * the pair must therefore refuse with `needsLogin: true` whenever a reply says
- * the token is missing or expired — that refusal is the whole trigger, and a
- * provider that answers a 401 with a plain refusal simply never signs in.
+ * the pair must therefore refuse with `tokenRejected: true` whenever a *reply*
+ * says the token is missing or expired — that refusal is the whole trigger,
+ * and a provider that answers a 401 with a plain refusal simply never signs
+ * in.
+ *
+ * `needsLogin` is not that flag and must never be used as it. Every provider
+ * in this folder already sets `needsLogin` on the refusal it builds when the
+ * key in Settings is empty or was rejected, which is a thing the person fixes
+ * and not a thing a sign-in fixes; see `tokenRejected` in
+ * `../../providers/http.js` for what signing in to that would cost them.
  */
 export interface MetadataProvider {
   /** Stable id, stored in settings; never renamed once shipped. */
@@ -200,6 +207,13 @@ export interface MetadataProvider {
    * Optional, and only TheTVDB has it. The pair is shaped exactly like the
    * subtitle providers' own `login`/`readLogin` so there is one idiom here
    * and not two.
+   *
+   * It is honoured everywhere the service layer talks to a provider — the
+   * search, each `also` lookup, `details` and `enrich` — because a token that
+   * ran out between identifying a file and tagging it is the ordinary case,
+   * not an odd one. What triggers it is a refusal carrying `tokenRejected`,
+   * never one carrying `needsLogin`: the paragraph on this interface says why
+   * the difference matters.
    */
   login?(credential: ServiceCredential): HttpRequest | ProviderProblem
   readLogin?(reply: HttpReply): { token: string } | ProviderProblem

@@ -194,6 +194,18 @@ export interface Announced {
 const tokenCache = new Map<string, string>()
 
 /**
+ * The sign-ins happening right now, so that four askers share one.
+ *
+ * The bulk screen looks four files up at once over one session, and each of
+ * them builds its own credential before any of them has a token — so without
+ * this the first sweep of a run sends four logins, keeps the last token to
+ * land and throws the other three away. A service that invalidates the
+ * previous token as it issues the next one would hand three of the four a
+ * token that was dead on arrival.
+ */
+const signingIn = new Map<string, Promise<string | ProviderProblem>>()
+
+/**
  * What a cached token belongs to: the service, and the key it was minted
  * from.
  *
@@ -202,9 +214,28 @@ const tokenCache = new Map<string, string>()
  * the old one was revoked, or was somebody else's — must not go on being
  * handed the token the old key earned. Keyed by the service alone, the only
  * way out of that would be to restart the app.
+ *
+ * The address is deliberately not in it. The one service that signs in lives
+ * at an address written into this app, so the key identifies the account
+ * completely. A self-hosted service that signed in would change that — two
+ * servers reached with one key would share a token that only one of them
+ * issued — and that is the day this takes `credential.url` as well.
  */
 function tokenKey(provider: MetadataProvider, credential: ServiceCredential): string {
   return `${provider.id}\u0000${credential.apiKey ?? ''}`
+}
+
+/**
+ * Throw away every token, as though the app had just started.
+ *
+ * For tests, which would otherwise have to keep their keys apart by
+ * convention: a cache that outlives a session is the whole point of it, and
+ * a test that found a token it did not earn would pass while proving
+ * nothing.
+ */
+export function forgetTokens(): void {
+  tokenCache.clear()
+  signingIn.clear()
 }
 
 export interface MetadataSession {
@@ -229,6 +260,10 @@ export interface MetadataSession {
  * every lookup in a session is built from the same credential, so the only
  * time two requests to one address differ in their headers is the time they
  * are genuinely different questions.
+ *
+ * The key therefore contains the user's keys and tokens in plain text, since
+ * that is what a credential header is. It is a map key inside one closure and
+ * must stay one: it is never to be logged, reported or put in a message.
  */
 function asked(request: HttpRequest): string {
   const headers = Object.entries(request.headers ?? {}).sort(([one], [other]) => one.localeCompare(other))
@@ -246,6 +281,19 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     const started = net.fetch(request)
     inFlight.set(key, started)
     return started
+  }
+
+  /**
+   * Forget one remembered GET, so that asking it again really asks it.
+   *
+   * Only the sign-in needs this, and it needs it for a case that looks
+   * impossible until it happens: a service that keeps one token per key
+   * re-issues the *same* string, so the retry is byte for byte the request
+   * that was refused and the memory above would answer it with that refusal
+   * for ever.
+   */
+  const forgetRequest = (request: HttpRequest): void => {
+    inFlight.delete(asked(request))
   }
 
   /**
@@ -271,40 +319,127 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
   }
 
   /**
-   * One request and the reading of it, as a refusal or a list — with the one
-   * sign-in a service that wants a token is allowed to need.
+   * One service being talked to: what it is talked to with, and how to renew
+   * it.
+   *
+   * The credential is a field rather than a value because a sign-in replaces
+   * it, and every request is built from whatever is in this field at the
+   * moment it is built. That is the whole trick: if a sign-in kept the token
+   * privately, the next request of the same conversation would be built
+   * without one, earn another refusal and sign in again — one wasted round
+   * trip per request, for ever.
+   */
+  interface Talking {
+    provider: MetadataProvider
+    credential: ServiceCredential
+    /** Absent for a service that does not sign in, which is all but one. */
+    signIn?: () => Promise<ProviderProblem | undefined>
+  }
+
+  /**
+   * Take up the conversation with one service.
+   *
+   * Everything that talks to a provider starts here — the lookup, the details
+   * call, the rescan — so that there is one answer to "where does the token
+   * come from" rather than one per caller. A token earned naming a file is
+   * picked up here by the details call that follows it, and by the next file.
+   */
+  function talkingTo(provider: MetadataProvider): Talking {
+    const talking: Talking = { provider, credential: credentialFor(provider, settings) }
+    const key = tokenKey(provider, talking.credential)
+    const known = tokenCache.get(key)
+    if (known) talking.credential = { ...talking.credential, token: known }
+
+    const login = provider.login
+    const readLogin = provider.readLogin
+    if (!login || !readLogin) return talking
+
+    const trade = async (): Promise<string | ProviderProblem> => {
+      const request = login(talking.credential)
+      if (isProblem(request)) return request
+      const reply = await perform(request, provider.name)
+      if (isProblem(reply)) return reply
+      const signedIn = readLogin(reply)
+      if (isProblem(signedIn)) return signedIn
+      // Written here rather than by whoever awaits this, so that a token is
+      // in the cache the instant it exists and a latecomer cannot miss it.
+      tokenCache.set(key, signedIn.token)
+      return signedIn.token
+    }
+
+    talking.signIn = async (): Promise<ProviderProblem | undefined> => {
+      // Somebody else's sign-in may have landed since this credential was
+      // built, in which case the answer is already bought and paid for.
+      const fresh = tokenCache.get(key)
+      if (fresh !== undefined && fresh !== talking.credential.token) {
+        talking.credential = { ...talking.credential, token: fresh }
+        return undefined
+      }
+
+      let attempt = signingIn.get(key)
+      if (!attempt) {
+        attempt = trade()
+        signingIn.set(key, attempt)
+        const done = (): void => {
+          if (signingIn.get(key) === attempt) signingIn.delete(key)
+        }
+        void attempt.then(done, done)
+      }
+
+      const token = await attempt
+      if (isProblem(token)) return token
+      talking.credential = { ...talking.credential, token }
+      return undefined
+    }
+
+    return talking
+  }
+
+  /**
+   * One request and the reading of it — with the one sign-in a service that
+   * wants a token is allowed to need.
    *
    * The sign-in is reactive because it is the only honest way round: nothing
    * here knows whether a token has expired, and asking for a fresh one before
    * every lookup would double every request. So the request is made, and a
-   * refusal that says signing in would fix it buys exactly one attempt at
-   * signing in and then the same request again. A login that itself fails is
-   * the answer; there is never a second one for one step.
+   * refusal saying the service turned the token down buys exactly one attempt
+   * at signing in and then the same request again. A login that itself fails
+   * is the answer; there is never a second one for one step.
    *
-   * `signIn` is passed in rather than done here because the token has to
-   * outlive this step — see `ask`, which owns the credential and is where it
-   * is kept.
+   * `tokenRejected` and not `needsLogin`, which in this folder means the key
+   * in Settings is missing or wrong and is refused without a request being
+   * made at all: see `ProviderProblem`.
+   *
+   * Generic in what is read, because a lookup reads a list of matches, a
+   * details call reads one match and a rescan reads an acknowledgement, and
+   * all three want the same sign-in.
    */
-  async function step(
-    provider: MetadataProvider,
+  async function step<T>(
+    talking: Talking,
     build: () => HttpRequest | ProviderProblem,
-    read: (reply: HttpReply) => MetadataMatch[] | ProviderProblem,
-    signIn?: () => Promise<ProviderProblem | undefined>
-  ): Promise<MetadataMatch[] | ProviderProblem> {
-    const once = async (): Promise<MetadataMatch[] | ProviderProblem> => {
+    read: (reply: HttpReply) => T | ProviderProblem
+  ): Promise<T | ProviderProblem> {
+    let sent: HttpRequest | undefined
+
+    const once = async (): Promise<T | ProviderProblem> => {
       const request = build()
       if (isProblem(request)) return request
-      const reply = await perform(request, provider.name)
+      sent = request
+      const reply = await perform(request, talking.provider.name)
       if (isProblem(reply)) return reply
       return read(reply)
     }
 
     const first = await once()
-    if (!isProblem(first) || !first.needsLogin || !signIn) return first
-    const refused = await signIn()
+    if (!isProblem(first) || !first.tokenRejected || !talking.signIn) return first
+    const refused = await talking.signIn()
     if (refused) return refused
-    // `build` reads the credential `ask` holds, which the sign-in has just
-    // replaced, so this second request carries the token without being told.
+    // The retry may be the very same request — same address, same header —
+    // if the service handed back the token it had just turned down, so the
+    // session's memory of it has to go before it is asked again.
+    if (sent) forgetRequest(sent)
+    // `build` reads the credential the conversation holds, which the sign-in
+    // has just replaced, so the request carries the token without being told.
     return once()
   }
 
@@ -321,38 +456,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
    * conversation there was nothing to identify an arrival with.
    */
   async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | Refused> {
-    /*
-     * A `let`, because a sign-in replaces it.
-     *
-     * Every request this makes is built from this one variable, so putting
-     * the token here is what makes it last. If the sign-in kept it privately
-     * instead, the next lookup in this same ask would build its request from
-     * a credential without one, earn another refusal, and sign in again —
-     * one wasted round trip per request, for ever.
-     */
-    let credential = credentialFor(provider, settings)
-    // A token earned naming an earlier file, if this service wanted one and
-    // the key it was minted from is still the key in Settings.
-    const known = tokenCache.get(tokenKey(provider, credential))
-    if (known) credential = { ...credential, token: known }
-
-    const login = provider.login
-    const readLogin = provider.readLogin
-    const signIn =
-      login && readLogin
-        ? async (): Promise<ProviderProblem | undefined> => {
-            const request = login(credential)
-            if (isProblem(request)) return request
-            const reply = await perform(request, provider.name)
-            if (isProblem(reply)) return reply
-            const signedIn = readLogin(reply)
-            if (isProblem(signedIn)) return signedIn
-            tokenCache.set(tokenKey(provider, credential), signedIn.token)
-            credential = { ...credential, token: signedIn.token }
-            return undefined
-          }
-        : undefined
-
+    const talking = talkingTo(provider)
     const refusals: string[] = []
 
     // The library lists one kind of thing. Asked about the other kind, a
@@ -360,10 +464,9 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     // reported as one; its queue and history match by path, and are still asked.
     if (provider.kinds.includes(query.kind)) {
       const found = await step(
-        provider,
-        () => provider.search(query, credential),
-        (reply) => provider.readSearch(reply, query),
-        signIn
+        talking,
+        () => provider.search(query, talking.credential),
+        (reply) => provider.readSearch(reply, query)
       )
       if (!isProblem(found) && found.length > 0) return { provider, matches: found }
       if (isProblem(found)) refusals.push(found.problem)
@@ -371,10 +474,9 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
 
     for (const extra of provider.also ?? []) {
       const more = await step(
-        provider,
-        () => extra.request(query, credential),
-        (reply) => extra.read(reply, query),
-        signIn
+        talking,
+        () => extra.request(query, talking.credential),
+        (reply) => extra.read(reply, query)
       )
       if (!isProblem(more) && more.length > 0) return { provider, matches: more }
       // A refusal from one of these is worth keeping but not worth repeating:
@@ -414,10 +516,13 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * it would otherwise vanish from the account of what was tried. Saying
      * "No Radarr address" is the difference between a file nobody can name
      * and a setting left half done. These asks are refused before any request
-     * is made, so naming them does not claim a call that never happened.
+     * is made, so naming them does not claim a call that never happened: a
+     * provider with nothing to be reached with refuses as it builds, and the
+     * sign-in cannot turn that into a request either, because it answers only
+     * to `tokenRejected` and only a reply can set that.
      */
-    const asked = new Set(asking.map((provider) => provider.id))
-    const unfinished = savedOrder(settings.namingOrder).filter((id) => !asked.has(id))
+    const already = new Set(asking.map((provider) => provider.id))
+    const unfinished = savedOrder(settings.namingOrder).filter((id) => !already.has(id))
     for (const provider of askOrder(query.kind, unfinished)) {
       const answer = await ask(provider, query)
       if (isProblem(answer)) refusals.push(...refusalsOf(provider, answer))
@@ -445,18 +550,30 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
    * A provider without a `details` call has already said everything it knows,
    * which is an answer and not a gap — so the match comes back unchanged
    * rather than as a failure.
+   *
+   * Through the same conversation a lookup uses, so a service that signs in
+   * is signed in here too. It has to be: a token earned identifying the file
+   * is what these two calls are made with, and a token that ran out between
+   * the dialog opening and the user picking a match is the ordinary case. An
+   * episode identified and then tagged with no title, no summary and no cast,
+   * because a 401 was read as "nothing more to say", is the failure this
+   * shape prevents.
    */
   async function fillIn(match: MetadataMatch): Promise<MetadataMatch | ProviderProblem> {
     const provider = METADATA_PROVIDERS.find((candidate) => candidate.id === match.provider)
     if (!provider) return { problem: `${match.provider} is not a service this version knows about.` }
 
+    const talking = talkingTo(provider)
     let filled = match
-    if (provider.details && provider.readDetails) {
-      const request = provider.details(filled, credentialFor(provider, settings))
-      if (isProblem(request)) return request
-      const reply = await perform(request, provider.name)
-      if (isProblem(reply)) return reply
-      const read = provider.readDetails(reply, filled)
+
+    const details = provider.details
+    const readDetails = provider.readDetails
+    if (details && readDetails) {
+      const read = await step(
+        talking,
+        () => details(filled, talking.credential),
+        (reply) => readDetails(reply, filled)
+      )
       if (isProblem(read)) return read
       filled = read
     }
@@ -466,15 +583,15 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * the lookup: it is a provider saying there is nothing more to ask, which
      * is the ordinary answer for a film.
      */
-    if (provider.enrich && provider.readEnrich) {
-      const request = provider.enrich(filled, credentialFor(provider, settings))
-      if (!isProblem(request)) {
-        const reply = await perform(request, provider.name)
-        if (!isProblem(reply)) {
-          const read = provider.readEnrich(reply, filled)
-          if (!isProblem(read)) filled = read
-        }
-      }
+    const enrich = provider.enrich
+    const readEnrich = provider.readEnrich
+    if (enrich && readEnrich) {
+      const read = await step(
+        talking,
+        () => enrich(filled, talking.credential),
+        (reply) => readEnrich(reply, filled)
+      )
+      if (!isProblem(read)) filled = read
     }
 
     return (await withCredits(filled)) ?? filled
@@ -570,15 +687,21 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       const id = Number(match?.id)
       if (!match || !Number.isInteger(id)) continue
 
-      const credential = credentialFor(provider, settings)
-      const request = rescanRequest(provider.id, credential, id)
-      if (isProblem(request)) return request
-
-      const reply = await perform(request, provider.name)
-      if (isProblem(reply)) return reply
-      const started = readRescan(reply, provider.id)
+      // The same conversation everything else uses, so that a service which
+      // signs in is signed in for the write as well. Neither of the two that
+      // get here signs in today; what matters is that the rule has one
+      // statement and a third library manager cannot miss it.
+      const talking = talkingTo(provider)
+      // Narrowed by the guard above, and taken as a value because a closure
+      // does not keep what the guard knew about a property.
+      const service: RescanService = provider.id
+      const started = await step(
+        talking,
+        () => rescanRequest(service, talking.credential, id),
+        (reply) => readRescan(reply, service)
+      )
       if (isProblem(started)) return started
-      return { service: provider.id, name: provider.name, title: match.title }
+      return { service, name: provider.name, title: match.title }
     }
 
     return undefined
