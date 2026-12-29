@@ -131,9 +131,12 @@ describe('copy that used to describe the old order', () => {
     expect(dialog).toContain(both)
     expect(bulk.split(both).length - 1).toBe(3)
     expect(bridge.split(both).length - 1).toBe(2)
-    expect(app.split(both).length - 1).toBe(2)
-    expect(app).toContain('under Services and tick it in the naming list')
+    expect(app.split(both).length - 1).toBe(3)
     expect(service).toContain(both)
+    // A key held but unticked is as stranded as no key, so the hints say both.
+    const key = 'themoviedb.org key under Settings → Metadata and tick it in the naming list, or add'
+    expect(app.split(key).length - 1).toBe(3)
+    expect(service).toContain(key)
   })
 
   it('does not say Radarr and Sonarr lead in the Library action menu', () => {

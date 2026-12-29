@@ -1586,7 +1586,7 @@ export default function App(): React.JSX.Element {
                       hint: 'Look the files up in the order set under Settings → Metadata, and review the answers before writing',
                       disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')),
                       disabledHint:
-                        'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.',
+                        'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.',
                       onSelect: () => setLookingUp(selectedPaths)
                     }
                   ]}
@@ -1945,7 +1945,7 @@ export default function App(): React.JSX.Element {
                     onLookUp={(path) => setLookingUp([path])}
                     lookUpDisabledHint={
                       !anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')
-                        ? 'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
+                        ? 'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
                         : undefined
                     }
                     refreshing={refreshing}
@@ -2108,7 +2108,7 @@ export default function App(): React.JSX.Element {
             lookUpHint={
               canLookUpArrivals
                 ? 'Look up metadata'
-                : 'Add a themoviedb.org key under Settings → Metadata, or add Radarr or Sonarr under Services and tick it in the naming list under Settings → Metadata'
+                : 'Add a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata'
             }
             onToggleSelect={(id, extend) => {
               const change = selectThrough(
