@@ -810,6 +810,27 @@ export interface AppSettings {
   tmdbCredential: string
 
   /**
+   * A key of your own for TheTVDB, used to look a series up.
+   *
+   * Yours for the same reason TMDB's is: TheTVDB licenses by the revenue of
+   * whoever is using the key, so the only honest key is the one registered by
+   * the person running this. Empty until you paste one in, and TheTVDB is
+   * simply never asked until then.
+   *
+   * It is traded for a bearer token rather than sent with each request, which
+   * is why nothing on disk is a token: see `metadata/service.ts`.
+   */
+  tvdbApiKey: string
+  /**
+   * The subscriber PIN that goes with a user-supported TheTVDB key.
+   *
+   * Only a user-supported key has one, and a blank PIN is not the same as an
+   * empty one — TheTVDB's own instruction is to leave the field out of the
+   * sign-in entirely when there is none, which is what the provider does.
+   */
+  tvdbPin: string
+
+  /**
    * Whether a processed file is given artwork at all.
    *
    * On by default, because a file with no picture is a grey tile in Plex and

@@ -28,6 +28,20 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
       return { url: settings.sonarrUrl.trim() || undefined, apiKey: settings.sonarrApiKey.trim() || undefined }
     case 'tmdb':
       return { apiKey: settings.tmdbCredential.trim() || undefined }
+    case 'tvdb':
+      /*
+       * The PIN travels as `password`, which is what it is.
+       *
+       * `ProviderCredential` has no field for a second secret beside a key,
+       * and inventing one for the single service that has a PIN would put a
+       * `pin` on every credential in both folders. A subscriber PIN is a
+       * password: it is the other half of what signs that account in, and
+       * only the sign-in ever reads it.
+       */
+      return {
+        apiKey: settings.tvdbApiKey.trim() || undefined,
+        password: settings.tvdbPin.trim() || undefined
+      }
     default:
       return {}
   }

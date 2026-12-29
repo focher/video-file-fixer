@@ -1,30 +1,41 @@
 /**
  * Every metadata service, and what is known about each of them.
  *
- * Three, and they are not alternatives so much as answers to different
+ * Four, and they are not alternatives so much as answers to different
  * questions. TMDB is a database: it will tell anybody about any film, and it
- * has to be asked about a title guessed out of a file name. Radarr and Sonarr
- * are the thing that put the file where it is: they are only useful to
- * somebody who runs them, and to that person they are *right*, because they
- * are not guessing.
+ * has to be asked about a title guessed out of a file name. TheTVDB is a
+ * database too, and a television one — it is asked about a title the same
+ * way, and what it is here for is the episode: the name, the air date and the
+ * summary of one numbered instalment, which is where a guessed episode title
+ * does worst and where nobody notices it is wrong until the file is in Plex.
+ * It needs a key the user registers with them, and it is the one service here
+ * that trades that key for a token. Radarr and Sonarr are the thing that put
+ * the file where it is: they are only useful to somebody who runs them, and to
+ * that person they are *right*, because they are not guessing.
  *
- * The order of this list means nothing: the order services are asked in is the
- * user's, kept in `AppSettings.namingOrder`, and `preferred` and `askOrder`
- * follow it.
+ * The order services are asked in is the user's, kept in
+ * `AppSettings.namingOrder`, and `preferred` and `askOrder` follow it. The
+ * order of *this* list is the registry order `placeInOrder` is handed when
+ * somebody ticks a service on, and that is why TheTVDB sits before
+ * themoviedb.org: a person holding the default `['tmdb']` who ticks TheTVDB
+ * gets `['tvdb', 'tmdb']`, which is what adding a television database to a
+ * list of services that name television means.
  *
- * The bar for adding a fourth is the one the subtitle list already sets: a
+ * The bar for adding a fifth is the one the subtitle list already sets: a
  * provider written against a guessed wire format is worse than no provider.
- * These three are written against TMDB's documentation and against Radarr's
- * and Sonarr's own OpenAPI documents, which are published in their
- * repositories.
+ * These four are written against TMDB's documentation, against TheTVDB's
+ * published OpenAPI document (recorded in `docs/reference/thetvdb-v4-api.md`,
+ * because the obvious URLs for it are dead ends), and against Radarr's and
+ * Sonarr's own OpenAPI documents, which are published in their repositories.
  */
 
 import { radarr, RADARR_ID } from './radarr.js'
 import { sonarr, SONARR_ID } from './sonarr.js'
 import { tmdb, TMDB_ID } from './tmdb.js'
+import { tvdb, TVDB_ID } from './tvdb.js'
 import type { MetadataKind, MetadataProvider } from './types.js'
 
-export const METADATA_PROVIDERS: readonly MetadataProvider[] = [radarr, sonarr, tmdb]
+export const METADATA_PROVIDERS: readonly MetadataProvider[] = [radarr, sonarr, tvdb, tmdb]
 
 export function metadataProviderById(id: string): MetadataProvider | undefined {
   return METADATA_PROVIDERS.find((provider) => provider.id === id)
@@ -86,5 +97,5 @@ export function askOrder(guess: MetadataKind, enabled: readonly string[]): Metad
   )
 }
 
-export { radarr, RADARR_ID, sonarr, SONARR_ID, tmdb, TMDB_ID }
+export { radarr, RADARR_ID, sonarr, SONARR_ID, tmdb, TMDB_ID, tvdb, TVDB_ID }
 export * from './types.js'

@@ -111,6 +111,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // invisible to anybody who never finds the setting.
   preferredLanguages: ['eng'],
   tmdbCredential: '',
+  // Empty until somebody registers a key of their own with TheTVDB, and empty
+  // for the PIN unless their key is a user-supported one, which most are not.
+  tvdbApiKey: '',
+  tvdbPin: '',
   // On, because a file with no picture is a grey tile and the folder it sits in
   // usually has one to copy. Poster, because that is the slot Plex fills and a
   // 16:9 image letterboxes in it; a copy from next door keeps whatever shape

@@ -215,6 +215,12 @@ const signingIn = new Map<string, Promise<string | ProviderProblem>>()
  * handed the token the old key earned. Keyed by the service alone, the only
  * way out of that would be to restart the app.
  *
+ * The second secret is in it for the same reason. TheTVDB's subscriber PIN is
+ * carried as `password` and is the other half of what the sign-in sends, so a
+ * PIN added or changed against an unchanged key mints a different token; left
+ * out of this, that person would keep being handed the one their key alone
+ * earned until the app was restarted.
+ *
  * The address is deliberately not in it. The one service that signs in lives
  * at an address written into this app, so the key identifies the account
  * completely. A self-hosted service that signed in would change that — two
@@ -222,7 +228,7 @@ const signingIn = new Map<string, Promise<string | ProviderProblem>>()
  * issued — and that is the day this takes `credential.url` as well.
  */
 function tokenKey(provider: MetadataProvider, credential: ServiceCredential): string {
-  return `${provider.id}\u0000${credential.apiKey ?? ''}`
+  return `${provider.id}\u0000${credential.apiKey ?? ''}\u0000${credential.password ?? ''}`
 }
 
 /**
