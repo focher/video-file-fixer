@@ -163,8 +163,36 @@ stops being false.
 
 ## 9. What this unblocks
 
-`looksForced` and `looksSdh` take the classification first and fall back to
-the flag and the title. That is what makes `track-order` and
+**Corrected during implementation — this section said the wrong thing.** It
+said `looksForced` and `looksSdh` take the classification *first*. They do
+not. The order is **disposition flag → classification → title**, and the
+reversal was ruled during Task 4.
+
+A set disposition flag is the file's own deliberate statement about itself.
+The classification is a measurement, and its thresholds are two numbers
+taken off two files and written down here as starting points. A measurement
+that uncertain answers where no statement was made; it does not get to
+contradict one. A *title* is different again — a convention written by
+whichever tool last touched the file, not a field the container reserves
+for a claim about the track — so the classification does still beat a
+title, and that is why the three are ordered rather than merely ranked in
+pairs.
+
+The property this buys is worth more than the one it gives up: **the blast
+radius of this release is exactly the set of files that said nothing.** It
+is also the reversible direction. A file carrying a wrong flag is a problem
+the user already had and already knows; a newly wrong answer would be one
+this release created, on 1,868 files at once, announcing itself only as
+subtitles behaving oddly.
+
+The cost, stated plainly: a track with a stale `forced` flag that the
+classifier would have called `full` still answers forced. So this release
+cannot be described as fixing every mis-selected subtitle. It fixes every
+file that said nothing, which is nearly all of them.
+
+With that correction, `looksForced` and `looksSdh` fall back to the
+classification where the flag is silent, and to the title where the
+classification is too. That is what makes `track-order` and
 `track-default-subtitle` start working, and it is the real payoff of the
 release: **default subtitle moves off an SDH track onto the full track of
 the same language** where one exists, which is the thing that has been
