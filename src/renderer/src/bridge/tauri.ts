@@ -1834,8 +1834,8 @@ function buildApi() {
                     asked: probed.fileName,
                     problem:
                       kind === 'tv'
-                        ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata, or add Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
-                        : 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
+                        ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
+                        : 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
                   }
                 } else {
                   const session = metadataSession({ fetch: fetchThroughRust }, settings)

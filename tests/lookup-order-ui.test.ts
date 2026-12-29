@@ -137,6 +137,14 @@ describe('copy that used to describe the old order', () => {
     const key = 'themoviedb.org key under Settings → Metadata and tick it in the naming list, or add'
     expect(app.split(key).length - 1).toBe(3)
     expect(service).toContain(key)
+    expect(dialog.split(key).length - 1).toBe(1)
+    expect(bulk.split(key).length - 1).toBe(3)
+    expect(bridge.split(key).length - 1).toBe(2)
+    // And no hint in the family is left offering a bare key.
+    for (const text of [app, dialog, bulk, bridge, service]) {
+      expect(text).not.toContain('themoviedb.org key under Settings → Metadata, or')
+      expect(text).not.toContain('themoviedb.org key under Metadata, or')
+    }
   })
 
   it('does not say Radarr and Sonarr lead in the Library action menu', () => {
