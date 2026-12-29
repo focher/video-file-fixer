@@ -156,6 +156,13 @@ export interface ProviderLookup {
  * Some services answer everything in the search reply and some hold the
  * details back, so `details` is optional: without it, what `readSearch`
  * returned is all there is.
+ *
+ * A service that signs in says so with `login`/`readLogin` below, and the
+ * sign-in is reactive: nothing here asks whether a token is wanted or whether
+ * one has gone stale, because only the service knows. A provider that offers
+ * the pair must therefore refuse with `needsLogin: true` whenever a reply says
+ * the token is missing or expired — that refusal is the whole trigger, and a
+ * provider that answers a 401 with a plain refusal simply never signs in.
  */
 export interface MetadataProvider {
   /** Stable id, stored in settings; never renamed once shipped. */
@@ -186,6 +193,16 @@ export interface MetadataProvider {
 
   details?(match: MetadataMatch, credential: ServiceCredential): HttpRequest | ProviderProblem
   readDetails?(reply: HttpReply, match: MetadataMatch): MetadataMatch | ProviderProblem
+
+  /**
+   * Trade a key for a bearer token, for a service that works that way.
+   *
+   * Optional, and only TheTVDB has it. The pair is shaped exactly like the
+   * subtitle providers' own `login`/`readLogin` so there is one idiom here
+   * and not two.
+   */
+  login?(credential: ServiceCredential): HttpRequest | ProviderProblem
+  readLogin?(reply: HttpReply): { token: string } | ProviderProblem
 
   /**
    * A second details call, where one cannot say everything.

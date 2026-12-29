@@ -38,7 +38,8 @@ import type {
   MetadataMatch,
   MetadataProvider,
   MetadataQuery,
-  ProviderProblem
+  ProviderProblem,
+  ServiceCredential
 } from './providers/types.js'
 import { isProblem } from './providers/types.js'
 import { readRescan, rescanRequest, type RescanService } from './rescan.js'
@@ -180,6 +181,32 @@ export interface Announced {
   title: string
 }
 
+/**
+ * Sign-in tokens, held for this run of the app and never written down.
+ *
+ * A token lasts about a day and a login spends nothing, so caching it in
+ * memory is worth it to avoid a round trip per file; writing it to settings
+ * would put a bearer token on disk beside the key that produced it, for no
+ * gain over signing in again. It lives outside `metadataSession` because a
+ * session is thrown away with the dialog that opened it, and a token earned
+ * naming one file is good for the next dialog too.
+ */
+const tokenCache = new Map<string, string>()
+
+/**
+ * What a cached token belongs to: the service, and the key it was minted
+ * from.
+ *
+ * The key is half of it on purpose. A token is what the service gave back for
+ * one particular key, so somebody who pastes a new one in Settings — because
+ * the old one was revoked, or was somebody else's — must not go on being
+ * handed the token the old key earned. Keyed by the service alone, the only
+ * way out of that would be to restart the app.
+ */
+function tokenKey(provider: MetadataProvider, credential: ServiceCredential): string {
+  return `${provider.id}\u0000${credential.apiKey ?? ''}`
+}
+
 export interface MetadataSession {
   lookUp: (query: MetadataQuery) => Promise<Answer | Refused | ProviderProblem>
   fillIn: (match: MetadataMatch) => Promise<MetadataMatch | ProviderProblem>
@@ -191,12 +218,29 @@ export interface MetadataSession {
   forget: () => void
 }
 
+/**
+ * What makes two GETs the same question, for the session's memory of them.
+ *
+ * The address alone is not enough once a service signs in. The request that
+ * was refused for want of a token and the retry that carries one are the same
+ * address and differ only in a header, so remembering the first by address
+ * alone would hand the refusal straight back to the retry and the sign-in
+ * would never be worth anything. Folding the headers in costs no sharing:
+ * every lookup in a session is built from the same credential, so the only
+ * time two requests to one address differ in their headers is the time they
+ * are genuinely different questions.
+ */
+function asked(request: HttpRequest): string {
+  const headers = Object.entries(request.headers ?? {}).sort(([one], [other]) => one.localeCompare(other))
+  return [request.url, ...headers.map(([name, value]) => `${name}: ${value}`)].join('\u0000')
+}
+
 export function metadataSession(net: MetadataNet, settings: AppSettings): MetadataSession {
   const inFlight = new Map<string, Promise<HttpReply>>()
 
   const fetch = (request: HttpRequest): Promise<HttpReply> => {
     if (request.body !== undefined || (request.method ?? 'GET') !== 'GET') return net.fetch(request)
-    const key = request.url
+    const key = asked(request)
     const known = inFlight.get(key)
     if (known) return known
     const started = net.fetch(request)
@@ -226,17 +270,42 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     }
   }
 
-  /** One request and the reading of it, as a refusal or a list. */
+  /**
+   * One request and the reading of it, as a refusal or a list — with the one
+   * sign-in a service that wants a token is allowed to need.
+   *
+   * The sign-in is reactive because it is the only honest way round: nothing
+   * here knows whether a token has expired, and asking for a fresh one before
+   * every lookup would double every request. So the request is made, and a
+   * refusal that says signing in would fix it buys exactly one attempt at
+   * signing in and then the same request again. A login that itself fails is
+   * the answer; there is never a second one for one step.
+   *
+   * `signIn` is passed in rather than done here because the token has to
+   * outlive this step — see `ask`, which owns the credential and is where it
+   * is kept.
+   */
   async function step(
     provider: MetadataProvider,
     build: () => HttpRequest | ProviderProblem,
-    read: (reply: HttpReply) => MetadataMatch[] | ProviderProblem
+    read: (reply: HttpReply) => MetadataMatch[] | ProviderProblem,
+    signIn?: () => Promise<ProviderProblem | undefined>
   ): Promise<MetadataMatch[] | ProviderProblem> {
-    const request = build()
-    if (isProblem(request)) return request
-    const reply = await perform(request, provider.name)
-    if (isProblem(reply)) return reply
-    return read(reply)
+    const once = async (): Promise<MetadataMatch[] | ProviderProblem> => {
+      const request = build()
+      if (isProblem(request)) return request
+      const reply = await perform(request, provider.name)
+      if (isProblem(reply)) return reply
+      return read(reply)
+    }
+
+    const first = await once()
+    if (!isProblem(first) || !first.needsLogin || !signIn) return first
+    const refused = await signIn()
+    if (refused) return refused
+    // `build` reads the credential `ask` holds, which the sign-in has just
+    // replaced, so this second request carries the token without being told.
+    return once()
   }
 
   /**
@@ -252,7 +321,38 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
    * conversation there was nothing to identify an arrival with.
    */
   async function ask(provider: MetadataProvider, query: MetadataQuery): Promise<Answer | Refused> {
-    const credential = credentialFor(provider, settings)
+    /*
+     * A `let`, because a sign-in replaces it.
+     *
+     * Every request this makes is built from this one variable, so putting
+     * the token here is what makes it last. If the sign-in kept it privately
+     * instead, the next lookup in this same ask would build its request from
+     * a credential without one, earn another refusal, and sign in again —
+     * one wasted round trip per request, for ever.
+     */
+    let credential = credentialFor(provider, settings)
+    // A token earned naming an earlier file, if this service wanted one and
+    // the key it was minted from is still the key in Settings.
+    const known = tokenCache.get(tokenKey(provider, credential))
+    if (known) credential = { ...credential, token: known }
+
+    const login = provider.login
+    const readLogin = provider.readLogin
+    const signIn =
+      login && readLogin
+        ? async (): Promise<ProviderProblem | undefined> => {
+            const request = login(credential)
+            if (isProblem(request)) return request
+            const reply = await perform(request, provider.name)
+            if (isProblem(reply)) return reply
+            const signedIn = readLogin(reply)
+            if (isProblem(signedIn)) return signedIn
+            tokenCache.set(tokenKey(provider, credential), signedIn.token)
+            credential = { ...credential, token: signedIn.token }
+            return undefined
+          }
+        : undefined
+
     const refusals: string[] = []
 
     // The library lists one kind of thing. Asked about the other kind, a
@@ -262,7 +362,8 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       const found = await step(
         provider,
         () => provider.search(query, credential),
-        (reply) => provider.readSearch(reply, query)
+        (reply) => provider.readSearch(reply, query),
+        signIn
       )
       if (!isProblem(found) && found.length > 0) return { provider, matches: found }
       if (isProblem(found)) refusals.push(found.problem)
@@ -272,7 +373,8 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       const more = await step(
         provider,
         () => extra.request(query, credential),
-        (reply) => extra.read(reply, query)
+        (reply) => extra.read(reply, query),
+        signIn
       )
       if (!isProblem(more) && more.length > 0) return { provider, matches: more }
       // A refusal from one of these is worth keeping but not worth repeating:
