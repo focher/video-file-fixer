@@ -567,10 +567,18 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
      * Every flag the plan can set has to appear twice below, and both halves
      * are load-bearing for the same reason: `-disposition` replaces a track's
      * whole set rather than adding to it. A flag missing from the list is
-     * cleared off a track that had it, which is why the source's other flags
-     * are copied back in rather than left out; a flag missing from the
-     * condition is a plan change that silently does nothing, because the
+     * cleared off a track that had it, which is why the six flags below are
+     * copied back from the source rather than left out; a flag missing from
+     * the condition is a plan change that silently does nothing, because the
      * argument is never emitted at all.
+     *
+     * Six and not eight: `StreamDisposition` also models `dub` and
+     * `attachedPic`, and neither is written here, so an override does clear
+     * a `dub` flag off an audio track that carried one. That is older than
+     * this list and nobody has reported it, but the set of plans that reach
+     * this emit grew when the hearing-impaired override arrived, so it is
+     * worth stating rather than leaving the sentence above sounding
+     * complete.
      */
     const setDefault = change?.setDefault
     const setForced = change?.setForced
