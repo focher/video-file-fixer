@@ -1298,11 +1298,7 @@ export default function App(): React.JSX.Element {
    */
   const canLookUpArrivals = useMemo(() => {
     if (!settings) return false
-    return (
-      settings.tmdbCredential.trim() !== '' ||
-      (settings.radarrUrl.trim() !== '' && settings.radarrApiKey.trim() !== '') ||
-      (settings.sonarrUrl.trim() !== '' && settings.sonarrApiKey.trim() !== '')
-    )
+    return anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')
   }, [settings])
 
   // The folders the library was built from, for the folder-level suggestion.
@@ -1587,9 +1583,10 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'metadata',
                       label: 'Metadata lookup',
-                      hint: 'Ask Radarr or Sonarr where they know the file, themoviedb.org otherwise, and review the answers before writing',
-                      disabled: !settings || settings.tmdbCredential.trim() === '',
-                      disabledHint: 'Add your themoviedb.org key under Settings → Metadata first',
+                      hint: 'Look the files up in the order set under Settings → Metadata, and review the answers before writing',
+                      disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')),
+                      disabledHint:
+                        'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.',
                       onSelect: () => setLookingUp(selectedPaths)
                     }
                   ]}
@@ -1727,7 +1724,7 @@ export default function App(): React.JSX.Element {
                     settings &&
                     !anythingAskable(settings, 'movie') &&
                     !anythingAskable(settings, 'tv')
-                      ? 'Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. Switch on Radarr or Sonarr, or paste a themoviedb.org key, under Settings \u2192 Metadata and more of them can be given one \u2014 the pictures themselves are looked up online and need no key of their own.'
+                      ? 'Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. Tick Radarr or Sonarr in the naming list, or paste a themoviedb.org key, under Settings \u2192 Metadata and more of them can be given one \u2014 the pictures themselves are looked up online and need no key of their own.'
                       : ''}
                   </span>
                   <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setArtworkReport(undefined)}>
@@ -1947,8 +1944,8 @@ export default function App(): React.JSX.Element {
                     onRefresh={(path) => void refreshFile(path)}
                     onLookUp={(path) => setLookingUp([path])}
                     lookUpDisabledHint={
-                      settings.tmdbCredential.trim() === ''
-                        ? 'Add your themoviedb.org key under Settings → Metadata first'
+                      !anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')
+                        ? 'Nothing is set up to work out which film or episode a file is. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
                         : undefined
                     }
                     refreshing={refreshing}

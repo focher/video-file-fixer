@@ -236,7 +236,8 @@ before you agree to it.
 **Looking a title up.** Settings → Metadata takes a credential for
 [themoviedb.org](https://www.themoviedb.org), and the search box on the
 metadata screen fills the tags in from a result. If you run Radarr or Sonarr,
-you can have them asked too, and choose the order — see **Your own services** below.
+you can have them asked too, and choose the order — see **Your own services**
+below.
 
 TMDB hands out two and does not make it obvious that either will do: an **API
 Key**, which is 32 characters and travels in the address, and an **API Read
@@ -277,9 +278,9 @@ film it is. They are asked once you have ticked them in the naming list under
 Settings → Metadata, and wherever you put them in it; a service that does not
 know the file is skipped and the next is tried. Put them ahead of themoviedb.org
 and it is asked only about files they have never heard of, which is the
-ordinary case for anything imported by hand. A path match is stated as such on screen, and in a bulk
-lookup those rows arrive ticked: a file name whose year disagrees with the
-film's is a fact about the file name.
+ordinary case for anything imported by hand. A path match is stated as such on
+screen, and in a bulk lookup those rows arrive ticked: a file name whose year
+disagrees with the film's is a fact about the file name.
 
 An episode is taken from the file Sonarr imported rather than from the numbers
 in its name. A release numbered differently from the series itself is the case

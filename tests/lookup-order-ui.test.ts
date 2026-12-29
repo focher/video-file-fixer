@@ -114,7 +114,7 @@ describe('copy that used to describe the old order', () => {
     const sentence = hint.slice(hint.indexOf('hint:'), hint.indexOf('needsLogin'))
     expect(sentence).toContain('Metadata')
     expect(sentence).toContain('naming list')
-    expect(sentence).not.toContain('under Services')
+    expect(sentence).toContain('address and key')
     expect(sentence).not.toContain('switch on')
   })
 
@@ -127,9 +127,29 @@ describe('copy that used to describe the old order', () => {
 
   it('names both halves wherever it sends someone to set Radarr or Sonarr up', () => {
     // The address and key are under Services; being asked at all is the naming list under Metadata.
-    expect(dialog).toContain("address and key under Settings → Services and tick it in the naming list under Settings → Metadata")
-    expect(bulk.split('naming list under Settings → Metadata').length - 1).toBe(3)
-    expect(bridge.split('naming list under Settings → Metadata').length - 1).toBe(2)
-    expect(app).toContain('naming list under Settings → Metadata')
+    const both = 'address and key under Settings → Services and tick it in the naming list under Settings → Metadata'
+    expect(dialog).toContain(both)
+    expect(bulk.split(both).length - 1).toBe(3)
+    expect(bridge.split(both).length - 1).toBe(2)
+    expect(app.split(both).length - 1).toBe(2)
+    expect(app).toContain('under Services and tick it in the naming list')
+    expect(service).toContain(both)
+  })
+
+  it('does not say Radarr and Sonarr lead in the Library action menu', () => {
+    const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
+    expect(entry).toContain('in the order set under Settings → Metadata')
+    expect(entry).not.toContain('themoviedb.org otherwise')
+  })
+
+  it('gates lookups on anything being askable, not on a themoviedb.org key', () => {
+    const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
+    expect(entry).toContain("disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv'))")
+    const hint = app.slice(app.indexOf('lookUpDisabledHint={'), app.indexOf('refreshing={refreshing}'))
+    expect(hint).toContain("!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')")
+    const arrivals = app.slice(app.indexOf('const canLookUpArrivals'), app.indexOf('const libraryRoots'))
+    expect(arrivals).toContain("anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')")
+    expect(app).not.toContain("settings.tmdbCredential.trim() === ''")
+    expect(app).not.toContain('Add your themoviedb.org key under Settings → Metadata first')
   })
 })
