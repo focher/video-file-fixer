@@ -100,9 +100,13 @@ describe('the upgrade from the old enabled-set setting', () => {
 })
 ```
 
-The fourth `placeInOrder` case is the one that decides the algorithm: placement
-is "before the first entry the registry ranks below `id`", not "re-sort the
-list".
+The fourth `placeInOrder` case is the one that decides the algorithm, and it
+rules out the obvious reading. Placement is **before the entry the registry
+ranks nearest after `id`** — not before the *first* such entry, and not a
+re-sort. On `['tmdb','sonarr']` the first entry ranked after `radarr` is
+`tmdb`, which would put radarr at the head and throw away a deliberate
+TMDB-first choice; the nearest is `sonarr`, which keeps that choice and still
+places radarr sensibly. An id the registry has never heard of goes last.
 
 `as never` is the house idiom for handing `withDefaults` a key that is no
 longer on `AppSettings`; seven existing tests in `tests/settings-defaults.test.ts`
