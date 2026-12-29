@@ -29,7 +29,7 @@ import { isMp4Container } from '@shared/plex/mp4-tags.js'
 import { analyzeEditOnly, writeCost } from '@shared/plex/edit-only.js'
 import LanguagePicker from './LanguagePicker.js'
 import { guessEpisode, guessTitle, type TmdbKind } from '@shared/tmdb.js'
-import { anythingAskable, metadataSession } from '@shared/metadata/service.js'
+import { anythingAskable, howToSetUpNaming, metadataSession } from '@shared/metadata/service.js'
 import { tagsFor } from '@shared/metadata/tags.js'
 import { isProblem, type MetadataMatch, type MetadataProvider } from '@shared/metadata/providers/types.js'
 import { TrashIcon, UndoIcon } from './icons.js'
@@ -791,7 +791,7 @@ export default function MetadataDialog({
             <p className="block-note">
               {canAsk
                 ? 'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org is sent the title you searched for and nothing else about the file.'
-                : 'Nothing is set up to look this up. Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'}
+                : `Nothing is set up to look this up. ${howToSetUpNaming(settings, 'either')}`}
             </p>
           </section>
 

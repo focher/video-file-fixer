@@ -23,7 +23,15 @@
 import type { AppSettings } from '../types.js'
 import { credentialFor, isSetUp } from './credentials.js'
 import { savedOrder } from './order.js'
-import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
+import {
+  askOrder,
+  METADATA_PROVIDERS,
+  metadataProviderById,
+  preferred,
+  RADARR_ID,
+  SONARR_ID,
+  TMDB_ID
+} from './providers/index.js'
 import type {
   HttpReply,
   HttpRequest,
@@ -81,6 +89,49 @@ export function askable(settings: AppSettings): string[] {
     ids.push(provider.id)
   }
   return ids
+}
+
+/**
+ * Which library managers a hint should name: the one that knows this kind,
+ * or both where the kind is not settled.
+ */
+export type NamingRemedyFor = 'movie' | 'tv' | 'either'
+
+/**
+ * What to do about it, when nothing can work out what a file is.
+ *
+ * One sentence, written once, because six screens show a version of it and
+ * six copies of a sentence drift. It is the *remedy* only: each caller
+ * writes its own lead, because "Nothing is set up to look episodes up" and
+ * "Nothing is set up to work out which film or episode a file is" are
+ * different sentences about different screens.
+ *
+ * **The tick clause is conditional, and that is the whole point of this
+ * being a function.** A fixed "and tick it in the naming list" covered the
+ * person holding a key they never ticked and lied to everybody else — and
+ * the default `namingOrder` is `['tmdb']`, so on a fresh install
+ * themoviedb.org *is* ticked and the only missing thing is the key. That
+ * made half the sentence wrong in the commonest state it is ever shown. So
+ * each half carries the clause only when the thing it names is not already
+ * in the list.
+ */
+export function howToSetUpNaming(settings: AppSettings, about: NamingRemedyFor): string {
+  const order = savedOrder(settings.namingOrder)
+  const key =
+    order.includes(TMDB_ID)
+      ? 'Paste a themoviedb.org key under Settings → Metadata'
+      : 'Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list'
+  const whose =
+    about === 'movie' ? 'Radarr’s' : about === 'tv' ? 'Sonarr’s' : 'Radarr’s or Sonarr’s'
+  // Named but unticked, for either of the two where both are named: the
+  // clause is advice about the ones being offered, and offering two while
+  // only one of them needs ticking is better than leaving it out and
+  // stranding somebody on the other.
+  const managers = about === 'movie' ? [RADARR_ID] : about === 'tv' ? [SONARR_ID] : [RADARR_ID, SONARR_ID]
+  const services = managers.every((id) => order.includes(id))
+    ? `add ${whose} address and key under Settings → Services`
+    : `add ${whose} address and key under Settings → Services and tick it in the naming list under Settings → Metadata`
+  return `${key}, or ${services}.`
 }
 
 /**
@@ -240,7 +291,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     if (asking.length === 0) {
       return {
         problem: 'Nothing is set up to look this up.',
-        hint: 'Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.',
+        hint: howToSetUpNaming(settings, 'either'),
         needsLogin: true
       }
     }

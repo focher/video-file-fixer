@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
+import { howToSetUpNaming } from '@shared/metadata/service.js'
 
 const read = (name: string): string =>
   readFileSync(fileURLToPath(new URL(`../src/renderer/src/components/${name}`, import.meta.url)), 'utf8').replace(
@@ -141,8 +142,7 @@ describe('copy that used to describe the old order', () => {
   })
 
   it('points a failed lookup at the list rather than at a switch that is gone', () => {
-    const hint = service.slice(service.indexOf("problem: 'Nothing is set up to look this up.'"))
-    const sentence = hint.slice(hint.indexOf('hint:'), hint.indexOf('needsLogin'))
+    const sentence = howToSetUpNaming({ ...DEFAULT_SETTINGS, namingOrder: [] }, 'either')
     expect(sentence).toContain('Metadata')
     expect(sentence).toContain('naming list')
     expect(sentence).toContain('address and key')
@@ -156,26 +156,32 @@ describe('copy that used to describe the old order', () => {
     }
   })
 
-  it('names both halves wherever it sends someone to set Radarr or Sonarr up', () => {
-    // The address and key are under Services; being asked at all is the naming list under Metadata.
-    const both = 'address and key under Settings → Services and tick it in the naming list under Settings → Metadata'
-    expect(dialog).toContain(both)
-    expect(bulk.split(both).length - 1).toBe(3)
-    expect(bridge.split(both).length - 1).toBe(2)
-    expect(app.split(both).length - 1).toBe(3)
-    expect(service).toContain(both)
-    // A key held but unticked is as stranded as no key, so the hints say both.
-    const key = 'themoviedb.org key under Settings → Metadata and tick it in the naming list, or add'
-    expect(app.split(key).length - 1).toBe(3)
-    expect(service).toContain(key)
-    expect(dialog.split(key).length - 1).toBe(1)
-    expect(bulk.split(key).length - 1).toBe(3)
-    expect(bridge.split(key).length - 1).toBe(2)
+  /*
+   * Every screen that says "nothing can name this" gets its remedy from one
+   * function, because the clause about ticking depends on what is actually
+   * ticked and six copies of a conditional sentence cannot be kept true.
+   * Each caller still writes its own lead: the screens are different.
+   */
+  it('builds the remedy in one place, and nowhere writes its own', () => {
+    for (const text of [app, dialog, bulk, bridge]) {
+      expect(text).toContain('howToSetUpNaming(settings,')
+      expect(text).not.toContain('tick it in the naming list')
+    }
+    expect(service).toContain("hint: howToSetUpNaming(settings, 'either')")
     // And no hint in the family is left offering a bare key.
     for (const text of [app, dialog, bulk, bridge, service]) {
       expect(text).not.toContain('themoviedb.org key under Settings → Metadata, or')
       expect(text).not.toContain('themoviedb.org key under Metadata, or')
     }
+  })
+
+  it('keeps each screen\u2019s own lead sentence', () => {
+    expect(bulk).toContain('Nothing is set up to look episodes up.')
+    expect(bulk).toContain('Nothing is set up to look films up.')
+    expect(bulk).toContain('Nothing is set up to look anything up.')
+    expect(bridge).toContain('Nothing is set up to look episodes up.')
+    expect(dialog).toContain('Nothing is set up to look this up.')
+    expect(app).toContain('Nothing is set up to work out which film or episode a file is.')
   })
 
   it('does not say Radarr and Sonarr lead in the Library action menu', () => {
@@ -239,5 +245,64 @@ describe('copy that used to describe the old order', () => {
     expect(arrivals).toContain("anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')")
     expect(app).not.toContain("settings.tmdbCredential.trim() === ''")
     expect(app).not.toContain('Add your themoviedb.org key under Settings → Metadata first')
+  })
+})
+
+
+/*
+ * The clause that was wrong in the commonest state there is.
+ *
+ * Uniform wording covered somebody holding a themoviedb.org key they had
+ * never ticked, and paid for it with the default: `namingOrder` ships as
+ * `['tmdb']`, so on a fresh install themoviedb.org *is* ticked and the key
+ * is the only thing missing — and every hint told that person to go and
+ * tick what was already ticked, in half of a 260-character tooltip.
+ */
+describe('what the hints tell each state to do', () => {
+  const where = (patch: Partial<typeof DEFAULT_SETTINGS>): typeof DEFAULT_SETTINGS => ({ ...DEFAULT_SETTINGS, ...patch })
+  const TICK = 'and tick it in the naming list'
+
+  it('does not tell a fresh install to tick what is already ticked', () => {
+    expect(DEFAULT_SETTINGS.namingOrder, 'the premise').toEqual(['tmdb'])
+    const hint = howToSetUpNaming(DEFAULT_SETTINGS, 'either')
+    expect(hint).toContain('Paste a themoviedb.org key under Settings → Metadata,')
+    expect(hint).not.toContain(`Metadata ${TICK}`)
+  })
+
+  it('still tells somebody holding an unticked key to tick it', () => {
+    const hint = howToSetUpNaming(where({ namingOrder: [], tmdbCredential: 'k' }), 'either')
+    expect(hint).toContain(`Paste a themoviedb.org key under Settings → Metadata ${TICK},`)
+  })
+
+  it('tells somebody with no Radarr in the list to tick it as well as address it', () => {
+    expect(howToSetUpNaming(where({ namingOrder: ['tmdb'] }), 'movie')).toContain(
+      `add Radarr’s address and key under Settings → Services ${TICK} under Settings → Metadata.`
+    )
+  })
+
+  it('asks only for the address when the service is already in the list', () => {
+    const hint = howToSetUpNaming(where({ namingOrder: ['tmdb', 'sonarr'] }), 'tv')
+    expect(hint).toContain('add Sonarr’s address and key under Settings → Services.')
+    expect(hint).not.toContain(TICK)
+  })
+
+  it('names only the service that knows the kind being asked about', () => {
+    expect(howToSetUpNaming(DEFAULT_SETTINGS, 'movie')).toContain('Radarr’s address')
+    expect(howToSetUpNaming(DEFAULT_SETTINGS, 'movie')).not.toContain('Sonarr')
+    expect(howToSetUpNaming(DEFAULT_SETTINGS, 'tv')).toContain('Sonarr’s address')
+    expect(howToSetUpNaming(DEFAULT_SETTINGS, 'tv')).not.toContain('Radarr')
+    expect(howToSetUpNaming(DEFAULT_SETTINGS, 'either')).toContain('Radarr’s or Sonarr’s address')
+  })
+
+  it('says it in one sentence, not a paragraph', () => {
+    // Shown in a tooltip. The state that needs the most said is the one
+    // where nothing at all is ticked, and even that stays readable.
+    const longest = howToSetUpNaming(where({ namingOrder: [] }), 'either')
+    expect(longest.length).toBeLessThan(220)
+  })
+
+  it('does not fall over on an order saved as something that is not a list', () => {
+    expect(() => howToSetUpNaming(where({ namingOrder: 7 as never }), 'either')).not.toThrow()
+    expect(howToSetUpNaming(where({ namingOrder: 7 as never }), 'either')).toContain(TICK)
   })
 })
