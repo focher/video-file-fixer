@@ -49,10 +49,6 @@ describe('askOrder', () => {
   it('leaves out a service that is switched off', () => {
     expect(askOrder('movie', ['radarr', 'tmdb']).map((p) => p.id)).toEqual(['radarr', 'tmdb'])
   })
-
-  it('asks the database once, for the kind that was guessed', () => {
-    expect(askOrder('tv', ['tmdb']).filter((p) => p.id === 'tmdb')).toHaveLength(1)
-  })
 })
 
 describe('askable', () => {

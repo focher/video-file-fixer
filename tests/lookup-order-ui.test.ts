@@ -55,6 +55,10 @@ describe('the Settings screen', () => {
 
   it('no longer offers a switch for Radarr or Sonarr under Services', () => {
     expect(panel).not.toContain('Ask it about files')
+  })
+
+  it('tells each of them where it is switched on now instead', () => {
+    // Both of them, so neither is left with a block and no route to the list.
     expect(panel.split('is switched on under Metadata').length - 1).toBe(2)
   })
 
@@ -76,8 +80,35 @@ describe('the ordered list control', () => {
   })
 
   it('places a ticked source with placeInOrder, not a rule of its own', () => {
-    expect(list).toContain("import { placeInOrder } from '@shared/metadata/order.js'")
-    expect(list).toContain('event.target.checked ? placeInOrder(asked, id, registry)')
+    expect(list).toContain("import { placeInOrder, savedOrder } from '@shared/metadata/order.js'")
+    expect(list).toContain('event.target.checked ? placeInOrder(order, id, registry)')
+  })
+
+  /*
+   * An id this build has no row for — a settings file from a newer build,
+   * or a hand edit — used to be dropped from the saved setting the first
+   * time anything unrelated was touched, because every edit was derived
+   * from the rows that could be drawn. Both walks skip such an id without
+   * disturbing it and the editor now does the same: the saved order is one
+   * list, what can be drawn is another, and every edit is made to the first.
+   */
+  it('edits the saved order, not the rows it can draw', () => {
+    expect(list).toContain('const order = savedOrder(value).filter((id, index, all) => all.indexOf(id) === index)')
+    expect(list).toContain('const asked = order.filter((id) => rows[id] !== undefined)')
+    // Unticking and ticking both come back out of the saved list.
+    expect(list).toContain('order.filter((entry) => entry !== id)')
+    expect(list).not.toContain('asked.filter((entry) => entry !== id)')
+    // And a move exchanges two ids where they sit in the saved list, so an
+    // id with no row keeps its place rather than being carried along.
+    expect(list).toContain('const next = [...order]')
+    expect(list).toContain('const here = next.indexOf(asked[index])')
+    expect(list).toContain('const there = next.indexOf(asked[index + by])')
+    expect(list).not.toContain('const next = [...asked]')
+  })
+
+  it('reads a saved order that is not a list through the same guard both walks use', () => {
+    expect(list).toContain('savedOrder(value)')
+    expect(list).not.toContain('value.filter(')
   })
 
   it('lists an unticked source under Not asked, so it can be ticked again', () => {

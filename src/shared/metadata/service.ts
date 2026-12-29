@@ -22,6 +22,7 @@
 
 import type { AppSettings } from '../types.js'
 import { credentialFor, isSetUp } from './credentials.js'
+import { savedOrder } from './order.js'
 import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
 import type {
   HttpReply,
@@ -68,7 +69,11 @@ export interface Refused extends ProviderProblem {
 export function askable(settings: AppSettings): string[] {
   const seen = new Set<string>()
   const ids: string[] = []
-  for (const id of settings.namingOrder) {
+  // Through `savedOrder`, because this is called from inside the render tree
+  // — `anythingAskable` gates two menu items — and a hand-edited
+  // `"namingOrder": 7` would be a blank window rather than a swallowed
+  // failure. The artwork walk reads its own list the same way.
+  for (const id of savedOrder(settings.namingOrder)) {
     if (seen.has(id)) continue
     seen.add(id)
     const provider = metadataProviderById(id)
@@ -259,7 +264,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * is made, so naming them does not claim a call that never happened.
      */
     const asked = new Set(asking.map((provider) => provider.id))
-    const unfinished = settings.namingOrder.filter((id) => !asked.has(id))
+    const unfinished = savedOrder(settings.namingOrder).filter((id) => !asked.has(id))
     for (const provider of askOrder(query.kind, unfinished)) {
       const answer = await ask(provider, query)
       if (isProblem(answer)) refusals.push(...refusalsOf(provider, answer))

@@ -1,4 +1,4 @@
-import { placeInOrder } from '@shared/metadata/order.js'
+import { placeInOrder, savedOrder } from '@shared/metadata/order.js'
 
 /** What one source is, as the list shows it. */
 export interface SourceRow {
@@ -24,6 +24,15 @@ export interface SourceRow {
  * Used for the services that name a file and for the places artwork comes
  * from. "Ticked but not set up" is an input rather than something either
  * list decides, which is why both can show it.
+ *
+ * **An id this build has no row for is kept, not deleted.** Both walks skip
+ * one without disturbing it — a settings file written by a newer build, or
+ * by hand — and an editor that quietly dropped it would turn "I touched an
+ * unrelated switch" into "my order lost an entry". So the saved order is one
+ * list and what can be drawn is another: every edit is made to the saved
+ * one, and the rows only decide what is on screen. A duplicate *is* removed,
+ * because the walks already ask a source once and a list that says otherwise
+ * is lying about what will happen.
  */
 export default function SourceOrderList({
   value,
@@ -41,13 +50,21 @@ export default function SourceOrderList({
   disabled?: boolean
   onChange: (ids: string[]) => void
 }): React.JSX.Element {
-  const asked = value.filter((id, index) => rows[id] !== undefined && value.indexOf(id) === index)
+  /** Everything saved, once each, unknown ids included: what an edit returns. */
+  const order = savedOrder(value).filter((id, index, all) => all.indexOf(id) === index)
+  /** The ones with a row to draw, which is what the screen and the buttons see. */
+  const asked = order.filter((id) => rows[id] !== undefined)
   const notAsked = registry.filter((id) => rows[id] !== undefined && !asked.includes(id))
 
   const move = (index: number, by: -1 | 1): void => {
     if (index + by < 0 || index + by >= asked.length) return
-    const next = [...asked]
-    ;[next[index], next[index + by]] = [next[index + by], next[index]]
+    // Swapped where they each sit in the saved order rather than in the
+    // drawn one, so an id with no row of its own keeps its place instead of
+    // being carried along by two rows trading positions around it.
+    const next = [...order]
+    const here = next.indexOf(asked[index])
+    const there = next.indexOf(asked[index + by])
+    ;[next[here], next[there]] = [next[there], next[here]]
     onChange(next)
   }
 
@@ -60,7 +77,7 @@ export default function SourceOrderList({
           checked={checked}
           disabled={disabled}
           onChange={(event) =>
-            onChange(event.target.checked ? placeInOrder(asked, id, registry) : asked.filter((entry) => entry !== id))
+            onChange(event.target.checked ? placeInOrder(order, id, registry) : order.filter((entry) => entry !== id))
           }
         />
         <span className="source-name">{row.name}</span>

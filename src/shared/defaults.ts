@@ -266,7 +266,12 @@ export function withDefaults(partial: Partial<AppSettings> | undefined | null): 
    * make the setting impossible to use.
    */
   const wasASet = (partial as { metadataProviders?: unknown }).metadataProviders
-  if (Array.isArray(wasASet) && partial.namingOrder === undefined) {
+  // `== null`, not `=== undefined`: the merge above already declines a saved
+  // null, so a file holding `"namingOrder": null` reaches here with the key
+  // present and no order in it. Tested for `undefined` alone, that file
+  // skipped the migration and fell back to the default — throwing away a
+  // configured Radarr on the one load that was meant to carry it over.
+  if (Array.isArray(wasASet) && partial.namingOrder == null) {
     // A frozen list, deliberately not the provider registry: this is a one-time
     // migration, so it must stay at the ids that could appear in a save made
     // before the rename. A registry that later grows a fourth provider must not
