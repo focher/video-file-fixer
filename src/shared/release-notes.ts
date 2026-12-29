@@ -34,6 +34,45 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.10',
+    headline: 'The order services are asked in is yours to set — one list for who names a file, one for where its picture comes from.',
+    changes: [
+      {
+        title: 'Two lists, under Settings → Metadata',
+        body:
+          'Which services work out what a file is, and where its artwork comes from, were decided in the ' +
+          'code. They are two lists now: drag them into the order you want, and untick anything you would ' +
+          'rather was never asked. The lists are the switch as well as the order, which is why Radarr and ' +
+          'Sonarr no longer have one under Services — their address and key are still there, but whether ' +
+          'they are asked, and when, is set beside themoviedb.org in the other list.'
+      },
+      {
+        title: 'The folder next door is a rung like any other',
+        body:
+          'Artwork still comes from the episodes beside a file first, then Apple, then themoviedb.org, ' +
+          'because that is the order the list ships in — not because anything insists on it. Inherit a ' +
+          'folder of wrong pictures and you can drop the neighbours below Apple, or switch them off. The ' +
+          'bulk Give artwork run honours that too, and only asks who a file is when a rung it has actually ' +
+          'reached needs to know.'
+      },
+      {
+        title: 'Nothing moves until you move it',
+        body:
+          'Updating changes no answers. Whatever you had switched on carries across in the order it ' +
+          'effectively had, and a service you switch on later lands where it would have sat before — so ' +
+          'two people who want the same thing get the same ladder, whenever they set it up.'
+      },
+      {
+        title: 'A lookup is offered whenever anything can answer it',
+        body:
+          'Metadata lookup used to be greyed out without a themoviedb.org key, even for somebody running ' +
+          'Radarr who had no use for one. It now follows the list: if anything on it can answer about a ' +
+          'file, the lookup is offered, and when nothing can, the reason says which of the two places to ' +
+          'go and what to do there.'
+      }
+    ]
+  },
+  {
     version: '0.8.9',
     headline: 'Files carry artwork now — taken from the episodes beside them, or from Apple, and no key is needed for it.',
     changes: [
