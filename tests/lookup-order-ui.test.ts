@@ -32,7 +32,9 @@ describe('whether a source is set up', () => {
   })
 })
 
-const metadataSection = panel.slice(panel.indexOf('function MetadataSection'))
+const metadataStart = panel.indexOf('function MetadataSection')
+const metadataEnd = panel.indexOf(' function ', metadataStart + 1)
+const metadataSection = panel.slice(metadataStart, metadataEnd === -1 ? undefined : metadataEnd)
 const naming = metadataSection.slice(
   metadataSection.indexOf('label="Who names a file"'),
   metadataSection.indexOf('label="Artwork"')

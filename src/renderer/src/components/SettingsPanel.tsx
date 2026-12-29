@@ -733,7 +733,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="Where artwork comes from"
-        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the others are for where there is nothing to copy. It all works without a key; one only adds a place to look."
+        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the others are for where there is nothing to copy. It all works without a key. A key only adds a place to look."
       >
         <SourceOrderList
           value={settings.artworkOrder}

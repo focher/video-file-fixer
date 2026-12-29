@@ -105,7 +105,7 @@ button:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
 
-button:active:not(:disabled) {
+button:active:not(:disabled):not([aria-disabled='true']) {
   transform: translateY(1px);
 }
 
@@ -138,7 +138,7 @@ button.ghost {
   padding: 4px 8px;
 }
 
-button.ghost:hover:not(:disabled) {
+button.ghost:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--bg-raised);
   color: var(--text);
 }
@@ -148,7 +148,7 @@ button.ghost:hover:not(:disabled) {
   border-color: var(--border-strong);
 }
 
-.detail button.ghost:hover:not(:disabled) {
+.detail button.ghost:hover:not(:disabled):not([aria-disabled='true']) {
   border-color: var(--border-strong);
 }
 
