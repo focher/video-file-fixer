@@ -134,6 +134,60 @@ describe('inPlaceVerdict — what it refuses', () => {
     ).toBe('nothing-to-do')
   })
 
+  /*
+   * The hearing-impaired flag has no producer yet, so the plan is built by
+   * hand. That is the whole point of the test: the moment a rule starts
+   * setting the field, this gate is what stands between it and a header
+   * patch that writes a language, reports success and drops the flag on the
+   * floor. The two shapes below are the two ways that goes wrong, and only
+   * the first of them would have looked like anything was happening.
+   */
+  it('refuses a hearing-impaired flag riding along with a language change', () => {
+    const result = analyze(
+      mp4(
+        [
+          video({ index: 0, language: 'eng' }),
+          mainAudio({ index: 1, language: 'eng' }),
+          subtitle({ index: 2, codec: 'mov_text', language: 'fre', rawLanguage: 'fre' })
+        ],
+        { faststart: true }
+      )
+    )
+    // Without the refusal this plan passes the gate on its language change
+    // alone and the flag is never written, because the filter at the end
+    // keeps only languages and defaults.
+    expect(inPlaceVerdict(result).refusal).toBeUndefined()
+    result.plan.trackChanges.push({
+      streamIndex: 2,
+      kind: 'subtitle',
+      setHearingImpaired: true,
+      reason: 'test'
+    })
+    expect(inPlaceVerdict(result).refusal).toBe('changes-a-hearing-impaired-flag')
+  })
+
+  it('refuses a hearing-impaired flag on its own, and says so rather than saying there is nothing to do', () => {
+    const result = analyze(
+      mp4(
+        [
+          video({ index: 0, language: 'eng' }),
+          mainAudio({ index: 1, language: 'eng' }),
+          subtitle({ index: 2, codec: 'mov_text', language: 'fre', rawLanguage: 'fre' })
+        ],
+        { faststart: true }
+      )
+    )
+    // The plan's own language retag is swapped out so the flag is the only
+    // thing left in it; the strategy stays a remux, which is what a Task-7
+    // plan carrying this would be.
+    result.plan.trackChanges = [{ streamIndex: 2, kind: 'subtitle', setHearingImpaired: true, reason: 'test' }]
+    // The right outcome for the wrong reason is still a bug: without the
+    // refusal this falls out as `nothing-to-do`, because the filter at the
+    // end does not count the flag as a change, and the log then tells the
+    // user there was nothing to change when there was.
+    expect(inPlaceVerdict(result).refusal).toBe('changes-a-hearing-impaired-flag')
+  })
+
   it('refuses a file that only carries artwork changes', () => {
     // Artwork is a mapped track, not a metadata field.
     const result = analyze(

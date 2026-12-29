@@ -34,6 +34,7 @@ export type InPlaceRefusal =
   | 'changes-the-codec-tag'
   | 'changes-the-level'
   | 'changes-a-forced-flag'
+  | 'changes-a-hearing-impaired-flag'
   | 'changes-a-track-name'
   | 'changes-the-file-tags'
   | 'nothing-to-do'
@@ -64,6 +65,8 @@ export const REFUSAL_REASON: Record<InPlaceRefusal, string> = {
     'a track is being moved to the front of the file, and the order the tracks sit in is not something a header edit can change',
   'changes-the-codec-tag': 'the video codec tag is changing, which is left to ffmpeg',
   'changes-a-forced-flag': 'a forced-subtitle flag is changing, which makes the header longer',
+  'changes-a-hearing-impaired-flag':
+    'a hearing-impaired subtitle flag is changing, which makes the header longer in the same way the forced flag does',
   'changes-a-track-name': 'a track is being renamed, and a name is not a fixed-width field — the file has to be rewritten',
   'changes-the-file-tags': 'the file\'s own tags are being written, and text of any length cannot be slotted into the header',
   'changes-the-level': 'the H.264 level is being relabelled, which rewrites the stream itself, not just the header',
@@ -170,10 +173,25 @@ export function inPlaceVerdict(result: AnalysisResult): InPlaceVerdict {
 
   const changes = plan.trackChanges.filter((change) => !change.drop)
   if (changes.length !== plan.trackChanges.length) return { refusal: 'drops-a-track' }
-  // ffmpeg stores `forced` in MP4 by adding a box, which changes the file's
-  // length; Matroska leaves the element out when it is false, so setting it
-  // means growing the header. Neither is an edit in place.
+  /*
+   * ffmpeg stores `forced` in MP4 by adding a box, which changes the file's
+   * length; Matroska leaves the element out when it is false, so setting it
+   * means growing the header. Neither is an edit in place.
+   *
+   * `hearing_impaired` is the same flag written the same two ways —
+   * Matroska's `FlagHearingImpaired` defaults to zero and is omitted when it
+   * is false, exactly as `FlagForced` is — so it earns the same refusal
+   * rather than being quietly absent from this list. Absent is what it would
+   * otherwise be, and the failure is silent in the worst way: the filter at
+   * the end of this function keeps only language and default changes, so a
+   * plan carrying a hearing-impaired flag beside a language tag would pass
+   * every test here, have its header patched, and be reported repaired with
+   * the flag never written.
+   */
   if (changes.some((change) => change.setForced != null)) return { refusal: 'changes-a-forced-flag' }
+  if (changes.some((change) => change.setHearingImpaired != null)) {
+    return { refusal: 'changes-a-hearing-impaired-flag' }
+  }
   if (changes.some((change) => change.setTitle != null)) return { refusal: 'changes-a-track-name' }
   // Rewriting a subtitle's cues or its format replaces the track's payload,
   // which is the opposite of a fixed-width field edit.

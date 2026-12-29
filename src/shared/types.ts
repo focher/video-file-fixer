@@ -317,16 +317,9 @@ export interface TrackPlanChange {
   /**
    * Track name to write.
    *
-   * No longer only ever set by hand. A rule may have an opinion about what a
-   * track is called, and the subtitle classifier is the first that does: a
-   * kind worked out from a track's cues is worth nothing to the person
-   * watching until it is written somewhere their client will show it.
-   *
-   * It is still the expensive one of these. Unlike a language or a flag a
-   * name is not a fixed-width field, so writing one means rewriting the file
-   * rather than editing its header — which is the reason the rule that sets
-   * it ships switched off, and the reason nothing else should start setting
-   * it casually.
+   * Only ever set by hand: nothing in the rules has an opinion about what a
+   * track should be called. Unlike a language or a flag it is not a
+   * fixed-width field, so writing one means rewriting the file.
    */
   setTitle?: string
   setDefault?: boolean
@@ -339,8 +332,14 @@ export interface TrackPlanChange {
    * avoids these tracks on the flag, and a viewer who does not want captions
    * for the doorbell should not have to read track names to escape them.
    *
-   * Like the other two it is a fixed-width field in the header, so setting
-   * it costs nothing beyond the remux already being done.
+   * It is **not** a field that can be edited where it lies, whatever the
+   * word "flag" suggests. Matroska omits `FlagHearingImpaired` entirely when
+   * it is false, so setting it grows the header, and MP4 gains a box — the
+   * same shape as `setForced`, and refused for the same reason in
+   * `plex/inplace.ts`. A plan carrying this takes the full remux. Anything
+   * that comes to believe otherwise writes a file that reports success with
+   * the flag never written, which is why the belief is worth contradicting
+   * here rather than only in the module that acts on it.
    */
   setHearingImpaired?: boolean
   /** Stream is dropped from the output entirely. */
