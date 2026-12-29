@@ -400,14 +400,18 @@ git commit -m "Let both lookup orders be set from Settings"
 
 ### Task 5: The copy that stopped being true
 
-Five shipped strings claim the old order or point at deleted controls. A
-setting that contradicts the text beside it is worse than no setting.
+Eight shipped strings claim the old order or point at controls this work
+deleted. A setting that contradicts the text beside it is worse than no
+setting.
 
 **Files:**
 - Modify: `src/renderer/src/components/SettingsPanel.tsx` (the Services opening paragraph)
 - Modify: `src/shared/metadata/service.ts:261-263` (`lookUp`'s hint)
 - Modify: `README.md:275`
 - Modify: `src/renderer/src/components/MetadataDialog.tsx:793`
+- Modify: `src/renderer/src/components/BulkMetadataDialog.tsx:240-243`
+- Modify: `src/renderer/src/bridge/tauri.ts:1837-1838`
+- Modify: `src/renderer/src/App.tsx:2114`
 - Modify: `docs/superpowers/specs/2026-12-28-artwork-lookup-intent.md`
 - Test: `tests/lookup-order-ui.test.ts`
 
@@ -438,7 +442,21 @@ hint names the naming list. `README.md:275` loses the claim.
 `MetadataDialog.tsx:793` — *"Radarr and Sonarr, where they are switched on, are
 asked first and are told the file's path"* — is the fifth, found by Task 2's
 review and not in the design doc's list of four. It is the one a person reads
-while a lookup is actually happening, so it matters most of the five. The `namingOrder` doc comment was already rewritten in Task 1 — verify it reads right beside the finished behaviour rather than rewriting it again.
+while a lookup is actually happening.
+
+Three more, found by Task 4's review, all telling people to switch a service on
+using a control Task 4 deleted: `BulkMetadataDialog.tsx:240-243` and
+`bridge/tauri.ts:1837-1838` both say *"or switch on Radarr under
+Settings → Services"*, and `App.tsx:2114` says *"set up Radarr or Sonarr under
+Services"*. The failure is concrete: a person with nothing configured runs a
+bulk lookup, is sent to Services, and finds an address field, a key field and
+no switch — with no mention of the list that is now the only way in.
+
+**Line numbers have shifted.** `lookUp`'s hint is at `service.ts:240`, not
+`:261-263`: Task 4's extraction of `credentialFor` shortened the file. And the
+first test below can now only fail on `README.md` — Task 4 already corrected the
+Services paragraph, and the reviewer confirmed what it wrote is accurate, so do
+not rewrite it again. The `namingOrder` doc comment was already rewritten in Task 1 — verify it reads right beside the finished behaviour rather than rewriting it again.
 
 - [ ] **Step 4: Amend the sibling spec**
 

@@ -29,6 +29,7 @@ export default function SourceOrderList({
   value,
   registry,
   rows,
+  disabled,
   onChange
 }: {
   /** The ids asked, in the order they are asked. */
@@ -36,12 +37,15 @@ export default function SourceOrderList({
   /** Every id there is, in the order a newly ticked one is placed by. */
   registry: readonly string[]
   rows: Record<string, SourceRow>
+  /** Greyed out, as the setting it belongs to is off. */
+  disabled?: boolean
   onChange: (ids: string[]) => void
 }): React.JSX.Element {
   const asked = value.filter((id, index) => rows[id] !== undefined && value.indexOf(id) === index)
-  const notAsked = registry.filter((id) => !asked.includes(id))
+  const notAsked = registry.filter((id) => rows[id] !== undefined && !asked.includes(id))
 
   const move = (index: number, by: -1 | 1): void => {
+    if (index + by < 0 || index + by >= asked.length) return
     const next = [...asked]
     ;[next[index], next[index + by]] = [next[index + by], next[index]]
     onChange(next)
@@ -54,6 +58,7 @@ export default function SourceOrderList({
         <input
           type="checkbox"
           checked={checked}
+          disabled={disabled}
           onChange={(event) =>
             onChange(event.target.checked ? placeInOrder(asked, id, registry) : asked.filter((entry) => entry !== id))
           }
@@ -77,7 +82,8 @@ export default function SourceOrderList({
                 <button
                   className="ghost"
                   aria-label={`Move ${row.name} up`}
-                  disabled={index === 0}
+                  aria-disabled={index === 0 || disabled}
+                  disabled={disabled}
                   onClick={() => move(index, -1)}
                 >
                   ▲
@@ -85,7 +91,8 @@ export default function SourceOrderList({
                 <button
                   className="ghost"
                   aria-label={`Move ${row.name} down`}
-                  disabled={index === asked.length - 1}
+                  aria-disabled={index === asked.length - 1 || disabled}
+                  disabled={disabled}
                   onClick={() => move(index, 1)}
                 >
                   ▼

@@ -9,6 +9,7 @@
  */
 
 import type { AppSettings } from '../types.js'
+import { ARTWORK_SOURCES, type ArtworkSourceId } from '../plex/artwork-order.js'
 import { metadataProviderById } from './providers/index.js'
 import type { MetadataProvider, ServiceCredential } from './providers/types.js'
 
@@ -33,7 +34,12 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
 }
 
 export function isSetUp(id: string, settings: AppSettings): boolean {
-  if (id === 'neighbours' || id === 'apple') return true
+  // Artwork sources say what they need themselves, so a fourth cannot be
+  // forgotten here: the registry is keyed by the id union.
+  if (Object.hasOwn(ARTWORK_SOURCES, id)) {
+    const needs = ARTWORK_SOURCES[id as ArtworkSourceId].needs
+    return needs === 'nothing' || settings.tmdbCredential.trim() !== ''
+  }
   const provider = metadataProviderById(id)
   if (!provider) return false
   const credential = credentialFor(provider, settings)

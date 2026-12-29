@@ -4834,3 +4834,9 @@ body.resizing-columns * {
   margin: 8px 0 2px;
   font-size: 12px;
 }
+
+/* A move button at the end of its list stays focusable, so a keyboard user keeps their place. */
+.source-moves button[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}

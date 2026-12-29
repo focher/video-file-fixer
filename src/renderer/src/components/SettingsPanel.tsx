@@ -508,15 +508,15 @@ function ServiceFields(props: {
   example: string
   url: string
   apiKey: string
-  /** Omitted where the switch lives somewhere else. */
-  enabled?: boolean
-  /** What switching it on means. */
-  toggleLabel?: string
   onUrl: (value: string) => void
   onApiKey: (value: string) => void
-  onEnabled?: (value: boolean) => void
-}): React.JSX.Element {
+} & (
+  | { enabled?: undefined; toggleLabel?: undefined; onEnabled?: undefined }
+  /** Where the switch lives here, rather than under Metadata. */
+  | { enabled: boolean; toggleLabel: string; onEnabled: (value: boolean) => void }
+)): React.JSX.Element {
   const configured = props.url.trim() !== '' && props.apiKey.trim() !== ''
+  const onEnabled = props.onEnabled
 
   return (
     <>
@@ -537,13 +537,13 @@ function ServiceFields(props: {
           spellCheck={false}
           onChange={(event) => props.onApiKey(event.target.value)}
         />
-        {props.onEnabled ? (
+        {onEnabled ? (
           <label className={`toggle${props.enabled ? ' on' : ''}`}>
             <input
               type="checkbox"
-              checked={props.enabled ?? false}
+              checked={props.enabled}
               disabled={!configured}
-              onChange={(event) => props.onEnabled?.(event.target.checked)}
+              onChange={(event) => onEnabled(event.target.checked)}
             />
             <span className="switch" aria-hidden="true" />
             {props.toggleLabel}
@@ -639,7 +639,10 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       name: ARTWORK_SOURCES[id].name,
       hint: ARTWORK_SOURCES[id].hint,
       setUp: isSetUp(id, settings),
-      setUpAt: 'Paste a key in the field above.'
+      setUpAt:
+        ARTWORK_SOURCES[id].needs === 'tmdb-credential'
+          ? 'Paste a key in the field above.'
+          : 'It needs nothing set up.'
     }
   }
 
@@ -648,7 +651,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       <h3>Metadata</h3>
       <p className="section-hint">
         Changing what a file says about itself is done per file, from <strong>Edit metadata</strong> on any row.
-        This is only the key that lets it look a title up.
+        Here you choose who names a file and where its artwork comes from, and give it the key it needs to look a title up.
       </p>
 
       <Field
@@ -675,6 +678,19 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
           onChange={(event) => set({ tmdbCredential: event.target.value })}
         />
       </Field>
+
+      <p className="section-hint">
+        {credential === undefined
+          ? 'Either of the two will do, and Video File Fixer works out which you pasted. Without one, everything on the metadata screen still works — you just fill it in yourself.'
+          : credential.kind === 'token'
+            ? 'That is a read access token, and it is sent as a header rather than in the address. Searching sends the title you typed and nothing else about the file.'
+            : 'That is an API key, and it is sent in the address. Searching sends the title you typed and nothing else about the file.'}
+      </p>
+      <p className="section-hint">
+        Both are free, on <code>themoviedb.org</code> → your account → Settings → API, where they are listed as
+        <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
+        Video File Fixer is not endorsed by or affiliated with TMDB.
+      </p>
 
       <Field
         label="Who names a file"
@@ -717,28 +733,17 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="Where artwork comes from"
-        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the others are for where there is nothing to copy."
+        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the others are for where there is nothing to copy. It all works without a key — the themoviedb.org one only adds a place to look."
       >
         <SourceOrderList
           value={settings.artworkOrder}
           registry={ARTWORK_SOURCE_ORDER}
           rows={artworkRows}
+          disabled={!settings.artwork}
           onChange={(artworkOrder) => set({ artworkOrder })}
         />
       </Field>
 
-      <p className="section-hint">
-        {credential === undefined
-          ? 'Either of the two will do, and Video File Fixer works out which you pasted. Without one, everything on the metadata screen still works — you just fill it in yourself.'
-          : credential.kind === 'token'
-            ? 'That is a read access token, and it is sent as a header rather than in the address. Searching sends the title you typed and nothing else about the file.'
-            : 'That is an API key, and it is sent in the address. Searching sends the title you typed and nothing else about the file.'}
-      </p>
-      <p className="section-hint">
-        Both are free, on <code>themoviedb.org</code> → your account → Settings → API, where they are listed as
-        <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
-        Video File Fixer is not endorsed by or affiliated with TMDB.
-      </p>
     </section>
   )
 }

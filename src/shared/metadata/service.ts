@@ -21,7 +21,7 @@
  */
 
 import type { AppSettings } from '../types.js'
-import { credentialFor, isSetUp } from './credentials.js'
+import { isSetUp } from './credentials.js'
 import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
 import type {
   HttpReply,
@@ -54,8 +54,6 @@ export interface Answer {
 export interface Refused extends ProviderProblem {
   refusals: string[]
 }
-
-export { credentialFor }
 
 /**
  * Which services are to be asked at all.
