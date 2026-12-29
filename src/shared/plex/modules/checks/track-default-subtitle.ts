@@ -52,7 +52,9 @@ export const trackDefaultSubtitle: CheckModule = {
     // A track the classifier called junk holds nothing worth reading, and
     // "not forced and not SDH" would otherwise let it through as an ordinary
     // full track. An unclassified one stays in, which is every track until
-    // something populates the classification.
+    // something populates the classification, and so does one the file has
+    // flagged — which is what keeps the forced branch below safe, since it
+    // is the one branch here with no last resort behind it.
     const offerable = inPreferred.filter((s) => isWorthOffering(s))
 
     let defaultSubtitleIndex: number | undefined

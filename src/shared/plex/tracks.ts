@@ -173,18 +173,35 @@ export function looksSdh(stream: SubtitleStream): boolean {
  *
  * `duplicate` is here too, on a weaker argument honestly stated: a duplicate
  * is a working track and skipping it is a preference rather than a repair.
- * It costs nothing, because both callers keep a last-resort fallback that
- * ignores this predicate entirely, so the worst case is the viewer getting
- * the other copy.
+ * The cost of being wrong about one is the viewer getting the other copy.
+ * Being wrong about `junk` costs more, which is why the flags come first.
  *
- * Unlike the two above, no disposition flag is consulted and the order
- * argument does not apply. A flag says what a track is *for*; none of them
- * says whether there are any cues in it, so there is no statement from the
- * file here for a measurement to contradict. And an unclassified track is
- * worth offering, as ever: we skip what we know is junk, never what we have
- * not looked at.
+ * A track the file has flagged `forced` or `hearing_impaired` is worth
+ * offering whatever its cue count says, and this is the same precedence the
+ * two predicates above keep: the file's own deliberate statement outranks a
+ * measurement, and the measurement answers where the file said nothing. An
+ * earlier version of this comment argued that no flag speaks to how many
+ * cues a track holds, and that was wrong about the one flag it most needed
+ * to be right about. `forced` says the track carries the signs and the
+ * foreign lines, which *is* a handful of cues — a short forced track is not
+ * a damaged track, it is what a forced track looks like, and the classifier
+ * tests `JUNK_AT_MOST` before it tests forced, so without this line a real
+ * signs track of five cues would be classified `junk` and dropped from the
+ * running by the same filter expression in which `looksForced` had just
+ * honoured its flag. One predicate obeying the file while its neighbour
+ * overrules it is precisely what this release's precedence rule exists to
+ * stop.
+ *
+ * `default` is deliberately not in that list, though it is the loudest
+ * statement a file makes about a subtitle track. The callers here are the
+ * rules that decide which track should be default; letting the current flag
+ * argue for keeping itself would make the question unanswerable.
+ *
+ * And an unclassified track is worth offering, as ever: we skip what we know
+ * is junk, never what we have not looked at.
  */
 export function isWorthOffering(stream: SubtitleStream): boolean {
+  if (stream.disposition.forced || stream.disposition.hearingImpaired) return true
   if (stream.identity == null) return true
   return stream.identity !== 'junk' && stream.identity !== 'duplicate'
 }

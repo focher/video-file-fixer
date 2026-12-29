@@ -201,6 +201,37 @@ describe('resolveTracks — subtitles', () => {
     expect(resolution.defaultSubtitleIndex).toBe(2)
   })
 
+  it('keeps a flagged forced track as the default even when the count calls it junk', () => {
+    /*
+     * The forced branch has no last resort behind it, so a track dropped
+     * from it is not replaced — it is simply not chosen, and the change
+     * loop then writes `setDefault: false` onto the flag the file had. A
+     * five-cue signs track is a real signs track; the classifier calls it
+     * junk because it tests size before it tests forced, and the file's own
+     * flag is what settles the argument.
+     */
+    const file = mkv([
+      video({ language: 'eng' }),
+      audio({ index: 1, language: 'eng' }),
+      subtitle({
+        index: 2,
+        language: 'eng',
+        cueCount: 5,
+        identity: 'junk',
+        identityConfidence: 'counted',
+        disposition: flags({ forced: true, default: true })
+      }),
+      subtitle({ index: 3, language: 'eng' })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+
+    expect(resolution.defaultSubtitleIndex).toBe(2)
+    // And nothing clears the flag the file came with.
+    expect(resolution.changes).not.toContainEqual(
+      expect.objectContaining({ streamIndex: 2, setDefault: false })
+    )
+  })
+
   it('falls back to a junk track rather than leaving a foreign film with no subtitles at all', () => {
     // The deliberate limit of the exclusion. When every track in the
     // viewer's language is junk there is no good answer, and this is the
@@ -344,14 +375,45 @@ describe('isWorthOffering', () => {
     expect(isWorthOffering(subtitle({ cueCount: 3 }))).toBe(true)
   })
 
-  it('does not let a disposition flag speak for a question no flag answers', () => {
-    // Unlike the two predicates above, no flag outranks the classification
-    // here: a flag says what a track is for, and none of them says whether
-    // there are any cues in it.
+  it('offers a track the file flagged forced, however few cues the count found', () => {
+    // The precedence this release is built on, in the place it is easiest
+    // to get wrong. A signs track of five cues is classified `junk` by the
+    // count, because `JUNK_AT_MOST` is tested before forced — but a short
+    // forced track is what a forced track is, and the file has said so.
     const stream = subtitle({
       identity: 'junk',
       identityConfidence: 'counted',
-      disposition: flags({ forced: true, default: true })
+      cueCount: 5,
+      disposition: flags({ forced: true })
+    })
+    expect(isWorthOffering(stream)).toBe(true)
+  })
+
+  it('offers a track the file flagged hearing-impaired, on the same rule', () => {
+    const stream = subtitle({
+      identity: 'junk',
+      identityConfidence: 'counted',
+      cueCount: 5,
+      disposition: flags({ hearingImpaired: true })
+    })
+    expect(isWorthOffering(stream)).toBe(true)
+  })
+
+  it('turns down the same five-cue track when the file flagged nothing', () => {
+    // The other half of the pair above: it is the flag doing the work, not
+    // the cue count, and with no flag the classification still stands.
+    const stream = subtitle({ identity: 'junk', identityConfidence: 'counted', cueCount: 5 })
+    expect(isWorthOffering(stream)).toBe(false)
+  })
+
+  it('does not let the default flag argue for keeping itself', () => {
+    // `default` is the loudest thing a file says about a subtitle track and
+    // it is still not consulted, because the callers are the rules that
+    // decide which track should be default.
+    const stream = subtitle({
+      identity: 'junk',
+      identityConfidence: 'counted',
+      disposition: flags({ default: true })
     })
     expect(isWorthOffering(stream)).toBe(false)
   })
