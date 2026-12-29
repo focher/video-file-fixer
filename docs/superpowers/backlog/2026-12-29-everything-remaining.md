@@ -1,0 +1,104 @@
+# The whole remaining backlog, in the order it gets done
+
+Written 2026-12-29, when the standing instruction became *do all of it*: the
+0.8.10 loose ends, rules-and-actions releases 2, 3 and 4, and the thirty
+deferred artwork findings. This file is the map. It outlives any one session,
+and a session that has lost its place reads it before doing anything else.
+
+Each release below gets its own plan under `docs/superpowers/plans/` and its
+own execution run. **Nothing here is started without the release above it
+being shipped**, except where a line says otherwise.
+
+Version line stays **0.8.x**. A new minor is the user's call and nobody
+else's.
+
+---
+
+## Release 0.8.11 — the lookup loose ends
+
+Three things the lookup-order work left behind.
+
+1. **TheTVDB becomes a naming source.** One more entry in
+   `METADATA_PROVIDERS`, written against the published v4 documentation and
+   not against a guess. It joins `namingOrder` like any other id; a person
+   who wants it ticks it on and pastes a key. It is **not** added to
+   `artworkOrder` in this release.
+2. **A rung that cannot be used stops costing a lookup.** Today
+   `artwork-source.ts` calls `identify` when a provider rung is *reached*,
+   not when it is *usable*, so `['neighbours','tmdb']` with no key still
+   pays for a match nobody can spend. Recorded as R27 in the lookup-order
+   ledger and deferred there; it is not a regression, the old code paid it
+   unconditionally.
+3. **The by-hand pass.** There is no DOM in this test suite, so
+   `SourceOrderList`'s real rendering, its keyboard route and its "not set
+   up" notices are pinned by reading the source. One pass in the built app,
+   with findings written down.
+
+## Release 0.8.12 — subtitle tracks get identities
+
+Rules-and-actions **Part 2**, specified at
+`docs/superpowers/specs/2026-12-15-rules-and-actions-review-design.md:375`.
+The largest engine piece left. A classifier (`junk` / `duplicate` / `forced`
+/ `sdh` / `full`), a **Subtitle track names** rule that ships switched off,
+cue counts taken off the `ffprobe -show_streams` call already being made,
+and cue text extracted inside the repair's own ffmpeg invocation rather than
+in a second pass. `looksForced()` and `looksSdh()` take the classification as
+their first source of truth, which is what makes `track-order` and
+`track-default-subtitle` start working at all.
+
+Chapter tracks are not subtitle tracks and are excluded by handler type
+wherever the container is read directly.
+
+## Release 0.8.13 — artwork: the gap check and the deferred findings
+
+Two things that belong together because they touch the same files.
+
+1. **Part 3 gap check.** Most of Part 3 shipped in 0.8.9 and 0.8.10. What is
+   wanted is an audit against the spec text, not a rebuild: what the design
+   asked for, what is actually there, and a short list of the difference.
+   Anything the audit finds is fixed in this release.
+2. **The thirty deferred findings** at
+   `docs/superpowers/reviews/2026-12-21-artwork-final-review.md`. Triaged
+   first — some will have been overtaken by 0.8.9 and 0.8.10 — then fixed.
+
+## Release 0.8.14 — the restructure
+
+Rules-and-actions **Part 4**, specified at the same file, line 451. The
+largest piece and deliberately last, so Settings is reorganised around the
+final rule list rather than being done twice.
+
+The Library panel becomes the workbench: a fixed action bar, actions opening
+inline, `SubtitleDialog` deleted, per-track Translate and Resync becoming
+queued actions like everything else. *Bulk* is renamed **Actions**. Force
+lossless remux and Force transcode become options under Repair. Selection
+behaves the same in all three lists. Settings goes from twelve sections to
+seven.
+
+---
+
+## Parked, and staying parked unless asked
+
+These are not in the list above and are not started without the user saying
+so.
+
+- `place.ts` writing `Show/Season NN/` into a flat library.
+- Thai wrongly assigned `WIDE_LINE_LIMIT = 16` in the cue splitter.
+
+---
+
+## Standing constraints that bind every release here
+
+- **Primary directive.** A file this application has fixed and approved as
+  optimal must direct play on a remote Plex client. Approval never depends on
+  what this machine can do.
+- `/Volumes/MEDIA` is **read-only**. Never write to the seedbox, Movies or TV
+  Shows folders, or any file in them.
+- Never credit Claude as a contributor or committer.
+- Never reference the previous product name anywhere.
+- Releases stay on **0.8.x**. After publishing, delete every older GitHub
+  release so exactly one remains; tags are kept.
+- Signed, never notarized. Never ask for an Apple Developer account.
+- CI has no ffmpeg: a green local suite can still fail the release build.
+  Gate every ffmpeg-dependent test.
+- `src/shared/release-notes.ts` is not prettier-formatted. Add entries by
+  hand; never run prettier over it.
