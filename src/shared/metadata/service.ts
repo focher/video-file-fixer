@@ -79,11 +79,11 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
  * Which services are to be asked at all.
  *
  * Listed in the order the user set. A service is asked when it is switched
- * on *and* it has what it needs. The second half matters: a Radarr left switched on with its address cleared
- * would otherwise be asked and refuse, once per file, for nothing. `lookUp`
- * still reports the unfinished ones ("No Radarr address."), so that a file
- * nobody can name is told apart from a setting left half done, but it never
- * sends a request to them.
+ * on *and* it has what it needs. The second half matters: a Radarr left
+ * switched on with its address cleared would otherwise be asked and refuse,
+ * once per file, for nothing. `lookUp` still reports the unfinished ones ("No
+ * Radarr address."), so that a file nobody can name is told apart from a
+ * setting left half done, but it never sends a request to them.
  */
 export function askable(settings: AppSettings): string[] {
   const seen = new Set<string>()
@@ -94,7 +94,8 @@ export function askable(settings: AppSettings): string[] {
     const provider = metadataProviderById(id)
     if (!provider) continue
     const credential = credentialFor(provider, settings)
-    if (provider.needs === 'url-and-api-key' && !(credential.url && credential.apiKey)) continue
+    const needsBoth = provider.needs === 'url-and-api-key'
+    if (needsBoth && !(credential.url && credential.apiKey)) continue
     if (provider.needs === 'api-key' && !credential.apiKey) continue
     ids.push(provider.id)
   }
