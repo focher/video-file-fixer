@@ -81,7 +81,7 @@ describe('placeInOrder', () => {
 
 describe('the upgrade from the old enabled-set setting', () => {
   it('reads a saved set in the order it effectively had', () => {
-    const settings = withDefaults({ metadataProviders: ['tmdb', 'radarr'] } as Partial<AppSettings>)
+    const settings = withDefaults({ metadataProviders: ['tmdb', 'radarr'] } as never)
     expect(settings.namingOrder).toEqual(['radarr', 'tmdb'])
   })
 
@@ -89,7 +89,7 @@ describe('the upgrade from the old enabled-set setting', () => {
     const settings = withDefaults({
       namingOrder: ['tmdb', 'radarr'],
       metadataProviders: ['radarr']
-    } as Partial<AppSettings>)
+    } as never)
     expect(settings.namingOrder).toEqual(['tmdb', 'radarr'])
   })
 
@@ -100,7 +100,13 @@ describe('the upgrade from the old enabled-set setting', () => {
 })
 ```
 
-The fourth `placeInOrder` case is the one that decides the algorithm: placement is "before the first entry the registry ranks below `id`", not "re-sort the list".
+The fourth `placeInOrder` case is the one that decides the algorithm: placement
+is "before the first entry the registry ranks below `id`", not "re-sort the
+list".
+
+`as never` is the house idiom for handing `withDefaults` a key that is no
+longer on `AppSettings`; seven existing tests in `tests/settings-defaults.test.ts`
+do exactly this.
 
 - [ ] **Step 2: Run to verify it fails**
 
@@ -237,7 +243,7 @@ git commit -m "Ask the naming services in the order that was set"
 
 **Files:**
 - Modify: `src/shared/plex/artwork-source.ts:103-117` (`ArtworkProvider`), `:412-430` (`find`)
-- Modify: `src/shared/plex/artwork-providers.ts:28-82`
+- Modify: `src/shared/plex/artwork-providers.ts:28-82`, `src/shared/metadata/apple-artwork.ts:1-10`
 - Create: `src/shared/plex/artwork-order.ts`
 - Test: `tests/artwork-source.test.ts`, `tests/artwork-providers.test.ts`
 
@@ -289,7 +295,15 @@ Document the branch where it sits, saying why it is not a wart to be tidied away
 
 - [ ] **Step 6: Leave `artworkProviders()` returning both services unfiltered**
 
-It keeps returning `[appleImages(fetch), tmdbImages(settings, fetch)]`. Which are consulted, and in what order, is now the walk's business alone. Rewrite its doc comment, which currently argues for Apple being first — that argument moves to the default in `defaults.ts`.
+It keeps returning `[appleImages(fetch), tmdbImages(settings, fetch)]`. Which
+are consulted, and in what order, is now the walk's business alone. Rewrite its
+doc comment, which currently argues for Apple being first — that argument moves
+to the default in `defaults.ts`.
+
+`apple-artwork.ts:7` makes the same claim ("this source is asked first and TMDB
+is kept behind it") and gets the same treatment. The entries in
+`release-notes.ts` that say "asked first" are **left alone**: they describe what
+shipped in those releases and were true then.
 
 - [ ] **Step 7: Run the gates**
 
