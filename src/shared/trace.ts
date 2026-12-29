@@ -68,8 +68,14 @@ const startedAt = Date.now()
  * Matched on the key rather than the value, because an API key looks like any
  * other string. The report is meant to be pasted into a bug thread, and one
  * that quietly carries a Radarr key is worse than no report at all.
+ *
+ * `pin` is the one that carries a word boundary, and it needs it: TheTVDB's
+ * subscriber PIN arrives as `tvdbPin`, which ends in it, while a bare `pin`
+ * substring also sits inside ordinary words like `mapping` and would redact
+ * fields that hold nothing secret. Every other word here is long enough that
+ * an accidental match is not worth guarding against.
  */
-const SECRET = /key|token|password|secret|credential|authorization|cookie/i
+const SECRET = /key|token|password|secret|credential|authorization|cookie|pin\b/i
 
 /** What a value is worth saying, with anything secret taken out. */
 export function redact(key: string, value: unknown): string {

@@ -134,8 +134,14 @@ function imdbFrom(value: unknown): string | undefined {
  * is no US entry the first is better than nothing — a certificate in the wrong
  * system is still shown to somebody before it is written.
  *
- * The country is compared lowercased: the specification names the field and
- * gives `usa` as a value, but does not state its case.
+ * `usa` is not from the specification, and the comment used to say it was.
+ * The document records the `country` field and stops: it states neither the
+ * values nor their case. The three-character form is an inference from the
+ * search endpoint's own `country` parameter, which the document does describe
+ * as "a 3 character country code". So the comparison is lowercased, the value
+ * is a guess, and the guess fails safe — a miss falls through to the first
+ * rating rather than to nothing. What would settle it is one call to
+ * `/content/ratings`, which lists them.
  */
 function certificationFrom(value: unknown): string | undefined {
   const ratings = asArray(value)
@@ -147,7 +153,16 @@ function certificationFrom(value: unknown): string | undefined {
 
 type CreditRole = 'cast' | 'directors' | 'screenwriters' | 'producers' | 'composers'
 
-/** Which credit list a `peopleType` belongs in; anything else is dropped. */
+/**
+ * Which credit list a `peopleType` belongs in; anything else is dropped.
+ *
+ * The specification names `Actor`, `Director`, `Writer` and `Producer` and
+ * then says "and so on", so `composer` is an inference and not a quotation.
+ * Dropping an unrecognised type rather than guessing at it is what makes that
+ * safe: a wrong inference loses a credit, and can never file somebody under
+ * the wrong one. `/people/types` is the endpoint that would settle the full
+ * list.
+ */
 const CREDIT_OF: Record<string, CreditRole | undefined> = {
   actor: 'cast',
   director: 'directors',
