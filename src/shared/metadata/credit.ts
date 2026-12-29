@@ -36,3 +36,23 @@ import type { MetadataMatch } from './providers/types.js'
 export function creditsTvdb(shown: readonly (MetadataMatch | undefined)[]): boolean {
   return shown.some((match) => match?.provider === TVDB_ID)
 }
+
+/**
+ * The same attribution as one line of plain text, for a surface with no DOM.
+ *
+ * The job log is text and nothing else: it is read in the Jobs panel, copied
+ * to the clipboard and written into a report file, and an anchor cannot
+ * travel into any of the last two. So the link is written out as the address
+ * itself, which survives being pasted into a mail or saved beside a bug
+ * report — that is what "a direct link" has to mean where there is no markup
+ * to hang one on. The panel that renders the log still shows the real anchor,
+ * conditionally, in `TvdbCredit`; this is the half that travels.
+ *
+ * Kept here beside the predicate rather than in `TvdbCredit`, because the
+ * component is in the browser half of the build and this is read by the
+ * runner. The two wordings are held together by a test, since two copies of
+ * a licence term are exactly how one of them drifts.
+ */
+export const TVDB_CREDIT_LINE =
+  'Series and episode information is provided by TheTVDB.com (https://thetvdb.com). ' +
+  'Please consider adding missing information or subscribing.'

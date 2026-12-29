@@ -1846,7 +1846,15 @@ function buildApi() {
                     lookUpForRepair(probed, session, kind)
                   )
                   if (wasFound(outcome)) {
-                    lookupNote = { found: true, label: outcome.label, why: outcome.why, asked: probed.fileName }
+                    // The match travels with the note so the log can credit
+                    // the service that answered; see `LookupNote`.
+                    lookupNote = {
+                      found: true,
+                      label: outcome.label,
+                      why: outcome.why,
+                      asked: probed.fileName,
+                      match: outcome.match
+                    }
                     planEdits = { tags: outcome.tags }
                     identified = outcome.match
                     analysed = analyzeFile(probed, settings, planEdits, environment.capabilities)

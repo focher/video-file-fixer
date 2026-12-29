@@ -86,6 +86,8 @@ import { isStaleTemporary } from '../temporary.js'
 import type { BackupRecord } from '../backups.js'
 import { languageForContainer, sameLanguage } from '../languages.js'
 import { applyPatches, packLanguage, readMp4Tracks, revertPatches, type BytePatch } from './mp4-patch.js'
+import { TVDB_CREDIT_LINE, creditsTvdb } from '../metadata/credit.js'
+import type { MetadataMatch } from '../metadata/providers/types.js'
 
 export interface RunnerBinaries {
   ffmpegPath: string
@@ -108,7 +110,22 @@ export interface RunnerBinaries {
  * See `auto-metadata`.
  */
 export type LookupNote =
-  | { found: true; label: string; why: string; asked: string }
+  | {
+      found: true
+      label: string
+      why: string
+      asked: string
+      /**
+       * The answer itself, carried only so the log can say who gave it.
+       *
+       * `label` is a service's own words — for an episode it ends in that
+       * service's episode title — and this is the one path on which nobody
+       * opens a screen that could carry the credit beside it. So the match
+       * comes with the note and `creditsTvdb` reads the provider off it, the
+       * same question every other surface asks. Nothing else here reads it.
+       */
+      match?: MetadataMatch
+    }
   | { found: false; problem: string; asked: string }
 
 /**
@@ -972,7 +989,18 @@ export class RepairRunner {
      * the way it does: the name below came out of this answer, and somebody
      * reading the log a week later needs to see what was matched and on what
      * grounds before they see what it was renamed to.
+     *
+     * **And it is the one place a service's answer is shown with no screen of
+     * its own.** `label` is that service's words — for an episode it ends in
+     * its episode title — and a repair that identified itself opens no dialog
+     * for the credit to sit in. So where the answer came from TheTVDB the
+     * attribution goes into the entry itself, in text, because this log is
+     * copied to the clipboard and written into report files where markup
+     * cannot follow it. The Jobs panel carries the linked form of the same
+     * line off `Job.creditsTvdb`, which is set just below.
      */
+    const creditTvdb = lookup?.found === true && creditsTvdb([lookup.match])
+    if (creditTvdb) base.creditsTvdb = true
     if (lookup) {
       base.log.push(
         lookup.found
@@ -984,7 +1012,8 @@ export class RepairRunner {
                 `searched   ${lookup.asked}\n` +
                 `taken      ${lookup.why}\n\n` +
                 'Only an answer with nothing left to choose between is taken without being asked. ' +
-                'Anything less certain is left for Edit metadata.'
+                'Anything less certain is left for Edit metadata.' +
+                (creditTvdb ? `\n\n${TVDB_CREDIT_LINE}` : '')
             }
           : {
               at: Date.now(),

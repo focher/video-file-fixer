@@ -25,6 +25,7 @@ import type { MetadataSession } from '@shared/metadata/service.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import type { AppSettings, MediaFile } from '@shared/types.js'
 import { RepairRunner } from '@shared/plex/runner.js'
+import { buildJobReport } from '@shared/report.js'
 import { mainAudio, mp4, video } from './fixtures.js'
 import { localHost } from './node-host.js'
 
@@ -240,6 +241,59 @@ describe('the job’s account of the lookup', () => {
     const line = job.log.find((one) => one.text.startsWith('Identified as'))
     expect(line?.text).toContain('Dune (2021)')
     expect(line?.detail).toContain('the year agreed')
+  })
+
+  /*
+   * The licence term, on the one path that opens no screen.
+   *
+   * A repair that identifies its own file shows TheTVDB's answer — the
+   * series, the numbers and the episode's own title — in the first line of
+   * its log, and the person who ran it opens no dialog, no Arrivals row and
+   * no Settings page. The log is also copied to the clipboard and written
+   * into report files, which is why the attribution is in the entry's text
+   * and not only in the panel drawing it: `Job.creditsTvdb` is what the
+   * panel hangs its linked copy off.
+   */
+  it('credits TheTVDB in the log entry that shows its answer, and marks the job', () => {
+    const job = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      lookup: {
+        found: true,
+        label: 'Dark S1E3 — Past and Present',
+        why: 'the year agreed',
+        asked: RELEASE,
+        match: match({ provider: 'tvdb', kind: 'tv', id: '70523', title: 'Dark' })
+      }
+    })
+    const line = job.log.find((one) => one.text.startsWith('Identified as'))
+    expect(line?.detail).toContain('TheTVDB.com')
+    // Text, because a report file and a clipboard cannot hold an anchor: the
+    // address itself is what "a direct link" has to mean here.
+    expect(line?.detail).toContain('https://thetvdb.com')
+    expect(line?.detail).toContain('Please consider adding missing information or subscribing.')
+    expect(job.creditsTvdb).toBe(true)
+    // And the report that can be saved out of the panel carries it too.
+    expect(buildJobReport({ job, settings: settings() })).toContain('https://thetvdb.com')
+  })
+
+  /*
+   * The other half of the same question. A job that owes nothing keeps the
+   * entry it always had, so a credit appended unconditionally — which would
+   * pass the test above — fails here.
+   */
+  it('says nothing about TheTVDB when the answer came from somewhere else', () => {
+    const job = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      lookup: { found: true, label: 'Dune (2021)', why: 'the year agreed', asked: RELEASE, match: match() }
+    })
+    const line = job.log.find((one) => one.text.startsWith('Identified as'))
+    expect(line?.detail).toContain('Only an answer with nothing left to choose between')
+    expect(line?.detail).not.toContain('TheTVDB')
+    expect(job.creditsTvdb).toBeUndefined()
   })
 
   /*

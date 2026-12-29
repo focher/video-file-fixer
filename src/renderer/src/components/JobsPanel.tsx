@@ -14,6 +14,7 @@ import { formatStopwatch } from '@shared/time.js'
 import { readPref, writePref } from '../prefs.js'
 import { thisPlatform } from '../platform.js'
 import MenuButton from './MenuButton.js'
+import TvdbCredit from './TvdbCredit.js'
 
 const TONE: Record<Job['state'], string> = {
   queued: 'neutral',
@@ -977,6 +978,23 @@ export default function JobsPanel({
           )
         })}
       </div>
+
+      {/*
+        The credit, where a repair worked out for itself what the file was.
+
+        This is the one screen that shows a service's answer with no dialog
+        ever opened: the row's title and the first line of its log are
+        whatever the lookup settled, and on a TheTVDB match that includes the
+        episode's own title. The entry in the log carries the attribution as
+        text, because the log is copied and saved; this carries the link,
+        which is what the licence asks for and what text cannot hold.
+
+        Conditional on the jobs on screen rather than on the whole queue, and
+        never on the naming list: a job matched before TheTVDB was unticked
+        still shows its answer, and a job the filters are covering shows
+        nothing to credit. `visible` is exactly the rows drawn above.
+      */}
+      {visible.some((job) => job.creditsTvdb) ? <TvdbCredit className="muted" /> : null}
     </>
   )
 }

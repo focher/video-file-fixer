@@ -3,7 +3,8 @@
     "src/renderer/src/**/*",
     "src/shared/**/*",
     "tests/tauri-host.test.ts",
-    "tests/dom/**/*"
+    "tests/dom/**/*",
+    "tests/fixtures.ts"
   ],
   "compilerOptions": {
     "composite": true,

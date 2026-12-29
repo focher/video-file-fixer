@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { credentialFor, isSetUp } from '@shared/metadata/credentials.js'
 import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metadata/providers/index.js'
-import { creditsTvdb } from '@shared/metadata/credit.js'
+import { TVDB_CREDIT_LINE, creditsTvdb } from '@shared/metadata/credit.js'
 import { howToSetUpNaming } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
@@ -489,12 +489,15 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
   const bulkDialog = read('BulkMetadataDialog.tsx')
   const intake = read('IntakePanel.tsx')
   const about = read('AboutDialog.tsx')
+  const jobs = read('JobsPanel.tsx')
+  const runner = readFrom('src/shared/plex/runner.ts')
   const surfaces = {
     'SettingsPanel.tsx': panel,
     'MetadataDialog.tsx': metadataDialog,
     'BulkMetadataDialog.tsx': bulkDialog,
     'IntakePanel.tsx': intake,
-    'AboutDialog.tsx': about
+    'AboutDialog.tsx': about,
+    'JobsPanel.tsx': jobs
   }
 
   it('writes the line and its link once, and has every screen use that one', () => {
@@ -504,7 +507,10 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
     expect(credit).toContain('Please consider adding missing information or subscribing.')
     for (const [name, text] of Object.entries(surfaces)) {
       expect(text, `${name} does not use the shared credit`).toContain("from './TvdbCredit.js'")
-      if (name !== 'SettingsPanel.tsx' && name !== 'AboutDialog.tsx') {
+      // Settings has no match on it to ask about and About credits
+      // unconditionally; the queue asks the job, which recorded the answer
+      // on its way in because the lookup is long over by the time it draws.
+      if (name !== 'SettingsPanel.tsx' && name !== 'AboutDialog.tsx' && name !== 'JobsPanel.tsx') {
         expect(text, `${name} does not ask the shared question`).toContain(
           "import { creditsTvdb } from '@shared/metadata/credit.js'"
         )
@@ -538,6 +544,37 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
 
     // And unconditionally in About, which is the backstop.
     expect(about).toContain('<TvdbCredit className="muted about-note" />')
+
+    // The queue, which is the surface a repair that identified its own file
+    // never leaves: the rows and their logs are the answer, and no dialog
+    // was opened. Conditional on the rows actually drawn.
+    expect(jobs).toContain('{visible.some((job) => job.creditsTvdb) ? <TvdbCredit className="muted" /> : null}')
+    expect(runner).toContain('const creditTvdb = lookup?.found === true && creditsTvdb([lookup.match])')
+  })
+
+  /*
+   * The half of the credit that has to survive being copied.
+   *
+   * The job log is read on screen, copied to the clipboard and written into
+   * report files, and an anchor reaches none of the last two. So the entry
+   * carries the address in text while the panel carries the link, and the
+   * two wordings are held together here — two copies of a licence term being
+   * exactly how one of them drifts.
+   */
+  it('writes the same attribution in text, for the log that gets copied and saved', () => {
+    expect(TVDB_CREDIT_LINE).toContain('https://thetvdb.com')
+    for (const piece of [
+      'Series and episode information is provided by',
+      'TheTVDB.com',
+      'Please consider adding missing information or subscribing.'
+    ]) {
+      expect(TVDB_CREDIT_LINE, 'the plain line no longer says what the component says').toContain(piece)
+      expect(credit, 'the component no longer says what the plain line says').toContain(piece)
+    }
+    // Written into the entry by the runner, not assembled a second time at
+    // the point of display, so the saved report and the screen agree.
+    expect(runner).toContain('`\\n\\n${TVDB_CREDIT_LINE}`')
+    expect(jobs).not.toContain('href="https://thetvdb.com"')
   })
 
   /*
@@ -563,11 +600,17 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
     for (const [name, text] of [
       ['MetadataDialog.tsx', metadataDialog],
       ['BulkMetadataDialog.tsx', bulkDialog],
-      ['IntakePanel.tsx', intake]
+      ['IntakePanel.tsx', intake],
+      ['runner.ts', runner]
     ] as const) {
       expect(text, `${name} credits from a setting`).toContain('creditsTvdb(')
       expect(text, `${name} credits from a setting`).not.toContain('namingOrder.includes')
     }
+    // The queue reads the job, which is the same answer recorded earlier:
+    // a repair queued while TheTVDB was ticked still shows its answer after
+    // it is unticked, and the credit for that is still owed.
+    expect(jobs).toContain('job.creditsTvdb')
+    expect(jobs).not.toContain('namingOrder')
   })
 
   it('keeps the credit outside the app as well, where no condition can hide it', () => {

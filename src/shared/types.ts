@@ -1275,6 +1275,20 @@ export interface Job {
   /** Ordered record of what the repair actually did, for sharing in a report. */
   log: JobLogEntry[]
   /**
+   * Whether this job's log shows an answer that came from TheTVDB.
+   *
+   * A licence term rather than a detail. A repair that identified its own
+   * file writes that answer — the series, the numbers and the episode's own
+   * title — into the first line of its log, and that log is read on a screen
+   * where nothing else about the lookup appears: no dialog was opened and no
+   * list of matches was shown. So the Jobs panel has to be able to ask
+   * whether anything it is showing is owed the attribution, and the only
+   * thing that outlives the lookup is the job. Set by `enqueue` from
+   * `creditsTvdb` over the match the lookup settled; never from a setting,
+   * for the reason written on that predicate.
+   */
+  creditsTvdb?: boolean
+  /**
    * The analysis this job was decided from.
    *
    * Every file is probed again on its way into the queue, and that probe — not
