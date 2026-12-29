@@ -21,12 +21,15 @@ import type { IntakeItem } from '@shared/intake/types.js'
 import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { describeStage, isDismissed, isIdentified, isSettled } from '@shared/intake/types.js'
+import { metadataProviderById } from '@shared/metadata/providers/index.js'
 import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
 import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
 import { useColumns } from '../columns.js'
 import Artwork, { ArtworkRow } from './Artwork.js'
 import MenuButton from './MenuButton.js'
 import SortHeader from './SortHeader.js'
+import TvdbCredit from './TvdbCredit.js'
+import { creditsTvdb } from '@shared/metadata/credit.js'
 import { shiftHeld } from '../shift.js'
 import {
   CheckIcon,
@@ -65,6 +68,21 @@ function describeChoice(match: MetadataMatch): string {
     return `${match.title} — S${match.season}E${match.episode}`
   }
   return match.year ? `${match.title} (${match.year})` : match.title
+}
+
+/**
+ * What to call the service that answered, on screen.
+ *
+ * The registry's own `name`, because the alternative is what this used to
+ * print: the raw id, so a row identified by TheTVDB read "from tvdb" and one
+ * from the database read "from tmdb". Both are internal strings, neither is
+ * what the service calls itself, and for one of the two the name is owed
+ * under a licence. The id is kept as the fallback so an answer carried over
+ * from a build that knew a provider this one does not still says where it
+ * came from.
+ */
+function providerName(id: string): string {
+  return metadataProviderById(id)?.name ?? id
 }
 
 /** A converted file sitting somewhere other than where it came from. */
@@ -608,7 +626,7 @@ export default function IntakePanel({
                               describeChoice(item.match)
                             )}
                             {item.match.episodeTitle ? ` — ${item.match.episodeTitle}` : ''}
-                            <span className="muted"> · from {item.match.provider}</span>
+                            <span className="muted"> · from {providerName(item.match.provider)}</span>
                           </dd>
                         </>
                       ) : null}
@@ -657,6 +675,14 @@ export default function IntakePanel({
               </div>
             )
           })}
+          {/*
+            The pane that shows TheTVDB's answers without anybody opening a
+            dialog: a row carries the series, the year or SxxEyy and the
+            episode's own title, all of it from their API. Once per pane
+            rather than once per row, because the same line under forty rows
+            is a banner and the first thing somebody asks to have removed.
+          */}
+          {creditsTvdb(items.map((item) => item.match)) ? <TvdbCredit className="muted" /> : null}
         </div>
       )}
     </>

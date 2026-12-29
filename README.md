@@ -234,10 +234,10 @@ old one occupied, so setting one rewrites the file either way. The plan says so
 before you agree to it.
 
 **Looking a title up.** Settings → Metadata takes a credential for
-[themoviedb.org](https://www.themoviedb.org), and the search box on the
-metadata screen fills the tags in from a result. If you run Radarr or Sonarr,
-you can have them asked too, and choose the order — see **Your own services**
-below.
+[themoviedb.org](https://www.themoviedb.org) and a key for
+[TheTVDB](https://thetvdb.com), and the search box on the metadata screen
+fills the tags in from a result. If you run Radarr or Sonarr, you can have
+them asked too, and choose the order — see **Your own services** below.
 
 TMDB hands out two and does not make it obvious that either will do: an **API
 Key**, which is 32 characters and travels in the address, and an **API Read
@@ -260,6 +260,22 @@ talk to this app and to nothing else, and widening that to reach an outside host
 would widen it for everything else the page could ever be made to do; a command
 with the host written into it cannot be pointed anywhere else. Video File Fixer is not
 endorsed by or affiliated with TMDB.
+
+**TheTVDB** is the other key that field takes, and it is worth having for one
+thing the database beside it is weakest at: the name, the air date and the
+summary of a numbered episode, which is exactly what a guessed episode title
+gets wrong and what nobody notices until the file is in Plex. A key is
+registered at [thetvdb.com](https://thetvdb.com), free under a revenue
+threshold and yours rather than one shipped inside this program, for the same
+reason as the TMDB one. A user-supported key also has a subscriber PIN, which
+has its own field; leave it empty if yours does not, because an empty PIN and
+a blank one are different things to their sign-in. The key is traded for a
+token that is held in memory for as long as the app runs and is never written
+to disk.
+
+Metadata provided by [TheTVDB.com](https://thetvdb.com). Please consider
+adding missing information or subscribing. Video File Fixer is not endorsed by
+or affiliated with TheTVDB.
 
 ### Your own services
 

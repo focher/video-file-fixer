@@ -34,6 +34,8 @@ import { tagsFor } from '@shared/metadata/tags.js'
 import { isProblem, type MetadataMatch, type MetadataProvider } from '@shared/metadata/providers/types.js'
 import { TrashIcon, UndoIcon } from './icons.js'
 import Artwork, { ArtworkRow } from './Artwork.js'
+import TvdbCredit from './TvdbCredit.js'
+import { creditsTvdb } from '@shared/metadata/credit.js'
 import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 import {
   ARTWORK_REFUSED,
@@ -542,6 +544,20 @@ export default function MetadataDialog({
     setLookup({ state: 'idle' })
   }
 
+  /*
+   * Whether this dialog is showing anything TheTVDB answered.
+   *
+   * Two surfaces, one flag: the list of matches, and the tag fields that a
+   * taken match filled in — `identified` is the match `take` kept whole, and
+   * the title, summary, air date, genres and cast in the fields beside it
+   * came out of that service's own records. The licence is owed for both.
+   *
+   * Read off the matches and not off the naming list, because the two move
+   * independently: unticking TheTVDB stops the next lookup and changes
+   * nothing about the answer already on the screen.
+   */
+  const creditTvdb = creditsTvdb([identified, ...(lookup.state === 'found' ? lookup.matches : [])])
+
   return (
     <div className="overlay" onMouseDown={onClose}>
       <div
@@ -790,9 +806,10 @@ export default function MetadataDialog({
             </p>
             <p className="block-note">
               {canAsk
-                ? 'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org is sent the title you searched for and nothing else about the file.'
+                ? 'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'
                 : `Nothing is set up to look this up. ${howToSetUpNaming(settings, 'either')}`}
             </p>
+            {creditTvdb ? <TvdbCredit /> : null}
           </section>
 
           <section className="metadata-tracks">

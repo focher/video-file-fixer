@@ -25,6 +25,8 @@ import type { TmdbKind } from '@shared/tmdb.js'
 import { anythingAskable, howToSetUpNaming, metadataSession } from '@shared/metadata/service.js'
 import { isProblem, type MetadataMatch } from '@shared/metadata/providers/types.js'
 import Artwork from './Artwork.js'
+import TvdbCredit from './TvdbCredit.js'
+import { creditsTvdb } from '@shared/metadata/credit.js'
 import type { Artwork as ArtworkBytes } from '@shared/plex/itunes-atoms.js'
 
 /**
@@ -369,6 +371,16 @@ export default function BulkMetadataDialog({
 
   const taken = takenCount(proposals)
   const answered = proposals.filter((row) => row.found)
+  /*
+   * Whether any row on this screen is showing a TheTVDB answer.
+   *
+   * The alternatives go in as well as the chosen one: the dropdown puts
+   * every one of them on screen by title and year, so a row whose first
+   * answer came from somewhere else still displays TheTVDB's. Read off the
+   * rows rather than off the naming list, for the reason given on the
+   * component — the rows outlive a change to the setting.
+   */
+  const creditTvdb = creditsTvdb(proposals.flatMap((row) => [row.found?.match, ...row.alternatives]))
   const allTaken = answered.length > 0 && answered.every((row) => row.take)
   const working = phase.state === 'searching' || phase.state === 'applying'
 
@@ -398,13 +410,25 @@ export default function BulkMetadataDialog({
             <option value="movie">All films</option>
             <option value="tv">All episodes</option>
           </select>
+          {/*
+            Who is asked is the naming list and nothing else, so this says so
+            rather than naming three services in an order.
+
+            It used to read "Sonarr … Radarr … then themoviedb.org", which
+            described the ladder that was shipped before the order became a
+            setting; since then it has been a sentence about somebody else's
+            configuration, and a fourth source joining the list made it a
+            wrong one. What is still this dialog's own to say is the shape of
+            the question each kind of file is asked with, which is the half
+            that survives.
+          */}
           <span className="block-note">
             {kind === 'tv'
-              ? 'Sonarr, where it knows the file; otherwise by series, season and number — never by the episode’s title.'
+              ? 'Every service ticked in the naming list that answers about episodes, in the order set under Settings → Metadata. Sonarr knows the file by where it is; the rest are asked by series, season and number — never by the episode’s title.'
               : kind === 'movie'
-                ? 'Radarr, where it knows the file; otherwise by title and year.'
-                : 'Sonarr for anything named like an episode, Radarr for the rest — where either knows the file. ' +
-                  'Then themoviedb.org, by what the name says.'}
+                ? 'Every service ticked in the naming list that answers about films, in the order set under Settings → Metadata. Radarr knows the file by where it is; the rest are asked by title and year.'
+                : 'Every service ticked in the naming list, in the order set under Settings → Metadata, asked about each file as its name reads. ' +
+                  'Radarr and Sonarr know a file by where it is; the rest are asked by what the name says.'}
           </span>
           <span className="spacer" />
           {phase.state === 'reviewing' && answered.length > 0 ? (
@@ -445,6 +469,7 @@ export default function BulkMetadataDialog({
                 onLookUp={() => void lookUpAgain(row)}
               />
             ))}
+            {creditTvdb ? <TvdbCredit /> : null}
           </div>
         ) : null}
 

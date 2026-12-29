@@ -144,6 +144,27 @@ quoted URL it stopped at the quote and reported a GPL build as LGPL. A line
 truncated a little earlier would have been reported as shippable, which is
 precisely the mistake this is here to catch.
 
+## TheTVDB
+
+Video File Fixer can be given a key for [TheTVDB](https://thetvdb.com)'s v4 API
+and asked to name television files with it. No TheTVDB code is bundled or
+linked; what is used is the service, under the terms at
+<https://thetvdb.com/api-information>, with a key the person running this
+registers for themselves.
+
+Those terms require that **attribution with a direct link to TheTVDB.com be
+displayed to end users viewing metadata from the API**. They permit a command
+line product or a development library to show it on an about or readme page
+instead — a concession written for those two, and therefore not one a program
+with a window may take. So this file is a backstop and not the attribution:
+the app shows it on every screen that displays a TheTVDB answer, and in its
+About dialog unconditionally. `src/renderer/src/components/TvdbCredit.tsx` is
+the one place it is written, and removing it from a screen is a licence
+change rather than a tidy-up.
+
+Metadata provided by [TheTVDB.com](https://thetvdb.com). Please consider
+adding missing information or subscribing.
+
 ## Tauri
 
 The application is built with [Tauri](https://github.com/tauri-apps/tauri)

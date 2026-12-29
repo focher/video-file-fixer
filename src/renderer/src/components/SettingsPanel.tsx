@@ -24,6 +24,7 @@ import { savedOrder } from '@shared/metadata/order.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
 import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
+import TvdbCredit from './TvdbCredit.js'
 import WhisperBuild from './WhisperBuild.js'
 import WhisperModels from './WhisperModels.js'
 import {
@@ -740,25 +741,15 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       {/*
         * The attribution, which is a licence term and not decoration.
         *
-        * TheTVDB's terms say that attribution with a direct link to
-        * TheTVDB.com must be displayed to end users viewing metadata from
-        * their API. They allow a command line product or a development
-        * library to put it on an about or readme page instead; this is
-        * neither, so the readme is not where this belongs. It is shown for
-        * as long as TheTVDB is in the list of who names a file — the one
-        * condition under which this app ever asks them anything — and
-        * removing it would mean shipping the source without the licence it
-        * is used under. See `docs/reference/thetvdb-v4-api.md`.
+        * Written in `TvdbCredit` and shown here as well as on every screen
+        * that displays a TheTVDB answer — see the note on that component for
+        * why a desktop program does not get the about-page concession. This
+        * screen is the one place the condition is a setting rather than the
+        * provider a match came from, because no metadata is shown here at
+        * all: there is no match to ask. It is the screen somebody pastes the
+        * key on, so the credit belongs beside the field.
         */}
-      {namesFiles.includes(TVDB_ID) ? (
-        <p className="section-hint">
-          Series and episode information is provided by{' '}
-          <a href="https://thetvdb.com" target="_blank" rel="noreferrer">
-            TheTVDB.com
-          </a>
-          . Please consider adding missing information or subscribing.
-        </p>
-      ) : null}
+      {namesFiles.includes(TVDB_ID) ? <TvdbCredit className="section-hint" /> : null}
 
       <Field
         label="Who names a file"

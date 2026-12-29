@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AboutInfo, EnvironmentInfo } from '@shared/types.js'
 import { PRODUCT_NAME, RELEASES_URL, aboutRows, buildAboutText, versionLine } from '@shared/about.js'
+import TvdbCredit from './TvdbCredit.js'
 
 export default function AboutDialog({
   about,
@@ -87,6 +88,18 @@ export default function AboutDialog({
           domain; all are shipped as separate executables and run as subprocesses — see NOTICE.md
           in the repository.
         </p>
+
+        {/*
+          Unconditional here, unlike everywhere else it appears.
+
+          Every other site shows it because a TheTVDB answer is on the screen,
+          which is what the licence asks for; this one is the backstop that no
+          code path can reason its way out of. Somebody who has never ticked
+          TheTVDB sees a credit for a service they are not using, which costs
+          a line — against a release that could otherwise ship the source with
+          its attribution behind a condition that happened to be false.
+        */}
+        <TvdbCredit className="muted about-note" />
 
         <div className="about-actions">
           <a href={RELEASES_URL} target="_blank" rel="noreferrer">

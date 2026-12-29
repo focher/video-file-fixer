@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { isSetUp } from '@shared/metadata/credentials.js'
-import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js'
+import { credentialFor, isSetUp } from '@shared/metadata/credentials.js'
+import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metadata/providers/index.js'
+import { creditsTvdb } from '@shared/metadata/credit.js'
 import { howToSetUpNaming } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
@@ -88,12 +89,18 @@ describe('the TheTVDB fields', () => {
   it('gives the key and the PIN a field each, written like the key field above them', () => {
     expect(metadataSection).toContain('label="TheTVDB API key"')
     expect(metadataSection).toContain('label="TheTVDB subscriber PIN"')
-    // A secret in each, typed into the house pattern for one: masked, and
-    // with nothing offering to remember or correct it.
+    // "Like the key field above them" is the claim, so the field above them
+    // is what the two are compared against rather than a list written out
+    // here: a house pattern asserted as three literals is a house pattern
+    // that drifts the day somebody changes the original.
+    const house = metadataSection.slice(
+      metadataSection.indexOf('label="themoviedb.org"'),
+      metadataSection.indexOf('label="TheTVDB API key"')
+    )
+    const attributes = ['type="password"', 'autoComplete="off"', 'spellCheck={false}']
+    for (const attribute of attributes) expect(house, 'the field being copied').toContain(attribute)
     for (const field of [key, pin]) {
-      expect(field).toContain('type="password"')
-      expect(field).toContain('autoComplete="off"')
-      expect(field).toContain('spellCheck={false}')
+      for (const attribute of attributes) expect(field).toContain(attribute)
     }
     expect(key).toContain('value={settings.tvdbApiKey}')
     expect(key).toContain('onChange={(event) => set({ tvdbApiKey: event.target.value })}')
@@ -110,33 +117,57 @@ describe('the TheTVDB fields', () => {
   })
 
   /*
-   * The attribution, which is a licence term.
+   * The attribution's one condition on this screen.
    *
-   * TheTVDB require attribution with a direct link to TheTVDB.com displayed
-   * to end users viewing metadata from their API, and the concession that
-   * lets a command line product or a development library put it on a readme
-   * page does not reach a desktop application. Shipping TheTVDB as a source
-   * without this on screen is shipping it outside its licence, so this test
-   * is a release gate and not a copy check.
+   * Settings is the only place the credit hangs off a setting rather than
+   * off the provider a match came from, and the only place that is right:
+   * no TheTVDB metadata is shown here at all, so there is no match to ask.
+   * The licence-critical sites are asserted in their own block below.
    */
-  it('displays the attribution and a real link to TheTVDB.com whenever TheTVDB names files', () => {
-    const attribution = metadataSection.slice(
-      metadataSection.indexOf('{namesFiles.includes(TVDB_ID)'),
-      metadataSection.indexOf('label="Who names a file"')
-    )
-    expect(attribution).toContain('Series and episode information is provided by')
-    expect(attribution).toContain('<a href="https://thetvdb.com" target="_blank" rel="noreferrer">')
-    expect(attribution).toContain('TheTVDB.com')
-    // Conditional on the saved naming order holding TheTVDB, and on nothing
-    // else: the attribution is owed for as long as the app will ask them.
-    expect(metadataSection).toContain('{namesFiles.includes(TVDB_ID) ? (')
-    expect(attribution).toContain(') : null}')
+  it('wires the credit into the Metadata section, conditional on TheTVDB naming files', () => {
+    expect(metadataSection).toContain('{namesFiles.includes(TVDB_ID) ? <TvdbCredit className="section-hint" /> : null}')
     // Read through the guard both order walks use, so a hand-edited setting
     // cannot take the section down and the attribution with it.
     expect(metadataSection).toContain('const namesFiles = savedOrder(settings.namingOrder)')
     expect(panel).toContain("import { savedOrder } from '@shared/metadata/order.js'")
+    expect(panel).toContain("import TvdbCredit from './TvdbCredit.js'")
     // And the id compared against is the provider's own, not a loose string.
     expect(METADATA_PROVIDERS.map((provider) => provider.id)).toContain(TVDB_ID)
+  })
+
+  /*
+   * The guard that would have caught this release's own bug.
+   *
+   * TheTVDB sat in the registry for two commits with `tvdbApiKey` and
+   * `tvdbPin` in the settings and no input anywhere, so it could be ticked,
+   * would never be set up, and its row's own remedy pointed at a field that
+   * did not exist. Nothing failed. This needs no DOM: `credentialFor` maps a
+   * provider to the settings field it reads, so a probe whose every secret
+   * holds its own field name makes the credential name the field, and the
+   * panel either mentions that field or it does not.
+   */
+  it('gives every provider that needs a key somewhere on this screen to type it', () => {
+    const probe = {
+      ...DEFAULT_SETTINGS,
+      tmdbCredential: 'tmdbCredential',
+      tvdbApiKey: 'tvdbApiKey',
+      tvdbPin: 'tvdbPin'
+    }
+    const needKeys = METADATA_PROVIDERS.filter((provider) => provider.needs === 'api-key')
+    expect(needKeys.length, 'the premise: somebody needs a key').toBeGreaterThan(1)
+    for (const provider of needKeys) {
+      // `credentialFor` does `.trim() || undefined`, so a field name survives
+      // as itself and a provider its switch has never heard of comes back
+      // empty — which is the other half of the bug, and fails here too.
+      const field = credentialFor(provider, probe).apiKey
+      expect(field, `${provider.name} is handed no key by credentialFor`).toBeDefined()
+      expect(metadataSection, `${provider.name} has no field under Metadata`).toContain(
+        `value={settings.${field}}`
+      )
+      expect(metadataSection, `${provider.name}'s field writes nothing back`).toContain(
+        `set({ ${field}: event.target.value })`
+      )
+    }
   })
 
   it('derives a naming row\u2019s remedy from what the provider needs, not from its id', () => {
@@ -423,5 +454,225 @@ describe('what the hints tell each state to do', () => {
   it('does not fall over on an order saved as something that is not a list', () => {
     expect(() => howToSetUpNaming(where({ namingOrder: 7 as never }), 'either')).not.toThrow()
     expect(howToSetUpNaming(where({ namingOrder: 7 as never }), 'either')).toContain(TICK)
+  })
+})
+
+
+/* ------------------------------------------------------------------ *
+ * The attribution, which is a licence term
+ * ------------------------------------------------------------------ */
+
+/*
+ * This block is a release gate, not a copy check.
+ *
+ * TheTVDB's terms require attribution with a direct link to TheTVDB.com
+ * displayed to end users viewing metadata from their API, and reserve the
+ * about-or-readme concession for command line products and development
+ * libraries — a concession written for those two, and so not one a program
+ * with a window may take. The first version of this shipped the credit on
+ * Settings alone, which is the one screen in the product that never displays
+ * a byte of TheTVDB metadata; the four that do had none.
+ *
+ * The surfaces, each with what it puts on screen:
+ *
+ *   - the metadata dialog's match list      title, year, summary
+ *   - its tag fields, after a match is taken  episode title, air date, cast
+ *   - the bulk dialog's rows and dropdown   title, year
+ *   - Arrivals                              title, SxxEyy, episode title
+ *
+ * and the About dialog, NOTICE and the README as a backstop no code path can
+ * reason its way out of.
+ */
+describe('crediting TheTVDB wherever its answers are shown', () => {
+  const credit = read('TvdbCredit.tsx')
+  const metadataDialog = read('MetadataDialog.tsx')
+  const bulkDialog = read('BulkMetadataDialog.tsx')
+  const intake = read('IntakePanel.tsx')
+  const about = read('AboutDialog.tsx')
+  const surfaces = {
+    'SettingsPanel.tsx': panel,
+    'MetadataDialog.tsx': metadataDialog,
+    'BulkMetadataDialog.tsx': bulkDialog,
+    'IntakePanel.tsx': intake,
+    'AboutDialog.tsx': about
+  }
+
+  it('writes the line and its link once, and has every screen use that one', () => {
+    expect(credit).toContain('Series and episode information is provided by')
+    expect(credit).toContain('<a href="https://thetvdb.com" target="_blank" rel="noreferrer">')
+    expect(credit).toContain('TheTVDB.com')
+    expect(credit).toContain('Please consider adding missing information or subscribing.')
+    for (const [name, text] of Object.entries(surfaces)) {
+      expect(text, `${name} does not use the shared credit`).toContain("from './TvdbCredit.js'")
+      if (name !== 'SettingsPanel.tsx' && name !== 'AboutDialog.tsx') {
+        expect(text, `${name} does not ask the shared question`).toContain(
+          "import { creditsTvdb } from '@shared/metadata/credit.js'"
+        )
+      }
+      // One component rather than five copies, because five copies are how
+      // four of them come to be deleted by somebody tidying up.
+      expect(text, `${name} writes its own link instead`).not.toContain('href="https://thetvdb.com"')
+    }
+  })
+
+  it('wires the credit into each of the four screens that display a TheTVDB answer', () => {
+    // The match list and the tag fields a taken match filled in, together:
+    // `identified` is the match `take` kept whole, and the summary, air date
+    // and cast in the fields beside it came out of the same records.
+    expect(metadataDialog).toContain(
+      "const creditTvdb = creditsTvdb([identified, ...(lookup.state === 'found' ? lookup.matches : [])])"
+    )
+    expect(metadataDialog).toContain('{creditTvdb ? <TvdbCredit /> : null}')
+
+    // The alternatives as well as the chosen answer: the dropdown puts every
+    // one of them on screen by title and year.
+    expect(bulkDialog).toContain(
+      'const creditTvdb = creditsTvdb(proposals.flatMap((row) => [row.found?.match, ...row.alternatives]))'
+    )
+    expect(bulkDialog).toContain('{creditTvdb ? <TvdbCredit /> : null}')
+
+    // The surface that shows TheTVDB's answers with no dialog opened at all.
+    expect(intake).toContain(
+      '{creditsTvdb(items.map((item) => item.match)) ? <TvdbCredit className="muted" /> : null}'
+    )
+
+    // And unconditionally in About, which is the backstop.
+    expect(about).toContain('<TvdbCredit className="muted about-note" />')
+  })
+
+  /*
+   * The condition is the data, never the setting.
+   *
+   * Keying it off `namingOrder` would mean unticking TheTVDB removes the
+   * credit while an Arrivals row matched last night still shows the series,
+   * the numbers and the episode's own title it answered with. The question
+   * the screen has to ask is "did this come from TheTVDB", and the setting
+   * cannot answer it.
+   */
+  it('decides by where the answer came from, not by what is ticked', () => {
+    const tvdbMatch = { provider: TVDB_ID, id: '1', kind: 'tv', title: 'Severance', pathMatch: false } as const
+    expect(creditsTvdb([tvdbMatch])).toBe(true)
+    expect(creditsTvdb([{ ...tvdbMatch, provider: 'tmdb' }])).toBe(false)
+    expect(creditsTvdb([{ ...tvdbMatch, provider: 'tmdb' }, tvdbMatch])).toBe(true)
+    // A screen with nothing on it, and one holding a gap, both answer no
+    // rather than throwing: every caller hands over its matches as it holds
+    // them, and two of the three hold optionals.
+    expect(creditsTvdb([])).toBe(false)
+    expect(creditsTvdb([undefined])).toBe(false)
+    // And no screen that shows metadata reaches for the setting instead.
+    for (const [name, text] of [
+      ['MetadataDialog.tsx', metadataDialog],
+      ['BulkMetadataDialog.tsx', bulkDialog],
+      ['IntakePanel.tsx', intake]
+    ] as const) {
+      expect(text, `${name} credits from a setting`).toContain('creditsTvdb(')
+      expect(text, `${name} credits from a setting`).not.toContain('namingOrder.includes')
+    }
+  })
+
+  it('keeps the credit outside the app as well, where no condition can hide it', () => {
+    const notice = readFrom('NOTICE.md')
+    const readme = readFrom('README.md')
+    for (const [name, text] of [['NOTICE.md', notice], ['README.md', readme]] as const) {
+      expect(text, `${name} does not credit TheTVDB`).toContain('[TheTVDB.com](https://thetvdb.com)')
+      expect(text, `${name} does not credit TheTVDB`).toContain('Please consider adding missing information')
+    }
+    // NOTICE says why it is not itself the attribution, so that nobody reads
+    // it as the about-page concession being taken.
+    expect(notice).toContain('attribution with a direct link to TheTVDB.com be displayed to end users')
+    expect(notice).toContain('src/renderer/src/components/TvdbCredit.tsx')
+    // And the README tells somebody where the key comes from.
+    expect(readme).toContain('[TheTVDB](https://thetvdb.com)')
+  })
+
+  /*
+   * Whether the link actually opens anything, settled without a running build.
+   *
+   * A bare anchor is both the house pattern and the documented front door of
+   * `tauri-plugin-opener`: its `init()` builds with `open_js_links_on_click`
+   * left true, which injects a click handler that catches an `<a>` with
+   * `target="_blank"` and an http(s) href, cancels the navigation and
+   * invokes `open_url`. That is why the capability grants
+   * `opener:allow-open-url` with nothing in the renderer calling it by hand,
+   * and it is why "a direct link" is a direct link rather than a dead one.
+   */
+  it('opens the link in a browser, through the plugin that handles exactly this shape', () => {
+    const lib = readFrom('src-tauri/src/lib.rs')
+    const capability = readFrom('src-tauri/capabilities/default.json')
+    expect(credit).toContain('target="_blank"')
+    expect(credit).toContain('href="https://thetvdb.com"')
+    expect(lib).toContain('tauri_plugin_opener::init()')
+    // The one call that would switch the handler off and strand every
+    // outbound link in the app, this one included.
+    expect(lib).not.toContain('open_js_links_on_click(false)')
+    expect(capability).toContain('opener:allow-open-url')
+  })
+})
+
+/*
+ * Arrivals credited whoever answered by the raw lowercase id — "from tvdb",
+ * "from tmdb". An internal string is not what a service calls itself, and
+ * for one of them the name is owed under a licence.
+ */
+describe('what Arrivals calls the service that answered', () => {
+  const intake = read('IntakePanel.tsx')
+
+  it('names the service rather than printing its id', () => {
+    expect(intake).toContain('· from {providerName(item.match.provider)}')
+    expect(intake).toContain('return metadataProviderById(id)?.name ?? id')
+    expect(intake).not.toContain('· from {item.match.provider}')
+  })
+
+  it('has a name to show for every provider, and none of them is the id', () => {
+    // The helper proves nothing on its own: what makes the row readable is
+    // that each registered id resolves to a name, and that the name is not
+    // simply the id again.
+    for (const provider of METADATA_PROVIDERS) {
+      expect(metadataProviderById(provider.id)?.name).toBe(provider.name)
+      expect(provider.name).not.toBe(provider.id)
+      expect(provider.name.length).toBeGreaterThan(3)
+    }
+    expect(metadataProviderById(TVDB_ID)?.name).toBe('TheTVDB')
+  })
+})
+
+/*
+ * Two paragraphs that enumerate who is asked and what is sent. Each clause
+ * stayed true as a fourth source joined the list; the paragraphs did not.
+ */
+describe('what the screens say about who is asked and what leaves', () => {
+  const metadataDialog = read('MetadataDialog.tsx')
+  const bulkDialog = read('BulkMetadataDialog.tsx')
+
+  it('names every service the searched title is sent to', () => {
+    // This is the app's disclosure of what leaves the machine and to whom,
+    // and it is the paragraph a privacy-minded person reads. Naming only
+    // themoviedb.org let somebody conclude TMDB was the only third party
+    // receiving their search terms, which stopped being true.
+    expect(metadataDialog).toContain(
+      'themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'
+    )
+    expect(metadataDialog).toContain('are told the file’s path')
+  })
+
+  it('describes the bulk ask order as the setting it is, rather than naming a ladder', () => {
+    // The old sentence described the ladder shipped before the order became
+    // a setting, so it had been a sentence about somebody else's
+    // configuration for a release already; a fourth source made it wrong as
+    // well as stale. What is still this dialog's own to say is the shape of
+    // the question each kind of file is asked with.
+    expect(bulkDialog).toContain(
+      'Every service ticked in the naming list that answers about episodes, in the order set under Settings → Metadata.'
+    )
+    expect(bulkDialog).toContain(
+      'Every service ticked in the naming list that answers about films, in the order set under Settings → Metadata.'
+    )
+    expect(bulkDialog).toContain(
+      'Every service ticked in the naming list, in the order set under Settings → Metadata, asked about each file as its name reads.'
+    )
+    // The half that survived, because the dialog does decide it.
+    expect(bulkDialog).toContain('never by the episode’s title')
+    expect(bulkDialog).toContain('asked by title and year')
+    expect(bulkDialog).not.toContain('Then themoviedb.org, by what the name says.')
   })
 })
