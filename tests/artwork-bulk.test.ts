@@ -687,6 +687,65 @@ describe('giving a whole selection its artwork', () => {
     expect(who.asked()).toEqual(['1917 (2019).m4v'])
   }, 240_000)
 
+  /*
+   * The order is the owner's, and this run is where it was being ignored.
+   *
+   * The run used to walk the ladder twice — once with the match withheld,
+   * which could only reach the neighbours, then a lookup, then again with
+   * the match in hand. The first phase *was* the neighbour rung by
+   * construction, so somebody with a folder of bad stills who dragged
+   * "Files next door" below "Apple TV" got the neighbour's still anyway,
+   * and a report saying so two clicks from the setting that said
+   * otherwise. Switching the neighbours off worked; demoting them did not.
+   *
+   * Both halves in one test, over the same folder, because the claim is a
+   * difference between two orders and nothing else differs.
+   */
+  it.skipIf(!enabled)('takes the picture from whichever source the order puts first', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    await film(join(season, 'The Show - S01E02.m4v'))
+    const wanting = (): Promise<MediaFile> => probe(join(season, 'The Show - S01E02.m4v'))
+
+    // As shipped: the neighbour answers and nobody is looked up or asked.
+    const shipped = kit(settings(), localHost(), true)
+    const first = identifier(() => NINETEEN_SEVENTEEN)
+    const before = await artworkForSelection(shipped.deps, [await wanting()], { identify: first.identify })
+    expect(before.rows.map((row) => row.from)).toEqual(['the other files in Season 1'])
+    expect(first.asked(), 'the economy: a neighbour that answers costs no lookup').toEqual([])
+    expect(shipped.asked()).toEqual([])
+    shipped.store.drop(before.rows[0].artworkPath!)
+
+    // Demoted: Apple goes first, and it is asked even though the very same
+    // neighbour is still sitting there with a picture in it.
+    const demoted = kit(settings({ artworkOrder: ['apple', 'neighbours', 'tmdb'] }), localHost(), true)
+    const second = identifier(() => NINETEEN_SEVENTEEN)
+    const after = await artworkForSelection(demoted.deps, [await wanting()], { identify: second.identify })
+    expect(after.rows.map((row) => row.outcome)).toEqual(['given'])
+    expect(after.rows.map((row) => row.from)).toEqual(['tv.apple.com'])
+    expect(second.asked()).toEqual(['The Show - S01E02.m4v'])
+    expect(demoted.asked()).toContain(`${APPLE}/search?${PARAMS}&searchTerm=1917`)
+  }, 240_000)
+
+  /*
+   * And the other way the two phases cost something: the lookup fired
+   * whenever phase one came up empty, with nothing asking whether the order
+   * still held a rung that could spend the answer. Somebody who unticks
+   * both services to get folder matching and nothing else paid one full
+   * naming lookup, one at a time, for every file whose folder had no
+   * readable neighbour — which for distinct films is all of them.
+   */
+  it('looks nobody up when the order has no service left in it', async () => {
+    const films = await Promise.all(['A (2001)', 'B (2002)', 'C (2003)'].map((name) => lone(name)))
+    const { deps, asked } = kit(settings({ artworkOrder: ['neighbours'] }), localHost(), true)
+    const who = identifier(() => NINETEEN_SEVENTEEN)
+    const report = await artworkForSelection(deps, films, { identify: who.identify })
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['nothing-found', 'nothing-found', 'nothing-found'])
+    expect(who.asked(), 'three round trips for an answer with nowhere to go').toEqual([])
+    expect(asked()).toEqual([])
+  })
+
   it('stops when asked, between lookups', async () => {
     const files = await Promise.all(['A (2001)', 'B (2002)', 'C (2003)', 'D (2004)'].map((name) => lone(name)))
     const { deps } = kit(settings(), localHost(), true)

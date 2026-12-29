@@ -36,6 +36,7 @@
 
 import type { RepairHost } from '../host.js'
 import { pickImage, type ImageCandidate } from '../metadata/artwork.js'
+import { savedOrder } from '../metadata/order.js'
 import { sameTitle } from '../metadata/titles.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import { guessEpisode } from '../tmdb.js'
@@ -67,7 +68,40 @@ export interface ArtworkRequest {
    * did, because a folder-wide guess is still better than nothing.
    */
   show?: string
+  /**
+   * Which film or episode this is, where the caller already knows.
+   *
+   * Every rung that asks a service asks it *about a particular title*, so a
+   * request with neither this nor `identify` reaches those rungs and skips
+   * them. A caller that has just looked the file up — Arrivals, and a repair
+   * that ran its own lookup — hands the answer over here and nothing is
+   * asked twice.
+   */
   match?: MetadataMatch
+  /**
+   * How to find out, for a caller that does not already know.
+   *
+   * The alternative to this — the caller walking the ladder itself, once
+   * without a match and once with — was how the Library's bulk run worked,
+   * and it silently hard-coded the shipped order: phase one could only ever
+   * be the neighbour rung, so demoting the neighbours below Apple was
+   * ignored. The order lives in one place, so obtaining a match has to live
+   * behind it rather than in front of it.
+   *
+   * Called **at most once per request**, lazily, the first time the walk
+   * reaches a rung that needs a match and has none — so a walk that stops at
+   * the neighbours never looks anybody up, and an order with no service rung
+   * left in it never looks anybody up at all. An answer of `undefined`, or a
+   * throw, is remembered as "nobody knows": every later rung that needs a
+   * match is skipped rather than asking again.
+   *
+   * It must answer **only when it is confident**. A wrong poster written
+   * into somebody's film is worse than no poster, which is the line
+   * `lookUpForRepair` already draws.
+   *
+   * Ignored when `match` is set; that answer is already in hand.
+   */
+  identify?: () => Promise<MetadataMatch | undefined>
   /**
    * One file the scan must not read, by its full path.
    *
@@ -412,12 +446,37 @@ export function artworkFinder(deps: ArtworkDeps): {
   return {
     async find(request) {
       if (!settings.artwork) return undefined
+      /*
+       * Who this file is, worked out at most once and only if asked for.
+       *
+       * The flag rather than a null check on `found`, because "nobody could
+       * say" is an answer and has to stop the second rung asking again: a
+       * run over four hundred files whose order holds two services would
+       * otherwise pay two lookups each for the ones nobody can name.
+       *
+       * Nothing it does is worth failing a repair over, so a throw is the
+       * same answer as `undefined` — the same policy every other rung is
+       * held to.
+       */
+      let known = request.match
+      let identified = known !== undefined
+      async function whoThisIs(): Promise<MetadataMatch | undefined> {
+        if (identified) return known
+        identified = true
+        if (!request.identify) return undefined
+        try {
+          known = await request.identify()
+        } catch {
+          known = undefined
+        }
+        return known
+      }
+
       // A source named twice is asked once; the first place it holds counts.
       const walked = new Set<string>()
       // Settings are read off disk with no shape check; an order that is not a
       // list is an empty one, not a reason for `find` to reject.
-      const order: unknown = settings.artworkOrder
-      for (const id of Array.isArray(order) ? (order as string[]) : []) {
+      for (const id of savedOrder(settings.artworkOrder)) {
         if (walked.has(id)) continue
         walked.add(id)
         /*
@@ -450,8 +509,15 @@ export function artworkFinder(deps: ArtworkDeps): {
         // An id nothing answers to — hand-edited settings, a source a later
         // build removed — is skipped, not an error and not the end of the walk.
         const provider = deps.providers.find((one) => one.id === id)
-        if (!provider || !request.match) continue
-        const found = await fromProvider(provider, request.match, settings.artworkShape)
+        if (!provider) continue
+        /*
+         * Only here, which is the whole economy of it: the question "who is
+         * this?" is a round trip to a service, and it is asked when a rung
+         * that needs the answer is actually reached and never before.
+         */
+        const match = await whoThisIs()
+        if (!match) continue
+        const found = await fromProvider(provider, match, settings.artworkShape)
         if (found) return found
       }
       return undefined

@@ -31,3 +31,22 @@ export function placeInOrder(list: readonly string[], id: string, registry: read
   if (next === -1) return [...list, id]
   return [...list.slice(0, next), id, ...list.slice(next)]
 }
+
+/**
+ * A saved order, read as the list of ids it is meant to be.
+ *
+ * Settings come off disk as JSON and are merged over the defaults without a
+ * shape check, so either list can be anything a hand edit or a newer build
+ * left behind. Both of them read it through here rather than each guarding
+ * itself: two lists from one design should not have two policies about a
+ * value that is not a list.
+ *
+ * Anything that is not an array is an empty order — the same outcome as a
+ * list nobody put anything in, which both walks already handle and neither
+ * treats as an error. Entries that are not strings are not ids and are
+ * dropped, so a `7` in the middle cannot reach a `find` or a `filter` that
+ * expects one.
+ */
+export function savedOrder(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []
+}

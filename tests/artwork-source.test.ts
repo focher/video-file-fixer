@@ -817,3 +817,166 @@ describe('the order the ladder is walked in', () => {
     expect(appleAsks).toBe(0)
   })
 })
+
+/* ------------------------------------------------------------------ *
+ * Who this file is, asked for by the ladder rather than before it
+ * ------------------------------------------------------------------ */
+
+/*
+ * The rungs that ask a service need a title, and working one out is a round
+ * trip of its own. A caller that already knows hands over `match`; a caller
+ * that does not hands over `identify` and the ladder decides whether the
+ * question is worth asking at all.
+ *
+ * That decision has to be the ladder's, because it is the order's. The
+ * Library's bulk run used to make it in its own control flow — walk once
+ * with no match, look up, walk again — which could only ever put the
+ * neighbours first, whatever the order said, and spent a lookup per file on
+ * orders with no service left in them. Both are the same bug: order known
+ * in two places.
+ */
+describe('finding out who this file is', () => {
+  const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'Andor', tmdbId: 83867, pathMatch: false }
+  const apples = JPEG(5)
+  let lookups: number
+  let appleAsks: number
+  let tmdbAsks: number
+
+  /**
+   * A lookup, counting how often it was made to run.
+   *
+   * No default: `identifier(undefined)` has to mean "nobody could say",
+   * which a default parameter would quietly turn back into an answer.
+   */
+  function identifier(answer: MetadataMatch | undefined) {
+    lookups = 0
+    return async (): Promise<MetadataMatch | undefined> => {
+      lookups++
+      return answer
+    }
+  }
+
+  function apple(): ArtworkProvider {
+    return {
+      id: 'apple',
+      name: 'tv.apple.com',
+      ask: async () => {
+        appleAsks++
+        return [{ url: 'https://apple.example/p.jpg', aspectRatio: 0.667 }]
+      },
+      get: async () => apples
+    }
+  }
+  /** A service that is reached and has nothing, so the walk carries on past it. */
+  function emptyTmdb(): ArtworkProvider {
+    return {
+      id: 'tmdb',
+      name: 'themoviedb.org',
+      ask: async () => {
+        tmdbAsks++
+        return []
+      },
+      get: async () => undefined
+    }
+  }
+  const walk = (order: string[]) => make([apple(), emptyTmdb()], order)
+
+  beforeEach(() => {
+    lookups = 0
+    appleAsks = 0
+    tmdbAsks = 0
+    put(`${SHOW}/Season 01/Andor - S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+  })
+
+  it('does not look anybody up when the neighbours answer first, as shipped', async () => {
+    expect(settings.artworkOrder).toEqual(['neighbours', 'apple', 'tmdb'])
+    const found = await walk([...settings.artworkOrder]).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier(match)
+    })
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+    // The economy of the bulk run, counted rather than assumed.
+    expect(lookups).toBe(0)
+    expect(appleAsks + tmdbAsks).toBe(0)
+  })
+
+  it('looks the file up when a service is put ahead of the neighbours', async () => {
+    const found = await walk(['apple', 'neighbours', 'tmdb']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier(match)
+    })
+    // Demotion honoured: Apple answered and the folder was never read.
+    expect(found?.from).toBe('tv.apple.com')
+    expect(found?.artwork.bytes).toEqual(apples)
+    expect(listed).toEqual([])
+    expect(lookups).toBe(1)
+  })
+
+  it('looks the file up once however many services the order holds', async () => {
+    // TMDB first and empty, then Apple: two rungs that each need a title.
+    const found = await walk(['tmdb', 'apple']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier(match)
+    })
+    expect(tmdbAsks).toBe(1)
+    expect(appleAsks).toBe(1)
+    expect(found?.from).toBe('tv.apple.com')
+    expect(lookups).toBe(1)
+  })
+
+  it('asks nobody at all when no rung left in the order needs a title', async () => {
+    // Somebody who wants folder matching and nothing else: both services
+    // unticked. Every file whose folder cannot answer used to cost a full
+    // naming lookup here, for a walk that had nowhere to spend the answer.
+    files.clear()
+    const found = await walk(['neighbours']).find({
+      ...episodeRequest({ season: 2 }),
+      identify: identifier(match)
+    })
+    expect(found).toBeUndefined()
+    expect(lookups).toBe(0)
+  })
+
+  it('does not ask again after nobody could say who this is', async () => {
+    const found = await walk(['apple', 'tmdb']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier(undefined)
+    })
+    expect(found).toBeUndefined()
+    expect(lookups).toBe(1)
+    expect(appleAsks + tmdbAsks).toBe(0)
+  })
+
+  it('treats a lookup that throws as nobody knowing, and carries on', async () => {
+    const found = await make([apple()], ['apple', 'neighbours']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: async () => {
+        lookups++
+        throw new Error('the service went away')
+      }
+    })
+    // Apple was skipped for want of a title; the folder below it still answered.
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+    expect(lookups).toBe(1)
+    expect(appleAsks).toBe(0)
+  })
+
+  it('never looks anybody up when the match is already in hand', async () => {
+    const found = await walk(['apple']).find({
+      ...episodeRequest({ season: 1, match }),
+      identify: identifier(match)
+    })
+    expect(found?.from).toBe('tv.apple.com')
+    expect(lookups).toBe(0)
+  })
+
+  it('still asks nobody with the artwork switch off', async () => {
+    settings = { ...settings, artwork: false }
+    const found = await walk(['apple']).find({
+      ...episodeRequest({ season: 1 }),
+      identify: identifier(match)
+    })
+    expect(found).toBeUndefined()
+    expect(lookups).toBe(0)
+  })
+})

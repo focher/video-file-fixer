@@ -6,11 +6,11 @@
  * Repair. The ladder is `artworkFinder`'s and is not restated here — what is
  * here is the three things the Library has to decide for itself:
  *
- *   * **Where the ladder starts.** At the file's own parent folder, which for
- *     an episode under `Show/Season 02/` the finder walks up from on its own.
- *     Not at the watch folder's series root: that is empty for everybody who
- *     has never switched Arrivals on, and rooting there would leave the
- *     neighbour rung permanently dead for them.
+ *   * **Which folder the neighbour rung reads.** The file's own parent
+ *     folder, which for an episode under `Show/Season 02/` the finder walks
+ *     up from on its own. Not the watch folder's series root: that is empty
+ *     for everybody who has never switched Arrivals on, and rooting there
+ *     would leave that rung permanently dead for them.
  *   * **Whether to look at all.** Not with the setting off, not for a file on
  *     its way to Matroska, and not for a file that already carries a picture
  *     — unless somebody ticked the box that says to replace it.
@@ -157,8 +157,18 @@ export interface LibraryArtworkRequest {
   mode: RepairMode
   /** What the plan was built with, for the season number and for `replaceArtwork`. */
   edits?: MetadataEdit
-  /** What the batch lookup settled on, when it ran. The database rung needs it. */
+  /** What the batch lookup settled on, when it ran. The service rungs need it. */
   match?: MetadataMatch
+  /**
+   * How to find out, for a caller that has not looked the file up.
+   *
+   * Handed straight to the ladder, which calls it at most once and only if
+   * a rung that needs a match is actually reached. The run over a selection
+   * is the one caller that has this rather than a `match`: it would rather
+   * not pay for a lookup, and whether it has to is the order's business and
+   * not its own. See `ArtworkRequest.identify`.
+   */
+  identify?: () => Promise<MetadataMatch | undefined>
 }
 
 /** A picture waiting on disk for the repair that will be queued with it. */
@@ -259,6 +269,7 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
            */
           show: tags.show || guessEpisode(file.fileName)?.show,
           match: request.match,
+          identify: request.identify,
           /*
            * Only when replacing. The file sits in the folder the scan walks,
            * so without this it would find its own picture and write it back,
@@ -404,16 +415,20 @@ export async function artworkForSelection(
     /** Asked before each file. True stops the run where it stands. */
     stopped?: () => boolean
     /**
-     * Who this file is, asked only of the files their neighbours could not
-     * answer for.
+     * Who this file is, asked only when the ladder needs to know.
      *
-     * Without it the run reaches the first rung of the ladder and no
-     * further: every rung above the neighbours asks a service *about a
-     * particular title*, and a file nobody has identified has no title to
-     * ask about. For a selection of distinct films that is the whole
-     * feature — `sameFilm` matches only another edition of the same film,
-     * so distinct films have no neighbours at all — and for a series whose
-     * first episode has no picture yet it is the whole folder.
+     * Without it the run can only ever answer from the files next door:
+     * every other rung asks a service *about a particular title*, and a
+     * file nobody has identified has no title to ask about. For a selection
+     * of distinct films that is the whole feature — `sameFilm` matches only
+     * another edition of the same film, so distinct films have no
+     * neighbours at all — and for a series whose first episode has no
+     * picture yet it is the whole folder.
+     *
+     * Handed to the ladder rather than called here, so that *when* it is
+     * worth asking follows `artworkOrder` and not this function's control
+     * flow. It is called at most once per file, lazily, and a run whose
+     * order has no service rung left in it never calls it at all.
      *
      * It must hand back a match **only when it is confident**. An uncertain
      * answer is `undefined` and the file stays `nothing-found`, because a
@@ -499,25 +514,36 @@ async function oneFileInTheRun(
      * the metadata screen is, and a file sitting in Report only is not a
      * reason to drop it on the floor. See `applyMetadata`.
      */
-    const staged = await picker.stage({ file, targetContainer: 'mp4', mode: 'safe-remux' })
-    if (staged) return { ...where, outcome: 'given', from: staged.from, artworkPath: staged.path }
-
     /*
-     * The neighbours had nothing. So: who is this?
+     * One walk of the ladder, with the lookup *inside* it.
      *
-     * Only now, and only for the files that got this far, which is what
-     * keeps the run affordable — a season where one episode already has a
-     * picture costs no lookups at all. The ladder is then asked a second
-     * time with the answer in hand; its folder scan is cached under the
-     * same key, so the second ask reads no folder and goes straight to the
-     * services that needed a title.
+     * This used to be two: the ladder first with no match, which could only
+     * answer from the neighbours, then a lookup, then the ladder again with
+     * the answer. That worked exactly as long as the neighbours were first
+     * by construction. Once the order became a setting it was a second
+     * opinion about order living in this function, and it won: whatever
+     * `artworkOrder` said, the folder was read first and the services came
+     * after. Somebody who demoted the neighbours below Apple got the
+     * neighbour's picture anyway, with the report saying so two clicks from
+     * the setting that said otherwise.
+     *
+     * So the ladder is handed the *means* to identify rather than the
+     * answer, and decides for itself whether the question is worth asking.
+     * The economy that split bought is kept and made conditional on the
+     * same setting: under the shipped order a season where one episode has
+     * a picture still costs no lookups at all, because the walk returns at
+     * the neighbour rung and never reaches one that needs a title. Put a
+     * service first and it costs one, which is what asking for a service
+     * first means.
      */
-    if (!identify) return { ...where, outcome: 'nothing-found' }
-    const match = await identify(file).catch(() => undefined)
-    if (!match) return { ...where, outcome: 'nothing-found' }
-    const named = await picker.stage({ file, targetContainer: 'mp4', mode: 'safe-remux', match })
-    if (!named) return { ...where, outcome: 'nothing-found' }
-    return { ...where, outcome: 'given', from: named.from, artworkPath: named.path }
+    const staged = await picker.stage({
+      file,
+      targetContainer: 'mp4',
+      mode: 'safe-remux',
+      identify: identify ? () => identify(file) : undefined
+    })
+    if (!staged) return { ...where, outcome: 'nothing-found' }
+    return { ...where, outcome: 'given', from: staged.from, artworkPath: staged.path }
   } catch (error) {
     return { ...where, outcome: 'could-not-look', problem: error instanceof Error ? error.message : String(error) }
   }
