@@ -3,12 +3,20 @@
  *
  * These are used by the main process (analysis + job execution), the preload
  * bridge and the renderer. Keep this file dependency-free so the pure analysis
- * code in `src/shared/plex` stays unit-testable outside Electron: the one
- * import below is a type and nothing else, erased at compile time, from a
- * module that is itself nothing but types.
+ * code in `src/shared/plex` stays unit-testable outside Electron: both imports
+ * below are types and nothing else, erased at compile time, so neither puts a
+ * module behind this one at run time.
+ *
+ * The second of them points back into `src/shared/plex`, which looks like a
+ * loop and is not one. What a subtitle track is for is defined beside the
+ * classifier that works it out, because a kind nobody can produce and a
+ * producer of kinds nobody declared are the two halves of the same defect;
+ * only the name of the type travels here, to be hung on the stream the
+ * classifier describes.
  */
 
 import type { MetadataMatch } from './metadata/providers/types.js'
+import type { SubtitleKindConfidence, SubtitleTrackKind } from './plex/subtitle-kind.js'
 
 /* ------------------------------------------------------------------ *
  * Probe results (normalised ffprobe output)
@@ -116,6 +124,23 @@ export interface SubtitleStream extends BaseStream {
    * and "the container did not say" is not the same as "there are no cues".
    */
   cueCount?: number
+  /**
+   * What the track is for, once something has worked it out. Optional because
+   * "not classified" is a real state and not a gap to be filled: an image
+   * track seen only by the cheap pass, a Matroska file that reported no cue
+   * count, a container the probe could not read, or a track whose size says
+   * only that it is large — which is true of a full track and an SDH track
+   * alike. The field is named `identity` rather than `kind` because `kind` is
+   * already this union's discriminant and says `'subtitle'`.
+   */
+  identity?: SubtitleTrackKind
+  /**
+   * Whether that classification was reached from the cue count alone or from
+   * the cue text. The two are different claims, and a rule that drops a track
+   * has to be able to tell them apart: a count alone may never cost somebody
+   * a track. Always present when `identity` is, and absent when it is not.
+   */
+  identityConfidence?: SubtitleKindConfidence
 }
 
 export interface OtherStream extends BaseStream {
