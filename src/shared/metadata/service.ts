@@ -21,7 +21,7 @@
  */
 
 import type { AppSettings } from '../types.js'
-import { isSetUp } from './credentials.js'
+import { credentialFor, isSetUp } from './credentials.js'
 import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
 import type {
   HttpReply,

@@ -220,6 +220,15 @@ describe('saying where artwork comes from', () => {
     expect(hint()).not.toMatch(/needs the key/)
   })
 
+  it('tells a keyless user the artwork list works for them anyway', () => {
+    const at = settings.indexOf('label="Where artwork comes from"')
+    expect(at, 'expected the artwork list field').toBeGreaterThan(-1)
+    const from = settings.indexOf('hint="', at)
+    const text = settings.slice(from, settings.indexOf('"\n', from + 6))
+    expect(text).toContain('It all works without a key; one only adds a place to look.')
+    expect(text).not.toMatch(/needs the key/)
+  })
+
   it('does not say the ladder asks one service, in the comment above setIdentified', () => {
     const at = metadata.indexOf('setIdentified(full)')
     const comment = metadata.slice(metadata.lastIndexOf('/*', at), at)
