@@ -288,7 +288,11 @@ Against saved replies, as every provider test here is. Cover:
 1. The login body **omits `pin` entirely** when the PIN is blank, and
    includes it when it is not. Assert on the parsed body object's keys, not
    on a substring — `'pin'` appears inside `apikey` values by chance.
-2. A 401 from search returns a refusal with `needsLogin: true`.
+2. A 401 from search returns a refusal with `tokenRejected: true`, and
+   with `needsLogin` **not** set. (This line said `needsLogin` when the
+   plan was first written, which contradicted the table above it and the
+   doc comments in `http.ts`. The table is right; this was the stale half
+   of an amendment and the implementer was correct to refuse it.)
 3. `readSearch` takes the id from `tvdb_id`, not from the prefixed `id`.
 4. A search result whose `type` is not `series` is dropped.
 5. `imdbId` is found in `remote_ids` by `sourceName`.
