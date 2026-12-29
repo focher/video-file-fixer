@@ -684,6 +684,18 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * genres, the network, the certificate, the studios and the series' own
      * summary all describe the show or the film rather than an instalment of
      * it, and there is no numbering in any of them to miscount.
+     *
+     * The people are the exception, and are deliberately not guarded. Cast,
+     * directors, producers, writers and composers come through `...filled`
+     * from the same episode call and are addressed by the same numbers, so
+     * a mis-ordered series can hand over the wrong instalment's guest stars.
+     * They are taken anyway, for two reasons: fetching them is the entire
+     * purpose of this function, and the guard above means it only runs at
+     * all when the identifying service returned no cast of its own — so the
+     * choice here is between a possibly-imperfect cast list and none. For a
+     * summary or a title, none was the better answer; for the people it is
+     * not. A regular cast is the same in every episode regardless, and it is
+     * only the guest list that can be wrong.
      */
     const episodeAddressed: Pick<MetadataMatch, 'overview' | 'episodeTitle' | 'date'> = isEpisodeMatch(match)
       ? { overview: match.overview, episodeTitle: match.episodeTitle, date: match.date }
