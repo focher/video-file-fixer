@@ -101,6 +101,13 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * `track-default-subtitle` and `track-forced-subtitle` — have never once
  * fired.
  *
+ * Nothing writes `identity` yet. The classifier in `plex/subtitle-kind.ts`
+ * has no caller, so every track reaching these functions today is undecided
+ * and every one of them takes the same path it took before this release.
+ * That is why adding the middle question changed no behaviour and moved no
+ * test, and it is worth knowing before reading the rest of this as a
+ * description of what the app currently does.
+ *
  * The flag going first reverses what this release's own design asked for,
  * and the reason is what a classification actually is. It is a measurement,
  * and its thresholds are a couple of numbers taken off a couple of files and
@@ -145,6 +152,41 @@ export function looksSdh(stream: SubtitleStream): boolean {
   if (stream.identity != null) return stream.identity === 'sdh'
   const title = stream.title ?? ''
   return SDH_TITLE_PATTERNS.some((pattern) => pattern.test(title))
+}
+
+/**
+ * Whether a track is worth putting in front of anybody.
+ *
+ * The two predicates above are each one question, and their callers ask them
+ * in pairs: "not forced and not SDH" is read as "an ordinary full track, fit
+ * to come up on its own". That reading has a hole in it, and the
+ * classification is what opens it. A track classified `junk` answers no to
+ * both — it is not forced and it is not SDH — so without this it lands in
+ * the bucket of tracks fit to be chosen, and a five-cue track can be made
+ * somebody's default subtitle or moved to the front of their file. Worse on
+ * the narrow population this release was careful about: a junk track titled
+ * `Forced` is excluded today by the title pattern, and the classification
+ * short-circuits that title, so it would be the arrival of the classifier
+ * that made the track selectable. Hence a third question, asked where the
+ * other two live rather than bolted onto each caller's filter chain, because
+ * there are two callers today and the next one would not know to ask.
+ *
+ * `duplicate` is here too, on a weaker argument honestly stated: a duplicate
+ * is a working track and skipping it is a preference rather than a repair.
+ * It costs nothing, because both callers keep a last-resort fallback that
+ * ignores this predicate entirely, so the worst case is the viewer getting
+ * the other copy.
+ *
+ * Unlike the two above, no disposition flag is consulted and the order
+ * argument does not apply. A flag says what a track is *for*; none of them
+ * says whether there are any cues in it, so there is no statement from the
+ * file here for a measurement to contradict. And an unclassified track is
+ * worth offering, as ever: we skip what we know is junk, never what we have
+ * not looked at.
+ */
+export function isWorthOffering(stream: SubtitleStream): boolean {
+  if (stream.identity == null) return true
+  return stream.identity !== 'junk' && stream.identity !== 'duplicate'
 }
 
 /**

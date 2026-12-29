@@ -232,6 +232,39 @@ describe('the subtitle track that comes up is the one written first', () => {
     expect(result.plan.firstTracks?.subtitleStreamIndex).toBeUndefined()
   })
 
+  it('does not move a junk track to the front, but still moves an unclassified one', () => {
+    /*
+     * Both files are the same shape: a foreign track first, an English one
+     * second, and the English one is what should lead. The difference is
+     * that in the first the classifier has said the English track holds
+     * five cues or fewer. It is neither forced nor SDH, so without the
+     * third predicate it reads as the ordinary readable track and a
+     * three-cue track is moved to the front of somebody's film.
+     */
+    const junk = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, language: 'eng' }),
+        subtitle({ index: 2, language: 'fre' }),
+        subtitle({ index: 3, language: 'eng', identity: 'junk', identityConfidence: 'counted' })
+      ]),
+      KEEP_MKV
+    )
+    expect(junk.plan.firstTracks?.subtitleStreamIndex).toBeUndefined()
+    expect(has(junk, 'subtitle-order-first-wrong')).toBe(false)
+
+    const unclassified = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, language: 'eng' }),
+        subtitle({ index: 2, language: 'fre' }),
+        subtitle({ index: 3, language: 'eng' })
+      ]),
+      KEEP_MKV
+    )
+    expect(unclassified.plan.firstTracks?.subtitleStreamIndex).toBe(3)
+  })
+
   it('puts the track that comes up on its own first, when one does', () => {
     const result = analyzeFile(
       mkv([

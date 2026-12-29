@@ -23,7 +23,7 @@
 import type { CheckModule, ScanSignals } from '../framework.js'
 import { UNDEFINED_LANGUAGE, isUndefinedLanguage, languageName, normalizeLanguage } from '../../../languages.js'
 import { isImageSubtitle } from '../../rules.js'
-import { isCommentaryTrack, looksForced, looksSdh } from '../../tracks.js'
+import { isCommentaryTrack, isWorthOffering, looksForced, looksSdh } from '../../tracks.js'
 import { effectiveLanguage } from './track-language.js'
 import type { AudioStream, Finding, SubtitleStream } from '../../../types.js'
 
@@ -139,8 +139,12 @@ export const trackOrder: CheckModule = {
       // The one chosen to come up on its own, if any was. Otherwise the best
       // readable track in the language the viewer asked for: an ordinary track
       // ahead of a hearing-impaired one, and a forced track last of the three,
-      // since it holds only the signs.
-      const readable = subtitleTracks.filter((s) => !isImageSubtitle(s.codec) && languageOf(s) === preferred)
+      // since it holds only the signs. A track the classifier called junk is
+      // not readable in the sense meant here — it answers no to both of the
+      // other two predicates and would otherwise be the ordinary track.
+      const readable = subtitleTracks.filter(
+        (s) => !isImageSubtitle(s.codec) && languageOf(s) === preferred && isWorthOffering(s)
+      )
       const wanted =
         subtitleTracks.find((s) => s.index === state.defaultSubtitleIndex) ??
         readable.find((s) => !looksForced(s) && !looksSdh(s)) ??

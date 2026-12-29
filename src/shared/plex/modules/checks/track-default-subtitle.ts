@@ -5,7 +5,7 @@
 import type { CheckModule } from '../framework.js'
 import { languageName, normalizeLanguage } from '../../../languages.js'
 import { isImageSubtitle } from '../../rules.js'
-import { looksForced, looksSdh } from '../../tracks.js'
+import { isWorthOffering, looksForced, looksSdh } from '../../tracks.js'
 import { effectiveLanguage } from './track-language.js'
 import type { Finding, SubtitleStream, TrackPlanChange } from '../../../types.js'
 
@@ -49,6 +49,11 @@ export const trackDefaultSubtitle: CheckModule = {
     // direct play into a full video transcode.
     const usable = subtitles.filter((s) => !isImageSubtitle(s.codec))
     const inPreferred = usable.filter((s) => normalizeLanguage(languageOf(s)) === preferredSubLanguage)
+    // A track the classifier called junk holds nothing worth reading, and
+    // "not forced and not SDH" would otherwise let it through as an ordinary
+    // full track. An unclassified one stays in, which is every track until
+    // something populates the classification.
+    const offerable = inPreferred.filter((s) => isWorthOffering(s))
 
     let defaultSubtitleIndex: number | undefined
 
@@ -56,14 +61,18 @@ export const trackDefaultSubtitle: CheckModule = {
       // Audio is already in the viewer's language — only forced/signs subtitles
       // belong on screen, and only if the user asked for them.
       if (settings.preferForcedSubtitles) {
-        const forced = inPreferred.filter((s) => looksForced(s))
+        const forced = offerable.filter((s) => looksForced(s))
         if (forced.length > 0) defaultSubtitleIndex = forced[0].index
       }
     } else if (settings.defaultSubtitleWhenForeignAudio) {
       // Audio is in another language — a full subtitle track should come up.
-      const full = inPreferred.filter((s) => !looksForced(s) && !looksSdh(s))
-      const fallback = inPreferred.filter((s) => !looksForced(s))
-      const pick = full[0] ?? fallback[0] ?? inPreferred[0]
+      const full = offerable.filter((s) => !looksForced(s) && !looksSdh(s))
+      const fallback = offerable.filter((s) => !looksForced(s))
+      // `inPreferred[0]` stays the last resort rather than `offerable[0]`:
+      // when every track in the language is junk there is no good answer,
+      // and today's answer — bring up the first one — is no worse than
+      // leaving a foreign film with no subtitles at all.
+      const pick = full[0] ?? fallback[0] ?? offerable[0] ?? inPreferred[0]
       if (pick) defaultSubtitleIndex = pick.index
     }
 

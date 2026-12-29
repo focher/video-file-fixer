@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { defaultAudioStream, looksForced, looksSdh, resolvePrimaryLanguage } from '@shared/plex/tracks.js'
+import {
+  defaultAudioStream,
+  isWorthOffering,
+  looksForced,
+  looksSdh,
+  resolvePrimaryLanguage
+} from '@shared/plex/tracks.js'
 import { resolveTracks } from '@shared/plex/modules/track-resolution.js'
 import { audio, flags, mainAudio, mkv, subtitle, video } from './fixtures.js'
 
@@ -168,6 +174,47 @@ describe('resolveTracks — subtitles', () => {
     expect(resolution.defaultSubtitleIndex).toBe(3)
   })
 
+  it('does not make a junk track the default when a real one is there to pick', () => {
+    // Five cues or fewer, so the classifier says it holds nothing worth
+    // reading. It is neither forced nor SDH, which is exactly how it would
+    // otherwise pass for the ordinary full track and be chosen.
+    const file = mkv([
+      video({ language: 'jpn' }),
+      audio({ index: 1, language: 'jpn' }),
+      subtitle({ index: 2, language: 'eng', identity: 'junk', identityConfidence: 'counted' }),
+      subtitle({ index: 3, language: 'eng' })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+    expect(resolution.defaultSubtitleIndex).toBe(3)
+  })
+
+  it('still defaults an unclassified track, which is every track until something classifies one', () => {
+    const file = mkv([
+      video({ language: 'jpn' }),
+      audio({ index: 1, language: 'jpn' }),
+      subtitle({ index: 2, language: 'eng', cueCount: 4 }),
+      subtitle({ index: 3, language: 'eng' })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+    // A small cue count is not a classification; nothing has placed this
+    // track, so it keeps the position it had.
+    expect(resolution.defaultSubtitleIndex).toBe(2)
+  })
+
+  it('falls back to a junk track rather than leaving a foreign film with no subtitles at all', () => {
+    // The deliberate limit of the exclusion. When every track in the
+    // viewer's language is junk there is no good answer, and this is the
+    // answer the app gave before the classifier existed — a wrongly
+    // classified track must not be the reason somebody gets nothing.
+    const file = mkv([
+      video({ language: 'jpn' }),
+      audio({ index: 1, language: 'jpn' }),
+      subtitle({ index: 2, language: 'eng', identity: 'junk', identityConfidence: 'counted' })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+    expect(resolution.defaultSubtitleIndex).toBe(2)
+  })
+
   it('sets the forced flag on a track whose title says it is forced', () => {
     const file = mkv([
       video({ language: 'eng' }),
@@ -269,5 +316,43 @@ describe('looksForced and looksSdh — the flag, then the classification, then t
   it('says no to a track with no classification, no flag and no title, rather than guessing', () => {
     expect(looksForced(subtitle())).toBe(false)
     expect(looksSdh(subtitle())).toBe(false)
+  })
+})
+
+/*
+ * The third predicate exists because the other two are read in pairs, and
+ * "not forced and not SDH" is read as "an ordinary track fit to come up on
+ * its own". A junk track answers no to both and would land in that bucket.
+ */
+describe('isWorthOffering', () => {
+  it('turns down a track the classifier called junk', () => {
+    expect(isWorthOffering(subtitle({ identity: 'junk', identityConfidence: 'counted' }))).toBe(false)
+  })
+
+  it('turns down a duplicate, since the other copy is the one to offer', () => {
+    expect(isWorthOffering(subtitle({ identity: 'duplicate', identityConfidence: 'read' }))).toBe(false)
+  })
+
+  it('offers every classification that holds something worth reading', () => {
+    for (const identity of ['forced', 'sdh', 'full'] as const) {
+      expect(isWorthOffering(subtitle({ identity, identityConfidence: 'read' }))).toBe(true)
+    }
+  })
+
+  it('offers an unclassified track, because we skip what we know is junk and not what we have not looked at', () => {
+    expect(isWorthOffering(subtitle())).toBe(true)
+    expect(isWorthOffering(subtitle({ cueCount: 3 }))).toBe(true)
+  })
+
+  it('does not let a disposition flag speak for a question no flag answers', () => {
+    // Unlike the two predicates above, no flag outranks the classification
+    // here: a flag says what a track is for, and none of them says whether
+    // there are any cues in it.
+    const stream = subtitle({
+      identity: 'junk',
+      identityConfidence: 'counted',
+      disposition: flags({ forced: true, default: true })
+    })
+    expect(isWorthOffering(stream)).toBe(false)
   })
 })
