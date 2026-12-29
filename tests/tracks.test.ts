@@ -195,12 +195,16 @@ describe('defaultAudioStream', () => {
 
 /*
  * The two predicates the three subtitle rules are built on, and the order in
- * which they ask their three questions. Most of what is worth pinning here is
- * the fall-through: a classification the scan declined to make must leave the
+ * which they ask their three questions: the flag, then the classification,
+ * then the title. Two of those precedences are separate rules and are pinned
+ * separately on purpose, because they point opposite ways — a flag beats the
+ * classification and the classification beats a title — and a change that
+ * collapsed them into one would otherwise still pass. The rest is the
+ * fall-through: a classification the scan declined to make must leave the
  * flag and the title answering as they always did, because the files that do
  * carry a title are the only files these rules have ever worked on.
  */
-describe('looksForced and looksSdh — the classification first', () => {
+describe('looksForced and looksSdh — the flag, then the classification, then the title', () => {
   it('calls a track classified forced forced, with no flag and no title to go on', () => {
     const stream = subtitle({ identity: 'forced', identityConfidence: 'counted' })
     expect(stream.disposition.forced).toBe(false)
@@ -227,13 +231,27 @@ describe('looksForced and looksSdh — the classification first', () => {
     expect(looksForced(subtitle({ identity: 'junk', identityConfidence: 'counted', title: 'Forced' }))).toBe(false)
   })
 
-  it('lets a classification outrank the file\'s own flag, not only its title', () => {
+  it("lets the file's own hearing-impaired flag beat a classification of full, not the other way round", () => {
+    // The other half of the judgement, and it points the opposite way to the
+    // title: a set flag is the file saying what its track is, deliberately,
+    // and a classification measured against thresholds taken off a couple of
+    // files does not get to overrule somebody who has spoken. It gets to
+    // answer where nobody did.
     const stream = subtitle({
       identity: 'full',
       identityConfidence: 'read',
       disposition: flags({ hearingImpaired: true })
     })
-    expect(looksSdh(stream)).toBe(false)
+    expect(looksSdh(stream)).toBe(true)
+  })
+
+  it("lets the file's own forced flag beat a classification of full, not the other way round", () => {
+    const stream = subtitle({
+      identity: 'full',
+      identityConfidence: 'read',
+      disposition: flags({ forced: true })
+    })
+    expect(looksForced(stream)).toBe(true)
   })
 
   it('still answers an unclassified track from its title, exactly as before', () => {

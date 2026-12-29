@@ -90,16 +90,30 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * What a subtitle track is for, asked of one track.
  *
  * Both of these ask three questions in the same order, and the order is the
- * whole of what changed here. First the classification the scan worked out
- * from the track's own cues, because that is evidence about what is in the
- * track; then the disposition flag, which is somebody's claim about it, made
- * on purpose and worth taking seriously; then the title, which is a
- * convention and the weakest of the three. This library is why the order is
- * that way round. Its files carry no track titles and largely no
- * dispositions, so for most of them the second and third questions have no
- * answer at all, both predicates have always said no, and the three rules
- * built on them — the subtitle half of `track-order`, `track-default-subtitle`
- * and `track-forced-subtitle` — have never once fired.
+ * whole of what changed here. First the disposition flag, because a set flag
+ * is the file's own statement about itself and somebody wrote it on purpose.
+ * Then the classification the scan worked out from the track's own cues.
+ * Then the title, which is a convention and the weakest of the three. This
+ * library is why any of it matters: its files carry no track titles and
+ * largely no dispositions, so for most of them the first and last questions
+ * have no answer at all, both predicates have always said no, and the three
+ * rules built on them — the subtitle half of `track-order`,
+ * `track-default-subtitle` and `track-forced-subtitle` — have never once
+ * fired.
+ *
+ * The flag going first reverses what this release's own design asked for,
+ * and the reason is what a classification actually is. It is a measurement,
+ * and its thresholds are a couple of numbers taken off a couple of files and
+ * written down as starting points. A measurement that uncertain is entitled
+ * to answer where nobody has spoken; it is not entitled to contradict
+ * somebody who has. What that buys is worth more than the handful of
+ * mis-flagged files it gives up: the blast radius of this change is exactly
+ * the set of files that said nothing about themselves, which is a sentence
+ * that can be reviewed and stood behind. It is also the reversible
+ * direction. A file carrying a wrong flag is a problem its owner already had
+ * and already knows how to fix; a file given a newly wrong answer is a
+ * problem this code created, across a whole library at once, and the first
+ * anybody would hear of it is subtitles behaving oddly.
  *
  * An absent `identity` is not an answer of "no". It is the classifier
  * declining to say: a track that reported no cue count, an image track, a
@@ -109,22 +123,26 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * answer would be paid for by the minority that already had a title and were
  * already working.
  *
- * Where the classifier does answer it answers outright, negatively included:
- * a track classified `full` is not SDH however its title reads. That is a
- * judgement rather than a tautology, and it goes this way because the
- * classification was reached from the cues in the track while the title was
- * written by whichever tool last touched the file.
+ * The title sits below the classification rather than beside the flag, and
+ * that is the one place the classification does win: a track classified
+ * `full` is not SDH however its title reads. The two are not the same kind
+ * of claim. A container reserves its disposition bits for the file to say
+ * what its tracks are, and setting one is a deliberate act with nothing else
+ * it could mean; a title is free text that whichever tool last touched the
+ * file wrote for its own reasons, and `English SDH` on a track is as likely
+ * to be a release group's habit as a statement about the cues. Against that,
+ * cues counted out of the track itself are the better evidence.
  */
 export function looksForced(stream: SubtitleStream): boolean {
-  if (stream.identity != null) return stream.identity === 'forced'
   if (stream.disposition.forced) return true
+  if (stream.identity != null) return stream.identity === 'forced'
   const title = stream.title ?? ''
   return FORCED_TITLE_PATTERNS.some((pattern) => pattern.test(title))
 }
 
 export function looksSdh(stream: SubtitleStream): boolean {
-  if (stream.identity != null) return stream.identity === 'sdh'
   if (stream.disposition.hearingImpaired) return true
+  if (stream.identity != null) return stream.identity === 'sdh'
   const title = stream.title ?? ''
   return SDH_TITLE_PATTERNS.some((pattern) => pattern.test(title))
 }
