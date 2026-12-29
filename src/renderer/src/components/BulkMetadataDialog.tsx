@@ -237,10 +237,10 @@ export default function BulkMetadataDialog({
         state: 'failed',
         message:
           kinds.length === 1 && kinds[0] === 'tv'
-            ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata, or switch on Sonarr under Settings → Services.'
+            ? 'Nothing is set up to look episodes up. Paste a themoviedb.org key under Settings → Metadata, or add Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
             : kinds.length === 1
-              ? 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr under Settings → Services.'
-              : 'Nothing is set up to look anything up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr or Sonarr under Settings → Services.'
+              ? 'Nothing is set up to look films up. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
+              : 'Nothing is set up to look anything up. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'
       })
       return
     }

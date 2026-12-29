@@ -27,6 +27,13 @@ They do not conflict once separated, and this document keeps them separate.
 > said. If they meant Radarr/Sonarr should also come last for *matching*, this
 > section is wrong and the order below changes.
 
+> **Dissolved, not answered (2026-12-28).** Naming and artwork are now two lists
+> the owner orders in Settings → Metadata (`namingOrder`, `artworkOrder`), so
+> whether Radarr and Sonarr lead for *matching* is no longer a question this
+> document has to settle. The shipped default is a starting position, nothing
+> more, and moving a service in either list changes the behaviour with no code
+> change. See `2026-12-28-lookup-order-setting-design.md`.
+
 ## 2. The artwork ladder
 
 For a file about to be written, in order. The first rung that answers, wins.

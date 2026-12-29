@@ -790,8 +790,8 @@ export default function MetadataDialog({
             </p>
             <p className="block-note">
               {canAsk
-                ? 'Radarr and Sonarr, where they are switched on, are asked first and are told the file’s path — that is how they know which film it is. themoviedb.org is sent the title you searched for and nothing else about the file.'
-                : 'Nothing is set up to look this up. Paste a themoviedb.org key under Settings → Metadata, or switch on Radarr or Sonarr under Settings → Services.'}
+                ? 'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org is sent the title you searched for and nothing else about the file.'
+                : 'Nothing is set up to look this up. Paste a themoviedb.org key under Settings → Metadata, or add Radarr’s or Sonarr’s address and key under Settings → Services and tick it in the naming list under Settings → Metadata.'}
             </p>
           </section>
 

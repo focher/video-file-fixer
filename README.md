@@ -236,7 +236,7 @@ before you agree to it.
 **Looking a title up.** Settings → Metadata takes a credential for
 [themoviedb.org](https://www.themoviedb.org), and the search box on the
 metadata screen fills the tags in from a result. If you run Radarr or Sonarr,
-they are asked before it — see **Your own services** below.
+you can have them asked too, and choose the order — see **Your own services** below.
 
 TMDB hands out two and does not make it obvious that either will do: an **API
 Key**, which is 32 characters and travels in the address, and an **API Read
@@ -272,10 +272,12 @@ to that person it is right, because it is not guessing.
 Settings → Services takes an address and an API key for each. Nothing here is
 required, and with none of them set up everything works as it did.
 
-**Radarr and Sonarr** are asked first, and are told the file's path — that is
-how they know which film it is. themoviedb.org is asked afterwards, and only
-about files they have never heard of, which is the ordinary case for anything
-imported by hand. A path match is stated as such on screen, and in a bulk
+**Radarr and Sonarr** are told the file's path — that is how they know which
+film it is. They are asked once you have ticked them in the naming list under
+Settings → Metadata, and wherever you put them in it; a service that does not
+know the file is skipped and the next is tried. Put them ahead of themoviedb.org
+and it is asked only about files they have never heard of, which is the
+ordinary case for anything imported by hand. A path match is stated as such on screen, and in a bulk
 lookup those rows arrive ticked: a file name whose year disagrees with the
 film's is a fact about the file name.
 

@@ -2111,7 +2111,7 @@ export default function App(): React.JSX.Element {
             lookUpHint={
               canLookUpArrivals
                 ? 'Look up metadata'
-                : 'Add a themoviedb.org key under Settings → Metadata, or set up Radarr or Sonarr under Services'
+                : 'Add a themoviedb.org key under Settings → Metadata, or add Radarr or Sonarr under Services and tick it in the naming list under Settings → Metadata'
             }
             onToggleSelect={(id, extend) => {
               const change = selectThrough(

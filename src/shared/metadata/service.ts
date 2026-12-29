@@ -235,7 +235,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
     if (asking.length === 0) {
       return {
         problem: 'Nothing is set up to look this up.',
-        hint: 'Paste a themoviedb.org key under Metadata, or switch on Radarr or Sonarr under Services.',
+        hint: 'Paste a themoviedb.org key under Metadata, or add Radarr’s or Sonarr’s address and key in Services and tick it in the naming list under Metadata.',
         needsLogin: true
       }
     }

@@ -89,3 +89,47 @@ describe('the ordered list control', () => {
     expect(panel).toContain("ARTWORK_SOURCES[id].needs === 'tmdb-credential'")
   })
 })
+
+const readFrom = (path: string): string =>
+  readFileSync(fileURLToPath(new URL(`../${path}`, import.meta.url)), 'utf8').replace(/\s+/g, ' ')
+
+describe('copy that used to describe the old order', () => {
+  const readme = readFrom('README.md')
+  const service = readFrom('src/shared/metadata/service.ts')
+  const dialog = read('MetadataDialog.tsx')
+  const bulk = read('BulkMetadataDialog.tsx')
+  const bridge = readFrom('src/renderer/src/bridge/tauri.ts')
+  const app = readFrom('src/renderer/src/App.tsx')
+
+  it('no longer tells anyone that Radarr and Sonarr are asked first', () => {
+    expect(panel).not.toContain('asked first')
+    expect(readme).not.toContain('asked first')
+    expect(readme).not.toContain('they are asked before it')
+    expect(dialog).not.toContain('are asked first')
+    expect(readme).toContain('naming list under Settings → Metadata')
+  })
+
+  it('points a failed lookup at the list rather than at a switch that is gone', () => {
+    const hint = service.slice(service.indexOf("problem: 'Nothing is set up to look this up.'"))
+    const sentence = hint.slice(hint.indexOf('hint:'), hint.indexOf('needsLogin'))
+    expect(sentence).toContain('Metadata')
+    expect(sentence).toContain('naming list')
+    expect(sentence).not.toContain('under Services')
+    expect(sentence).not.toContain('switch on')
+  })
+
+  it('never sends anyone to a switch for Radarr or Sonarr that is gone', () => {
+    for (const text of [dialog, bulk, bridge, app]) {
+      expect(text).not.toMatch(/switch on (Radarr|Sonarr)/)
+      expect(text).not.toContain('set up Radarr or Sonarr under Services')
+    }
+  })
+
+  it('names both halves wherever it sends someone to set Radarr or Sonarr up', () => {
+    // The address and key are under Services; being asked at all is the naming list under Metadata.
+    expect(dialog).toContain("address and key under Settings → Services and tick it in the naming list under Settings → Metadata")
+    expect(bulk.split('naming list under Settings → Metadata').length - 1).toBe(3)
+    expect(bridge.split('naming list under Settings → Metadata').length - 1).toBe(2)
+    expect(app).toContain('naming list under Settings → Metadata')
+  })
+})
