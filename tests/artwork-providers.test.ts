@@ -65,15 +65,20 @@ const POSTERS = JSON.stringify({
 
 describe('the register of services', () => {
   it('holds Apple then themoviedb.org, and nothing has been added behind anyone’s back', () => {
-    // The order is the decision: Apple is what this library was tagged from,
-    // and TMDB answers for what Apple has never heard of. `tests/apple-artwork
-    // .test.ts` holds Apple itself; this is the register.
+    // The register is the set of services, not the order they are asked in:
+    // that is `settings.artworkOrder`. `tests/apple-artwork.test.ts` holds
+    // Apple itself; this is the register.
     const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
     expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'themoviedb.org'])
+    expect(providers.map((one) => one.id)).toEqual(['apple', 'tmdb'])
   })
 })
 
 describe('themoviedb.org as a provider', () => {
+  it('answers to the id the order setting uses', () => {
+    expect(tmdbImages(settingsWith(KEY), async () => ({ status: 200 })).id).toBe('tmdb')
+  })
+
   it('names itself, so the ladder never has to', () => {
     expect(tmdbImages(settingsWith(KEY), async () => ({ status: 200 })).name).toBe('themoviedb.org')
   })

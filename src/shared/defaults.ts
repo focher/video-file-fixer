@@ -119,7 +119,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   artworkShape: 'poster',
 
   // Neighbours first because copying what is already beside the file matches
-  // it by construction; then the catalogues, best-matched first.
+  // it by construction; then the catalogues, best-matched first. Apple ahead
+  // of TMDB because this library was tagged from Apple, so Apple's framing and
+  // sizes are what the files already in it look like; a TMDB poster is right
+  // in the abstract and wrong beside the eleven files it has to sit with.
+  // TMDB stays behind for what Apple has never heard of.
   artworkOrder: ['neighbours', 'apple', 'tmdb'],
 
   subtitleProvider: 'opensubtitles',

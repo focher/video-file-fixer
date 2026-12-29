@@ -122,8 +122,15 @@ let seen: Set<string>
  * the fake has to carry its own name and offer candidates that already know
  * their URL — which is the seam this file exercises from the ladder's side.
  */
-function make(providers: readonly ArtworkProvider[] = [{ name: 'themoviedb.org', ask: ask as never, get: get as never }]) {
-  return artworkFinder({ host, settings, providers })
+function make(
+  providers: readonly ArtworkProvider[] = [{ id: 'tmdb', name: 'themoviedb.org', ask: ask as never, get: get as never }],
+  order?: readonly string[]
+) {
+  // The ladder walks `settings.artworkOrder`, and a provider is reached only
+  // by naming its id there. A test that registers its own services says so by
+  // handing them over; the order then follows them unless it is given.
+  const walked = order ?? (providers.length ? ['neighbours', ...providers.map((one) => one.id)] : settings.artworkOrder)
+  return artworkFinder({ host, settings: { ...settings, artworkOrder: [...walked] }, providers })
 }
 
 function episodeRequest(
@@ -566,6 +573,7 @@ describe('a second service registered beside the first', () => {
   /** A service with its own name, its own addresses and its own pictures. */
   function fake(name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
     return {
+      id: name,
       name,
       ask: async () => Object.keys(pictures).map((url) => ({ url, aspectRatio: shape })),
       get: async (url) => pictures[url]
@@ -583,6 +591,7 @@ describe('a second service registered beside the first', () => {
     const second = fake('second.example', { 'https://second.example/p.jpg': theirs })
     const order: string[] = []
     const first: ArtworkProvider = {
+      id: 'first.example',
       name: 'first.example',
       ask: async () => {
         order.push('first')
@@ -609,7 +618,7 @@ describe('a second service registered beside the first', () => {
     const second = vi.fn(async () => [])
     finder = make([
       fake('first.example', { 'https://first.example/p.jpg': theirs }),
-      { name: 'second.example', ask: second as never, get: async () => undefined }
+      { id: 'second.example', name: 'second.example', ask: second as never, get: async () => undefined }
     ])
     expect((await finder.find(episodeRequest({ season: 1, match })))?.from).toBe('first.example')
     expect(second).not.toHaveBeenCalled()
@@ -617,6 +626,7 @@ describe('a second service registered beside the first', () => {
 
   it('lets the next one answer when one of them throws', async () => {
     const broken: ArtworkProvider = {
+      id: 'broken.example',
       name: 'broken.example',
       ask: () => {
         throw new Error('a provider is somebody else’s code')
@@ -638,6 +648,7 @@ describe('a second service registered beside the first', () => {
     const wide = 'https://is1-ssl.mzstatic.example/posterArt/1600x900.jpg'
     const tall = 'https://is1-ssl.mzstatic.example/contentImageTall/800x1200.jpg'
     const serve: ArtworkProvider = {
+      id: 'apple',
       name: 'tv.apple.com',
       ask: async () => [
         { url: wide, aspectRatio: 16 / 9 },
@@ -654,7 +665,7 @@ describe('a second service registered beside the first', () => {
   it('still asks nobody at all with the setting off', async () => {
     settings = { ...settings, artwork: false }
     const theirAsk = vi.fn(async () => [])
-    finder = make([{ name: 'tv.apple.com', ask: theirAsk as never, get: async () => undefined }])
+    finder = make([{ id: 'apple', name: 'tv.apple.com', ask: theirAsk as never, get: async () => undefined }])
     expect(await finder.find(episodeRequest({ season: 1, match }))).toBeUndefined()
     expect(theirAsk).not.toHaveBeenCalled()
   })
@@ -662,5 +673,133 @@ describe('a second service registered beside the first', () => {
   it('comes back empty when there is nobody to ask', async () => {
     finder = make([])
     await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The order is a setting: the ladder walks `settings.artworkOrder`
+ * ------------------------------------------------------------------ */
+
+describe('the order the ladder is walked in', () => {
+  const match: MetadataMatch = { provider: 'tmdb', id: '1', kind: 'tv', title: 'Andor', tmdbId: 83867, pathMatch: false }
+  const apples = JPEG(5)
+  let appleAsks: number
+  let tmdbAsks: number
+
+  function apple(): ArtworkProvider {
+    return {
+      id: 'apple',
+      name: 'tv.apple.com',
+      ask: async () => {
+        appleAsks++
+        return [{ url: 'https://apple.example/p.jpg', aspectRatio: 0.667 }]
+      },
+      get: async () => apples
+    }
+  }
+  function tmdb(): ArtworkProvider {
+    return {
+      id: 'tmdb',
+      name: 'themoviedb.org',
+      ask: async () => {
+        tmdbAsks++
+        return [{ url: 'https://tmdb.example/p.jpg', aspectRatio: 0.667 }]
+      },
+      get: async () => JPEG(9)
+    }
+  }
+  const walk = (order: string[]) => make([apple(), tmdb()], order)
+
+  beforeEach(() => {
+    appleAsks = 0
+    tmdbAsks = 0
+    put(`${SHOW}/Season 01/Andor - S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+  })
+
+  it('walks the folder, then Apple, then TMDB, as shipped', async () => {
+    expect(settings.artworkOrder).toEqual(['neighbours', 'apple', 'tmdb'])
+    const found = await walk([...settings.artworkOrder]).find(episodeRequest({ season: 1, match }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+    expect(appleAsks + tmdbAsks).toBe(0)
+  })
+
+  it('asks Apple before the folder next door when that is the order', async () => {
+    const found = await walk(['apple', 'neighbours']).find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('tv.apple.com')
+    expect(found?.artwork.bytes).toEqual(apples)
+  })
+
+  it('lets TMDB go ahead of Apple', async () => {
+    const found = await walk(['tmdb', 'apple']).find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('themoviedb.org')
+    expect(appleAsks).toBe(0)
+  })
+
+  it('falls on to the folder when the services ahead of it have nothing', async () => {
+    const nothing: ArtworkProvider = { id: 'apple', name: 'tv.apple.com', ask: async () => [], get: async () => undefined }
+    const found = await make([nothing], ['apple', 'neighbours']).find(episodeRequest({ season: 1, match }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('does not read the folder at all when the neighbour rung is switched off', async () => {
+    const found = await walk(['apple']).find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('tv.apple.com')
+    // Not merely ignored: the walk underneath it would cost a round trip per
+    // file over a network share.
+    expect(listed).toEqual([])
+    expect(reads).toBe(0)
+  })
+
+  it('does not read the folder when Apple answers ahead of it', async () => {
+    await walk(['apple', 'neighbours']).find(episodeRequest({ season: 1, match }))
+    expect(listed).toEqual([])
+  })
+
+  it('gives nothing when the order is empty', async () => {
+    expect(await walk([]).find(episodeRequest({ season: 1, match }))).toBeUndefined()
+    expect(listed).toEqual([])
+    expect(appleAsks + tmdbAsks).toBe(0)
+  })
+
+  it('skips an id no source answers to', async () => {
+    const found = await walk(['thetvdb', 'apple']).find(episodeRequest({ season: 1, match }))
+    expect(found?.from).toBe('tv.apple.com')
+  })
+
+  it('does not let an unknown id empty the ladder behind it', async () => {
+    const found = await walk(['thetvdb', 'neighbours', 'apple']).find(episodeRequest({ season: 1, match }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('asks a source named twice only once', async () => {
+    const found = await make(
+      [
+        {
+          id: 'apple',
+          name: 'tv.apple.com',
+          ask: async () => {
+            appleAsks++
+            return []
+          },
+          get: async () => undefined
+        },
+        tmdb()
+      ],
+      ['apple', 'apple', 'tmdb']
+    ).find(episodeRequest({ season: 1, match }))
+    expect(appleAsks).toBe(1)
+    expect(found?.from).toBe('themoviedb.org')
+  })
+
+  it('scans the folder once when neighbours is named twice', async () => {
+    await walk(['neighbours', 'neighbours']).find(episodeRequest({ season: 2, match }))
+    expect(listed.length).toBe(new Set(listed).size)
+  })
+
+  it('still reads nothing when the artwork switch is off', async () => {
+    settings = { ...settings, artwork: false }
+    expect(await walk(['neighbours', 'apple']).find(episodeRequest({ season: 1, match }))).toBeUndefined()
+    expect(listed).toEqual([])
+    expect(appleAsks).toBe(0)
   })
 })

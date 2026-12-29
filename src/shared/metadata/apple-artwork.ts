@@ -3,8 +3,9 @@
  *
  * This library was tagged from Apple years ago, so Apple is what the files
  * already in it look like. A TMDB poster is right in the abstract and wrong
- * beside eleven files that were framed and sized by Apple, which is why this
- * source is asked first and TMDB is kept behind it.
+ * beside eleven files that were framed and sized by Apple, which is why the
+ * default order puts this source ahead of TMDB. The order is a setting now;
+ * the argument lives with the default in `defaults.ts`.
  *
  * Everything Apple-shaped is in here and nowhere else: the uts-api address,
  * the configuration handshake, the storefront, the names of the four images,
@@ -326,6 +327,7 @@ export function appleImages(fetch: Fetch): ArtworkProvider {
   }
 
   return {
+    id: 'apple',
     name: 'tv.apple.com',
     async ask(match, shape) {
       try {

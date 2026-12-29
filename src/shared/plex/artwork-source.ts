@@ -96,6 +96,11 @@ export interface ArtworkRequest {
  * names a database, and adding one must not make it start.
  */
 export interface ArtworkProvider {
+  /**
+   * What `settings.artworkOrder` calls this service. Stable: it is stored in
+   * people's settings and is never renamed once shipped.
+   */
+  readonly id: string
   /** Completes "Took the artwork from …" — e.g. `themoviedb.org`. */
   readonly name: string
   /** What this service offers for this match, in this shape. May be empty. */
@@ -108,13 +113,12 @@ export interface ArtworkDeps {
   host: Pick<RepairHost, 'list' | 'stat' | 'readRange' | 'paths'>
   settings: AppSettings
   /**
-   * The services to ask, in order, once the files next door have nothing.
+   * Every service the ladder may ask, found by `id`.
    *
-   * In the app this is `artworkProviders()`: an ordered list the caller
-   * walks until one of them answers. A list rather than a single provider
-   * because §2 of the lookup spec is a ladder of them, and because the
-   * order they are asked in is a decision the caller makes, not one this
-   * file should be edited to express.
+   * In the app this is `artworkProviders()`, unfiltered. The order they are
+   * asked in, and whether a given one is asked at all, is
+   * `settings.artworkOrder` and nothing about this list: a service that is
+   * registered but not named there is never consulted.
    */
   providers: readonly ArtworkProvider[]
 }
@@ -400,33 +404,49 @@ export function artworkFinder(deps: ArtworkDeps): {
     }
   }
 
-  async function fetched(request: ArtworkRequest): Promise<ArtworkAnswer | undefined> {
-    const { match } = request
-    if (!match) return undefined
-    const shape = settings.artworkShape
-    for (const provider of deps.providers) {
-      const found = await fromProvider(provider, match, shape)
-      if (found) return found
-    }
-    return undefined
-  }
-
   return {
     async find(request) {
       if (!settings.artwork) return undefined
-      /*
-       * The decision first, which is cached; then its bytes, which are
-       * not kept past a handful of files. A neighbour that has been moved
-       * or emptied since the scan reads as nothing here and the ladder
-       * carries on to the services, which is better than handing back
-       * bytes remembered from a file that no longer holds them.
-       */
-      const choice = await sibling(request)
-      if (choice) {
-        const artwork = await bytesOf(choice.path)
-        if (artwork) return { artwork, from: choice.from }
+      // A source named twice is asked once; the first place it holds counts.
+      const walked = new Set<string>()
+      for (const id of settings.artworkOrder) {
+        if (walked.has(id)) continue
+        walked.add(id)
+        /*
+         * This branch is not a wart, and the loop is not to be made uniform
+         * by dressing the folder scan up as an `ArtworkProvider`. That was
+         * considered and rejected. A service takes a title and a shape and
+         * answers with URLs; the folder scan takes a directory, a stem, a
+         * season and a file to leave out, and answers with bytes off disk.
+         * One interface covering both would be vaguer for both.
+         *
+         * It is also why demoting or removing this rung costs nothing: the
+         * scan is only ever started from here, so an order without
+         * `neighbours` never reads the folder.
+         */
+        if (id === 'neighbours') {
+          /*
+           * The decision first, which is cached; then its bytes, which are
+           * not kept past a handful of files. A neighbour that has been moved
+           * or emptied since the scan reads as nothing here and the ladder
+           * carries on to the next rung, which is better than handing back
+           * bytes remembered from a file that no longer holds them.
+           */
+          const choice = await sibling(request)
+          if (choice) {
+            const artwork = await bytesOf(choice.path)
+            if (artwork) return { artwork, from: choice.from }
+          }
+          continue
+        }
+        // An id nothing answers to — hand-edited settings, a source a later
+        // build removed — is skipped, not an error and not the end of the walk.
+        const provider = deps.providers.find((one) => one.id === id)
+        if (!provider || !request.match) continue
+        const found = await fromProvider(provider, request.match, settings.artworkShape)
+        if (found) return found
       }
-      return await fetched(request)
+      return undefined
     }
   }
 }

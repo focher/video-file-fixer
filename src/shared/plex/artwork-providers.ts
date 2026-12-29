@@ -36,6 +36,7 @@ type Fetch = (request: HttpRequest) => Promise<HttpReply>
  */
 export function tmdbImages(settings: AppSettings, fetch: Fetch): ArtworkProvider {
   return {
+    id: 'tmdb',
     name: 'themoviedb.org',
     async ask(match, shape) {
       try {
@@ -67,17 +68,18 @@ export function tmdbImages(settings: AppSettings, fetch: Fetch): ArtworkProvider
 }
 
 /**
- * Every service to ask, in the order to ask them.
+ * Every service the ladder knows how to ask, unfiltered.
  *
- * Apple first. This library was tagged from Apple years ago, so Apple's
- * framing and Apple's sizes are what the files already in it look like; a
- * TMDB poster is right in the abstract and wrong beside the eleven files it
- * has to sit with. TMDB stays behind it, for everything Apple has never
- * heard of and for the days Apple is not answering.
+ * Which of them are consulted, and in what order, is not decided here: the
+ * walk in `artwork-source.ts` reads `settings.artworkOrder` and finds each
+ * service by its `id`. A service listed here but absent from that order is
+ * never asked. The argument for Apple ahead of TMDB — this library was tagged
+ * from Apple, so its framing and sizes match the files already in it — now
+ * lives with the default order in `defaults.ts`.
  *
  * Both halves of the app — the Arrivals conveyor and the Library workbench —
- * build their finder from this, so which services are consulted and in what
- * order is one decision in one place rather than two that can drift.
+ * build their finder from this, so the set of services is one decision in
+ * one place rather than two that can drift.
  */
 export function artworkProviders(settings: AppSettings, fetch: Fetch): readonly ArtworkProvider[] {
   return [appleImages(fetch), tmdbImages(settings, fetch)]
