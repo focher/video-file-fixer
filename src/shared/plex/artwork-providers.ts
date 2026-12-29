@@ -4,9 +4,15 @@
  * This is the one place that knows a database exists. `artwork-source.ts`
  * walks the ladder and knows only `ArtworkProvider`; everything about who is
  * on the other end — the address, the credential, the JSON, the image host —
- * is here. Adding Apple is a provider beside `tmdbImages` and one more entry
- * in `artworkProviders`, with nothing to change in the ladder and nothing to
- * change at either call site.
+ * is here. Adding a service is a provider beside `tmdbImages` and one more
+ * entry in `artworkProviders`, with nothing to change in the ladder and
+ * nothing to change at either call site — **except its id**, which is not a
+ * free string. It has to be added to `ArtworkSourceId` and described in
+ * `ARTWORK_SOURCES`, both in `artwork-order.ts`, and the compiler will say
+ * so. That is not bureaucracy: the ladder asks `isSetUp` whether a rung can
+ * be used before spending a lookup on it, and an unregistered id answers
+ * "no", so a source added here alone would be listed, switched on, and
+ * never once asked.
  *
  * Nothing in this file throws. No credential, a key the service rejected, a
  * service that is down, bytes that arrived empty: every one of them is "no

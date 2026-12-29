@@ -6,6 +6,7 @@
  * artwork" is a small MP4 whose `udta` really carries a `covr`.
  */
 
+import type { ArtworkSourceId } from '@shared/plex/artwork-order.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { artworkFinder, type ArtworkProvider, type ArtworkRequest } from '@shared/plex/artwork-source.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
@@ -581,7 +582,7 @@ describe('a second service registered beside the first', () => {
   const theirs = JPEG(7)
 
   /** A service with its own name, its own addresses and its own pictures. */
-  function fake(id: string, name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
+  function fake(id: ArtworkSourceId, name: string, pictures: Record<string, Uint8Array>, shape = 0.667): ArtworkProvider {
     return {
       id,
       name,

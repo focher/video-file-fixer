@@ -42,6 +42,7 @@ import { isSetUp } from '../metadata/credentials.js'
 import { savedOrder } from '../metadata/order.js'
 import { sameTitle } from '../metadata/titles.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
+import type { ArtworkSourceId } from './artwork-order.js'
 import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
 import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
@@ -141,8 +142,18 @@ export interface ArtworkProvider {
   /**
    * What `settings.artworkOrder` calls this service. Stable: it is stored in
    * people's settings and is never renamed once shipped.
+   *
+   * Deliberately the union from `artwork-order.ts` and not a bare `string`,
+   * because the ladder now asks `isSetUp` whether a rung can be used before
+   * it spends a lookup on it, and `isSetUp` answers "no" for any id it does
+   * not recognise. A provider whose id were merely a string could therefore
+   * be added, listed in `artworkOrder`, compile cleanly, and then never be
+   * asked — silently, with no type error and no failing test. Typing it this
+   * way makes `ARTWORK_SOURCES` — a `Record` keyed by the same union — fail
+   * to compile until the new source has been given a name and a hint, which
+   * is the one step that makes it usable.
    */
-  readonly id: string
+  readonly id: ArtworkSourceId
   /** Completes "Took the artwork from …" — e.g. `themoviedb.org`. */
   readonly name: string
   /** What this service offers for this match, in this shape. May be empty. */
