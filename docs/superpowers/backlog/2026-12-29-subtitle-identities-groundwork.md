@@ -64,3 +64,51 @@ chapters must be excluded by handler type rather than assumed absent.
 which comes from ffprobe's `codec_type` and already excludes chapters — but
 any new code that reads the container itself has to make the same exclusion
 for itself.
+
+## Writing a name and a flag: what is already there, and what is missing
+
+`TrackPlanChange` (`src/shared/types.ts:253`) already carries `setTitle`,
+`setForced`, `setDefault` and `drop`. So three of the four things Part 2
+wants to write need no new field.
+
+Two things do need attention.
+
+**`setTitle` carries a comment that Part 2 makes false.** It reads:
+
+> Only ever set by hand: nothing in the rules has an opinion about what a
+> track should be called.
+
+The Subtitle track names rule is exactly a rule with an opinion about what
+a track should be called. The comment has to be rewritten rather than left
+to mislead — and the rest of it, that a name is not a fixed-width field so
+writing one means rewriting the file, stays true and is the reason the rule
+ships switched off.
+
+**There is no `setHearingImpaired`.** The design says the rule "sets the
+`forced` and `hearing_impaired` dispositions to match", and only the first
+of those can be expressed today. The writer at `plex/command.ts:563-578`
+emits a whole disposition flag list whenever `setDefault` or `setForced` is
+present, and takes `hearing_impaired` from the *source* unconditionally:
+
+```ts
+if (entry.source.disposition.hearingImpaired) flags.push('hearing_impaired')
+```
+
+So the work is three small edits in one place: a `setHearingImpaired?:
+boolean` on `TrackPlanChange`, that field added to the condition that
+decides whether to emit `-disposition` at all, and the line above changed to
+`setHearingImpaired ?? entry.source.disposition.hearingImpaired`. The
+pattern to copy is the two lines directly above it, which already do exactly
+this for `default` and `forced`.
+
+## The module shape a new rule has to fit
+
+`src/shared/plex/modules/checks/track-forced-subtitle.ts` is the closest
+existing example and the one to read: a `CheckModule` with `id`, `title`,
+`summary`, `whatItDoes`, `howItWorks`, `ifDisabled`, `raises`, and a `run`
+returning `{ signals: { trackChanges }, findings }`.
+
+`startsOff: true` exists on the framework (`modules/framework.ts:96`) and
+has one existing user, `checks/metadata-missing.ts:46`, which is the
+precedent to follow for a rule that must not flag an entire library the
+moment it is installed.
