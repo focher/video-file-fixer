@@ -31,10 +31,14 @@ export const ARTWORK_SOURCES: Record<
   },
   tmdb: {
     name: 'themoviedb.org',
-    // What it is good for, as every hint here says — not what it requires.
-    // A row ticked without its key already says so underneath, in the one
-    // sentence the list control renders for exactly that.
-    hint: 'A poster or a backdrop for almost anything, including what Apple has never heard of.',
+    /*
+     * What it is good for first, as every hint here does — then the key,
+     * because this hint is the only copy a person can read *before*
+     * ticking it. The "Switched on, but not set up" notice renders in the
+     * asked rows and nowhere else, so a row sitting under Not asked that
+     * said nothing about a key would be found out one tick too late.
+     */
+    hint: 'A poster or a backdrop for almost anything, including what Apple has never heard of. Needs a key.',
     needs: 'tmdb-credential'
   }
 }

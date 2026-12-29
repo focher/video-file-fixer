@@ -113,8 +113,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tmdbCredential: '',
   // On, because a file with no picture is a grey tile and the folder it sits in
   // usually has one to copy. Poster, because that is the slot Plex fills and a
-  // 16:9 image letterboxes in it; the neighbour copy runs first and keeps
-  // whatever shape the neighbours already have, so this only decides a fetch.
+  // 16:9 image letterboxes in it; a copy from next door keeps whatever shape
+  // that neighbour has wherever the order puts it, so this only decides a fetch.
   artwork: true,
   artworkShape: 'poster',
 

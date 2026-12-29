@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
 import { howToSetUpNaming } from '@shared/metadata/service.js'
+import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
 const read = (name: string): string =>
   readFileSync(fileURLToPath(new URL(`../src/renderer/src/components/${name}`, import.meta.url)), 'utf8').replace(
@@ -211,6 +212,11 @@ describe('copy that used to describe the old order', () => {
     expect(bridge).not.toContain('comes from Apple and wants none of them')
     const where = panel.slice(panel.indexOf('label="Where artwork comes from"'))
     expect(where).not.toContain('the others are for where there is nothing to copy')
+    // The comment on the shape setting's own default made the same claim.
+    const defaults = readFrom('src/shared/defaults.ts')
+    expect(defaults).not.toContain('the neighbour copy runs first')
+    // But the one on the order's default still describes the value it sets.
+    expect(defaults).toContain('Neighbours first because copying what is already beside the file')
   })
 
   /*
@@ -228,12 +234,36 @@ describe('copy that used to describe the old order', () => {
     expect(provider).not.toContain("name: 'The Movie Database'")
   })
 
-  it('says what the artwork row is good for rather than what it needs', () => {
-    const sources = readFrom('src/shared/plex/artwork-order.ts')
-    // The "ticked but not set up" notice is rendered under the row already;
-    // the hint saying the same thing was the duplicate.
-    expect(sources).not.toContain("hint: 'Needs a themoviedb.org key or token.'")
+  it('says what the artwork row is good for, and only then what it needs', () => {
+    // Both halves, in that order, because the name claims both: a hint
+    // deleted outright or emptied used to leave this green.
+    const good = 'A poster or a backdrop for almost anything'
+    const hint = ARTWORK_SOURCES.tmdb.hint
+    expect(hint.startsWith(good), hint).toBe(true)
+    // And the key is still mentioned, because this hint is the only copy an
+    // unticked row can show: the "Switched on, but not set up" notice is
+    // rendered in the asked rows and nowhere else.
+    expect(hint).toContain('key')
+    expect(hint).not.toBe('')
+    const unticked = list.slice(list.indexOf('>Not asked<'))
+    expect(unticked, 'the premise for that').not.toContain('Switched on, but not set up.')
     expect(list).toContain('Switched on, but not set up. {row.setUpAt}')
+    // Every row of either list says what it is for, which is the house rule.
+    for (const one of Object.values(ARTWORK_SOURCES)) expect(one.hint.length).toBeGreaterThan(20)
+  })
+
+  it('always has something to say about a control it has disabled', () => {
+    // Both of these were constant strings before the remedy became a
+    // function of the settings, and both are shown while the settings are
+    // still being read. Disabled and silent is a loss against that.
+    const item = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
+    expect(item).toContain("disabledHint: settings ?")
+    expect(item).not.toContain(': undefined,')
+    expect(item).toContain("'Still reading your settings'")
+    const at = app.indexOf('lookUpHint={')
+    const arrivals = app.slice(at, app.indexOf('onToggleSelect=', at))
+    expect(arrivals).toContain("canLookUpArrivals ? 'Look up metadata'")
+    expect(arrivals).toContain("'Still reading your settings'")
   })
 
   it('gates lookups on anything being askable, not on a themoviedb.org key', () => {

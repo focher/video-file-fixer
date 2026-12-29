@@ -1587,9 +1587,11 @@ export default function App(): React.JSX.Element {
                       label: 'Metadata lookup',
                       hint: 'Look the files up in the order set under Settings → Metadata, and review the answers before writing',
                       disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')),
+                      // Disabled and silent was the one thing this must not
+                      // be: it is disabled before the settings arrive too.
                       disabledHint: settings
                         ? `Nothing is set up to work out which film or episode a file is. ${howToSetUpNaming(settings, 'either')}`
-                        : undefined,
+                        : 'Still reading your settings',
                       onSelect: () => setLookingUp(selectedPaths)
                     }
                   ]}
@@ -2108,7 +2110,13 @@ export default function App(): React.JSX.Element {
               setArrivalAnchor(undefined)
             }}
             canLookUp={canLookUpArrivals}
-            lookUpHint={canLookUpArrivals || !settings ? 'Look up metadata' : howToSetUpNaming(settings, 'either')}
+            lookUpHint={
+              canLookUpArrivals
+                ? 'Look up metadata'
+                : settings
+                  ? howToSetUpNaming(settings, 'either')
+                  : 'Still reading your settings'
+            }
             onToggleSelect={(id, extend) => {
               const change = selectThrough(
                 visibleArrivals.map((item) => item.id),
