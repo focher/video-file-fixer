@@ -14,7 +14,7 @@ else's.
 
 ---
 
-## Release 0.8.11 — the lookup loose ends
+## Release 0.8.11 — the lookup loose ends — **SHIPPED 2026-12-29**
 
 Three things the lookup-order work left behind.
 
@@ -33,6 +33,49 @@ Three things the lookup-order work left behind.
    `SourceOrderList`'s real rendering, its keyboard route and its "not set
    up" notices are pinned by reading the source. One pass in the built app,
    with findings written down.
+
+### What 0.8.11 actually cost, and what it left behind
+
+Shipped as `v0.8.11`. Two things worth carrying as lessons rather than
+as tasks:
+
+- **The release was tagged on a green suite and failed its own build.**
+  jsdom supplies `localStorage` under the node CI runs and not under the
+  node on this machine, so a test that leaked a persisted preference
+  passed here and failed there. Fixed at the environment rather than in
+  the test (`tests/dom/setup.ts`). The 0.8.9 lesson was "CI has no
+  ffmpeg"; this one is "CI is a different browser".
+- **Every outward link in the app had been dead**, through no fault of
+  this release: the app could ask for a browser but had never been
+  granted a URL scope. Found only because the attribution work needed a
+  link that worked.
+
+**Carried into 0.8.12**, all found by the whole-branch review or its
+re-review and all deliberately not fixed in 0.8.11:
+
+1. **`withCredits` clobbers the synopsis.** `overview` and
+   `seriesOverview` are not in the preserved list, so TMDB's prose
+   replaces TheTVDB's on a match still labelled `tvdb` — and because
+   TMDB is addressed by TheTVDB's season and episode numbers, a series
+   whose orderings disagree (anime, aired versus DVD) gets a genuinely
+   wrong episode's synopsis. One line to fix. **The whole-branch
+   review's cleared finding that "a TheTVDB match is not sent round to
+   TMDB for credits" is stale and must not be carried forward as
+   settled.**
+2. **Arrivals' converted repairs** (`tauri.ts:501` → `intake/run.ts:570`)
+   pass `edits` and no `lookup`, so no credit flag is set, yet the job's
+   first log entry prints the naming template applied to
+   TheTVDB-derived tags.
+3. `buildDiagnosticsReport` (`report.ts:552`) truncates a log entry's
+   detail to six lines, and the credit sits at index 5 — inside, but
+   exactly on the boundary.
+4. `LookupNote.match` is optional; making it required would turn a
+   future omission into a compile error rather than a missing credit.
+5. **Whether TheTVDB supplies a TMDB id at all is unverified.** The code
+   reads `remote_ids` for one and fails safe if absent, but no live call
+   was made and the recorded specification does not enumerate
+   `sourceName` values. If it supplies none, a file TheTVDB identified
+   still cannot get artwork from themoviedb.org.
 
 ## Release 0.8.12 — subtitle tracks get identities
 
