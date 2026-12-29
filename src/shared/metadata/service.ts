@@ -1,12 +1,9 @@
 /**
- * Asking the metadata services, in the order of how much they know.
+ * Asking the metadata services, in the order the user set.
  *
  * The providers beside this describe requests and read replies and perform
- * nothing. This is the part that performs them, and the part that decides who
- * is asked: a provider that identifies a file by where it is comes before one
- * that identifies it by what it is called, because Radarr put the file there
- * and themoviedb.org is being handed `the.movie.2019.1080p.x264.mkv` and asked
- * to guess.
+ * nothing. This is the part that performs them. It does not decide the order:
+ * `settings.namingOrder` does, and this asks in it.
  *
  * Asking in that order is not the same as asking only the first one. Radarr
  * does not have every file — something imported by hand, something Radarr was
@@ -81,8 +78,8 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
 /**
  * Which services are to be asked at all.
  *
- * Listed in the order the user set. A service is asked when it is switched on *and* it has what it needs. The
- * second half matters: a Radarr left switched on with its address cleared
+ * Listed in the order the user set. A service is asked when it is switched
+ * on *and* it has what it needs. The second half matters: a Radarr left switched on with its address cleared
  * would otherwise be asked and refuse, once per file, for nothing. `lookUp`
  * still reports the unfinished ones ("No Radarr address."), so that a file
  * nobody can name is told apart from a setting left half done, but it never

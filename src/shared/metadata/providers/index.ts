@@ -70,10 +70,12 @@ export function preferred(kind: MetadataKind, enabled: readonly string[]): Metad
  * lookup. The database is different: it can only be asked for a kind, so it is
  * asked only when the guessed kind is one it handles.
  *
- * This used to also put the provider matching the guessed kind first. That is
- * given up on purpose: a flat list cannot encode an order that depends on the
- * kind, and a tie-break kept here would be a second opinion about order living
- * in the registry, which is what making the order a setting removes. The cost
+ * This used to sort twice: first the providers that match by path ahead of the
+ * database, whatever order was saved, then the provider matching the guessed
+ * kind ahead of the other. Both are given up on purpose: a flat list cannot
+ * encode an order that depends on the kind, and a tie-break kept here would be
+ * a second opinion about order living in the registry, which is what making
+ * the order a setting removes. The cost
  * is that somebody running both Radarr and Sonarr, whose file was guessed as
  * the kind of the one listed second, pays one wasted round trip ("no film at
  * that path") before the right one is asked.

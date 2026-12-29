@@ -400,12 +400,14 @@ git commit -m "Let both lookup orders be set from Settings"
 
 ### Task 5: The copy that stopped being true
 
-Four shipped strings claim the old order or point at deleted controls. A setting that contradicts the text beside it is worse than no setting.
+Five shipped strings claim the old order or point at deleted controls. A
+setting that contradicts the text beside it is worse than no setting.
 
 **Files:**
 - Modify: `src/renderer/src/components/SettingsPanel.tsx` (the Services opening paragraph)
 - Modify: `src/shared/metadata/service.ts:261-263` (`lookUp`'s hint)
 - Modify: `README.md:275`
+- Modify: `src/renderer/src/components/MetadataDialog.tsx:793`
 - Modify: `docs/superpowers/specs/2026-12-28-artwork-lookup-intent.md`
 - Test: `tests/lookup-order-ui.test.ts`
 
@@ -431,7 +433,12 @@ Expected: FAIL on both.
 
 - [ ] **Step 3: Rewrite the four strings**
 
-The Services paragraph says they are asked wherever you put them. `lookUp`'s hint names the naming list. `README.md:275` loses the claim. The `namingOrder` doc comment was already rewritten in Task 1 — verify it reads right beside the finished behaviour rather than rewriting it again.
+The Services paragraph says they are asked wherever you put them. `lookUp`'s
+hint names the naming list. `README.md:275` loses the claim.
+`MetadataDialog.tsx:793` — *"Radarr and Sonarr, where they are switched on, are
+asked first and are told the file's path"* — is the fifth, found by Task 2's
+review and not in the design doc's list of four. It is the one a person reads
+while a lookup is actually happening, so it matters most of the five. The `namingOrder` doc comment was already rewritten in Task 1 — verify it reads right beside the finished behaviour rather than rewriting it again.
 
 - [ ] **Step 4: Amend the sibling spec**
 

@@ -1,12 +1,11 @@
 /**
- * Asking the metadata services, in the order of how much they know.
+ * Asking the metadata services, in the order the user set.
  *
  * The providers are tested against saved replies elsewhere. What is here is
- * the part that decides *who is asked and in what order*, and the three things
- * that go wrong if it decides badly:
+ * the part that asks, and the three things that go wrong if it does so badly:
  *
- * - asking the database first, so a guessed title wins over a service that
- *   knows which file this is;
+ * - ignoring the saved order, so a service the user put first is not asked
+ *   first;
  * - stopping at the first service, so a film Radarr never imported is reported
  *   as unknown although themoviedb.org has it;
  * - asking per file, so a library listing is fetched eighty times.
@@ -104,7 +103,7 @@ describe('which services are worth asking', () => {
 })
 
 describe('the order services are asked in', () => {
-  it('asks the one that knows where the file is before the one that guesses', async () => {
+  it('asks the services in the order that was set, and stops at the first that answers', async () => {
     const net = transport({ '/api/v3/movie': RADARR, 'themoviedb.org': TMDB_SEARCH })
     const session = metadataSession(net, EVERYTHING)
 

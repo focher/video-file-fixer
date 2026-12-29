@@ -171,7 +171,10 @@ export interface MetadataProvider {
   /**
    * True when it identifies a file by where it is rather than by its name.
    *
-   * What makes a provider worth asking first.
+   * It says nothing about order; the order is the user's. What it decides is
+   * who is asked at all: such a provider is asked about a file even when the
+   * guessed kind is not its kind, because the guess came out of a file name
+   * and may be wrong.
    */
   readonly matchesByPath: boolean
 
