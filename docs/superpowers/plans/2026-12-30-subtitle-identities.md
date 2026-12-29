@@ -4,9 +4,14 @@
 **Its grounding in the code:** `docs/superpowers/backlog/2026-12-29-subtitle-identities-groundwork.md`
 **What 0.8.11 handed over:** `docs/superpowers/backlog/2026-12-29-everything-remaining.md`
 
-Six tasks. Task 1 is independent of the rest and clears 0.8.11's debts.
-Tasks 2 → 3 → 4 are a chain. Task 5 depends on 3. Task 6 depends on 3, 4
-and 5.
+Seven tasks. Task 1 is independent of the rest and clears 0.8.11's debts.
+Tasks 2 → 3 → 4 are a chain. Task 5 depends on 3; Task 6 on 5; Task 7 on
+3, 4 and 6.
+
+**Read the pre-flight scan in the ledger before Task 5.** It rules on a
+gap this plan's first draft had: the plan that writes track names is built
+*before* the pass that reads the cue text, and nothing may rebuild it
+mid-repair.
 
 ---
 
@@ -214,17 +219,14 @@ confirm 6 goes red.
 
 ---
 
-## Task 5 — reading the words, on a pass that is already happening
+## Task 5 — classifying by the words
 
-**Depends on Task 3.** The most delicate task here; read the spec's §5
-before starting.
+**Depends on Task 3. Pure functions only — no runner, no ffmpeg, no
+wiring.** Task 6 does the wiring. Keeping them apart is deliberate: this
+half must be fully testable where there is no ffmpeg, which is CI.
 
-**Do not touch `buildRepairCommand` or `redirectOutput`.**
-`buildSubtitleReadCommand` (`plex/command.ts:698`) already writes every
-requested track out as SRT in one pass over the film, and `runner.ts:3378`
-already calls it with a per-track fallback. That is the read this rides on.
-
-Add the text half of the classifier, in `subtitle-kind.ts`:
+Add the text half of the classifier, in `subtitle-kind.ts`. Its input is
+cue text already in hand — strings, not a file path.
 - **`sdh`** — bracketed, parenthesised or `SPEAKER:`-prefixed cues above
   `SDH_BRACKET_SHARE` of the track; otherwise `full`. This is what turns an
   undecided track into a decided one, at `confidence: 'read'`.
@@ -241,13 +243,9 @@ cues is five cues.
 The cue parser in `@shared/subtitles` already speaks SRT — use it; do not
 write a second parser.
 
-**Chapters are not subtitle tracks.** Anywhere this reads the container
-directly rather than going through `subtitleTracks()`, exclude them by
-handler type.
-
-Nothing here may fail a repair. A track that will not decode, an empty
-SRT, a parse that throws: all of them are "still undecided", never an
-error.
+Nothing here may throw. An empty SRT, a parse that fails, text that is not
+SRT at all: all of them are "still undecided", never an error. A caller
+inside a repair must never have to guard this.
 
 ### Tests
 1. A track whose cues are 14% bracketed is `sdh` at `confidence: 'read'`.
@@ -268,21 +266,97 @@ make a throw propagate and confirm 6 goes red.
 
 ---
 
-## Task 6 — the rule, and saying what a track is
+## Task 6 — the read, and the panel
 
-**Depends on Tasks 3, 4 and 5.**
+**Depends on Task 5.** This is the wiring Task 5 left out.
+
+**Read first:** `runner.ts:3260-3300` (`retimeSubtitles`), `:3367`
+(`readSubtitleTracks`), `types.ts:405` (`resyncSubtitles`), and
+`modules/engine.ts:177`, which is the one line that merges it.
+
+**6a. A plan field that asks for the words.** `RepairPlan` gains
+`readSubtitleText: number[]`, following `resyncSubtitles` exactly —
+declared beside it, merged by the same `push` idiom at `engine.ts:177`,
+defaulted to `[]` in `engine.ts:130` and `edit-only.ts:186`. Its doc
+comment says what it costs: nothing on its own, because it rides the pass
+`resyncSubtitles` already makes, and one read of the film when that pass
+would not otherwise run.
+
+**6b. The runner classifies what comes back.** `retimeSubtitles` reads
+tracks to SRT and then retimes them; the union of `resyncSubtitles` and
+`readSubtitleText` is what gets read, and every SRT that comes back is
+classified with Task 5's functions before the retiming touches it. The
+answer is attached to the matching `SubtitleStream` as `kind` and
+`kindConfidence: 'read'`.
+
+**Nothing here rebuilds the plan.** `buildRepairCommand` runs after this
+and reads `result.plan.trackChanges`, which was built before it. A
+re-plan would let a repair change strategy after the user approved one,
+and that is a Primary Directive risk this release does not take. A
+text-confirmed classification therefore improves the panel now and the
+*next* repair's plan, which is exactly what the design's §5 says it does.
+
+**Guard the trigger.** A plan with `readSubtitleText` but no
+`resyncSubtitles` must still be able to run the pass — today
+`retimeSubtitles` returns early on `wanted.length === 0`, and on the
+missing-audio and zero-duration branches, all three of which are about
+retiming and none of which should stop a read.
+
+**6c. The panel says what a track is** — `English (SDH) · 1,812` —
+whether or not anything is ever written, because knowing costs nothing.
+An undecided track must read as undecided and must not be dressed up, and
+a count-only answer must not be shown as though it were confirmed.
+
+### Tests
+1. A module fragment's `readSubtitleText` reaches the plan, and two
+   modules' entries both do.
+2. `edit-only` and a fresh plan both default it to `[]`.
+3. A plan with `readSubtitleText` and empty `resyncSubtitles` still reads
+   the tracks.
+4. Missing audio or zero duration stops the retiming and not the read.
+5. SRTs that come back are classified onto the right stream at
+   `confidence: 'read'`; a track that failed to read keeps its count-only
+   answer.
+6. The panel shows the kind and the count, shows an undecided track
+   honestly, and distinguishes counted from read.
+
+**Mutations:** drop the `readSubtitleText` merge line from the engine and
+confirm 1 goes red; make the zero-duration branch return before the read
+and confirm 4 goes red.
+
+Anything in here that shells out to a real ffmpeg is gated — **CI has no
+ffmpeg.**
+
+### Verify
+`npm run typecheck && npx vitest run && npm run renderer:build`
+
+---
+
+## Task 7 — the rule
+
+**Depends on Tasks 3, 4 and 6.**
 
 **Read first:** `modules/checks/track-forced-subtitle.ts` for the module
 shape, and `modules/checks/metadata-missing.ts:46` for the `startsOff`
 precedent.
 
-**6a. `check.subtitle-track-names`**, `startsOff: true`. It writes:
+**7a. `check.subtitle-track-names`**, `startsOff: true`. It writes:
 - a **title** — `English`, `English (SDH)`, `English (Forced)` — plain,
   matching what Plex and Infuse display, and readable back by `looksSdh`'s
   existing patterns so the app can read its own output;
 - the **`forced` and `hearing_impaired` dispositions**, to match;
 - **drops `junk`**, and drops a `duplicate` **only** at
   `confidence: 'read'`.
+
+**It only writes a name it is sure of.** `forced` and `junk` are
+count-confident, so they are written from a count. `full` and `sdh` are
+not: with counts alone the classifier returns undecided, and an undecided
+track gets **no name at all** rather than a bare `English` that might have
+been `English (SDH)`. A wrong name is harder to undo than a missing one —
+it survives into Plex, and the next scan reads it back as truth. So an
+undecided track instead goes into `readSubtitleText`, and its name lands
+on the repair after the words have been read. The rule's `whatItDoes`
+text says this plainly; so do the release notes.
 
 **It ships switched off and this is not negotiable.** Nothing in this
 library carries a track name, so an enabled rule would flag all 1,868 films
@@ -291,31 +365,30 @@ at once, and writing a name forces a full rewrite. The module's
 
 Leave `und`-tagged tracks to the existing language rules.
 
-**6b. The panel says what a track is** — `English (SDH) · 1,812` — whether
-or not anything is ever written, because knowing costs nothing. An
-undecided track must read as undecided and must not be dressed up.
-
 ### Tests
 1. The rule is `startsOff` and raises nothing when switched off.
-2. A `forced` track gets `English (Forced)` and `setForced: true`.
-3. An `sdh` track gets `English (SDH)` and `setHearingImpaired: true`.
+2. A `forced` track gets `English (Forced)` and `setForced: true` from a
+   count alone.
+3. An `sdh` track at `confidence: 'read'` gets `English (SDH)` and
+   `setHearingImpaired: true`.
 4. A `junk` track is dropped.
 5. A `duplicate` at `confidence: 'counted'` is **not** dropped; at
    `'read'` it is.
-6. The names it writes are read back correctly by `looksSdh` and
+6. An **undecided** track gets no `setTitle` and goes into
+   `readSubtitleText`.
+7. The names it writes are read back correctly by `looksSdh` and
    `looksForced` — assert the round trip, not just the string.
-7. The panel shows the kind and the count, and shows an undecided track
-   honestly.
 
 **Mutations:** remove `startsOff` and confirm 1 goes red; drop a
-`duplicate` at `'counted'` and confirm 5 goes red.
+`duplicate` at `'counted'` and confirm 5 goes red; name an undecided
+track `English` and confirm 6 goes red.
 
 ### Verify
 `npm run typecheck && npx vitest run && npm run renderer:build`
 
 ---
 
-## After all six
+## After all seven
 
 The release is the controller's: version bump in `package.json`,
 `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `Cargo.lock` **and
