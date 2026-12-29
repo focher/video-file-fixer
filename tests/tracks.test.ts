@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { defaultAudioStream, resolvePrimaryLanguage } from '@shared/plex/tracks.js'
+import { defaultAudioStream, looksForced, looksSdh, resolvePrimaryLanguage } from '@shared/plex/tracks.js'
 import { resolveTracks } from '@shared/plex/modules/track-resolution.js'
 import { audio, flags, mainAudio, mkv, subtitle, video } from './fixtures.js'
 
@@ -190,5 +190,66 @@ describe('defaultAudioStream', () => {
   it('falls back to the first track, and to nothing with no audio', () => {
     expect(defaultAudioStream(mkv([video(), audio({ index: 1 }), audio({ index: 2 })]))?.index).toBe(1)
     expect(defaultAudioStream(mkv([video()]))).toBeUndefined()
+  })
+})
+
+/*
+ * The two predicates the three subtitle rules are built on, and the order in
+ * which they ask their three questions. Most of what is worth pinning here is
+ * the fall-through: a classification the scan declined to make must leave the
+ * flag and the title answering as they always did, because the files that do
+ * carry a title are the only files these rules have ever worked on.
+ */
+describe('looksForced and looksSdh — the classification first', () => {
+  it('calls a track classified forced forced, with no flag and no title to go on', () => {
+    const stream = subtitle({ identity: 'forced', identityConfidence: 'counted' })
+    expect(stream.disposition.forced).toBe(false)
+    expect(stream.title).toBeUndefined()
+    expect(looksForced(stream)).toBe(true)
+  })
+
+  it('calls a track classified sdh SDH, with no flag and no title to go on', () => {
+    const stream = subtitle({ identity: 'sdh', identityConfidence: 'read' })
+    expect(stream.disposition.hearingImpaired).toBe(false)
+    expect(stream.title).toBeUndefined()
+    expect(looksSdh(stream)).toBe(true)
+  })
+
+  it('lets a classification of full beat a title saying SDH, rather than the title beating the classification', () => {
+    // The judgement, stated the way round it is made: the classification was
+    // reached from the cues in the track, and the title was written by
+    // whichever tool last touched the file.
+    const stream = subtitle({ identity: 'full', identityConfidence: 'read', title: 'English SDH' })
+    expect(looksSdh(stream)).toBe(false)
+  })
+
+  it('lets a classification answer no as well as yes, so a junk track is not forced for its name', () => {
+    expect(looksForced(subtitle({ identity: 'junk', identityConfidence: 'counted', title: 'Forced' }))).toBe(false)
+  })
+
+  it('lets a classification outrank the file\'s own flag, not only its title', () => {
+    const stream = subtitle({
+      identity: 'full',
+      identityConfidence: 'read',
+      disposition: flags({ hearingImpaired: true })
+    })
+    expect(looksSdh(stream)).toBe(false)
+  })
+
+  it('still answers an unclassified track from its title, exactly as before', () => {
+    expect(looksForced(subtitle({ title: 'Signs & Songs' }))).toBe(true)
+    expect(looksSdh(subtitle({ title: 'English (SDH)' }))).toBe(true)
+    expect(looksForced(subtitle({ title: 'English' }))).toBe(false)
+    expect(looksSdh(subtitle({ title: 'English' }))).toBe(false)
+  })
+
+  it("still answers an unclassified track from the file's flags, exactly as before", () => {
+    expect(looksForced(subtitle({ disposition: flags({ forced: true }) }))).toBe(true)
+    expect(looksSdh(subtitle({ disposition: flags({ hearingImpaired: true }) }))).toBe(true)
+  })
+
+  it('says no to a track with no classification, no flag and no title, rather than guessing', () => {
+    expect(looksForced(subtitle())).toBe(false)
+    expect(looksSdh(subtitle())).toBe(false)
   })
 })

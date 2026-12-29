@@ -560,17 +560,29 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
       if (handler) args.push(`-metadata:s:${target}`, `handler_name=${handler}`)
     }
 
-    // Dispositions are copied from the source by default, so only emit an
-    // override where the plan actually changes something.
+    /*
+     * Dispositions are copied from the source by default, so only emit an
+     * override where the plan actually changes something.
+     *
+     * Every flag the plan can set has to appear twice below, and both halves
+     * are load-bearing for the same reason: `-disposition` replaces a track's
+     * whole set rather than adding to it. A flag missing from the list is
+     * cleared off a track that had it, which is why the source's other flags
+     * are copied back in rather than left out; a flag missing from the
+     * condition is a plan change that silently does nothing, because the
+     * argument is never emitted at all.
+     */
     const setDefault = change?.setDefault
     const setForced = change?.setForced
-    if (setDefault != null || setForced != null) {
+    const setHearingImpaired = change?.setHearingImpaired
+    if (setDefault != null || setForced != null || setHearingImpaired != null) {
       const flags: string[] = []
       const isDefault = setDefault ?? entry.source.disposition.default
       const isForced = setForced ?? entry.source.disposition.forced
+      const isHearingImpaired = setHearingImpaired ?? entry.source.disposition.hearingImpaired
       if (isDefault) flags.push('default')
       if (isForced) flags.push('forced')
-      if (entry.source.disposition.hearingImpaired) flags.push('hearing_impaired')
+      if (isHearingImpaired) flags.push('hearing_impaired')
       if (entry.source.disposition.visualImpaired) flags.push('visual_impaired')
       if (entry.source.disposition.commentary) flags.push('comment')
       if (entry.source.disposition.original) flags.push('original')

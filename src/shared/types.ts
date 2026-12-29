@@ -317,13 +317,32 @@ export interface TrackPlanChange {
   /**
    * Track name to write.
    *
-   * Only ever set by hand: nothing in the rules has an opinion about what a
-   * track should be called. Unlike a language or a flag it is not a
-   * fixed-width field, so writing one means rewriting the file.
+   * No longer only ever set by hand. A rule may have an opinion about what a
+   * track is called, and the subtitle classifier is the first that does: a
+   * kind worked out from a track's cues is worth nothing to the person
+   * watching until it is written somewhere their client will show it.
+   *
+   * It is still the expensive one of these. Unlike a language or a flag a
+   * name is not a fixed-width field, so writing one means rewriting the file
+   * rather than editing its header — which is the reason the rule that sets
+   * it ships switched off, and the reason nothing else should start setting
+   * it casually.
    */
   setTitle?: string
   setDefault?: boolean
   setForced?: boolean
+  /**
+   * The hearing-impaired flag to write.
+   *
+   * A track an SDH classification has identified should say so in the one
+   * place a client reads rather than only in its name: Plex offers and
+   * avoids these tracks on the flag, and a viewer who does not want captions
+   * for the doorbell should not have to read track names to escape them.
+   *
+   * Like the other two it is a fixed-width field in the header, so setting
+   * it costs nothing beyond the remux already being done.
+   */
+  setHearingImpaired?: boolean
   /** Stream is dropped from the output entirely. */
   drop?: boolean
   /**

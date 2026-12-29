@@ -86,13 +86,44 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
   return COMMENTARY_PATTERNS.some((pattern) => pattern.test(title))
 }
 
+/*
+ * What a subtitle track is for, asked of one track.
+ *
+ * Both of these ask three questions in the same order, and the order is the
+ * whole of what changed here. First the classification the scan worked out
+ * from the track's own cues, because that is evidence about what is in the
+ * track; then the disposition flag, which is somebody's claim about it, made
+ * on purpose and worth taking seriously; then the title, which is a
+ * convention and the weakest of the three. This library is why the order is
+ * that way round. Its files carry no track titles and largely no
+ * dispositions, so for most of them the second and third questions have no
+ * answer at all, both predicates have always said no, and the three rules
+ * built on them — the subtitle half of `track-order`, `track-default-subtitle`
+ * and `track-forced-subtitle` — have never once fired.
+ *
+ * An absent `identity` is not an answer of "no". It is the classifier
+ * declining to say: a track that reported no cue count, an image track, a
+ * large text track that is either full or SDH and cannot be told apart from
+ * counts alone. Those have to fall through to the flag and the title exactly
+ * as they did before this release, or the majority of files that gain an
+ * answer would be paid for by the minority that already had a title and were
+ * already working.
+ *
+ * Where the classifier does answer it answers outright, negatively included:
+ * a track classified `full` is not SDH however its title reads. That is a
+ * judgement rather than a tautology, and it goes this way because the
+ * classification was reached from the cues in the track while the title was
+ * written by whichever tool last touched the file.
+ */
 export function looksForced(stream: SubtitleStream): boolean {
+  if (stream.identity != null) return stream.identity === 'forced'
   if (stream.disposition.forced) return true
   const title = stream.title ?? ''
   return FORCED_TITLE_PATTERNS.some((pattern) => pattern.test(title))
 }
 
 export function looksSdh(stream: SubtitleStream): boolean {
+  if (stream.identity != null) return stream.identity === 'sdh'
   if (stream.disposition.hearingImpaired) return true
   const title = stream.title ?? ''
   return SDH_TITLE_PATTERNS.some((pattern) => pattern.test(title))

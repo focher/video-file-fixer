@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
-import type { AppSettings, EncoderCapabilities } from '@shared/types.js'
+import type { AppSettings, EncoderCapabilities, SubtitleStream, TrackPlanChange } from '@shared/types.js'
 import {
   buildRepairCommand,
   buildSubtitleMuxCommand,
@@ -231,6 +231,70 @@ describe('buildRepairCommand — track flags', () => {
     const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
     // The commentary flag survives even though `default` is being cleared.
     expect(valueAfter(args, '-disposition:a:1')).toBe('comment')
+  })
+})
+
+/*
+ * `-disposition` replaces a track's whole set of flags rather than adding to
+ * it, so the emit is all or nothing: it has to carry every flag the track
+ * should end up with, and it has to be emitted at all for any override to
+ * reach ffmpeg. These cover the new third flag on both counts, because a
+ * plan whose only change is the hearing-impaired one is exactly the plan the
+ * subtitle classifier produces.
+ */
+describe('buildRepairCommand — the hearing-impaired flag', () => {
+  /** A film with one text subtitle track, plus whatever the plan wants done to it. */
+  function argsWithSubtitleChange(
+    change: Partial<TrackPlanChange>,
+    subtitleOverrides: Partial<SubtitleStream> = {}
+  ): string[] {
+    const result = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, language: 'eng' }),
+        subtitle({ index: 2, language: 'eng', ...subtitleOverrides })
+      ]),
+      DEFAULT_SETTINGS
+    )
+    result.plan.trackChanges.push({
+      streamIndex: 2,
+      kind: 'subtitle',
+      reason: 'test',
+      ...change
+    })
+    return buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT }).args
+  }
+
+  it('writes hearing_impaired onto a track the plan marks as SDH', () => {
+    const args = argsWithSubtitleChange({ setHearingImpaired: true })
+    expect(valueAfter(args, '-disposition:s:0')?.split('+')).toContain('hearing_impaired')
+  })
+
+  it('takes hearing_impaired off a track that had it when the plan says false', () => {
+    const args = argsWithSubtitleChange(
+      { setHearingImpaired: false },
+      { disposition: flags({ hearingImpaired: true }) }
+    )
+    expect(valueAfter(args, '-disposition:s:0')?.split('+')).not.toContain('hearing_impaired')
+  })
+
+  it('emits the disposition at all when the flag is the only thing being changed', () => {
+    // Left out of the condition this is the bug that does not look like one:
+    // the plan says SDH, nothing is emitted, and the file comes back unchanged
+    // with no error anywhere to say why.
+    const args = argsWithSubtitleChange({ setHearingImpaired: true })
+    expect(args).toContain('-disposition:s:0')
+  })
+
+  it('keeps the flags the plan said nothing about, since the list replaces the set', () => {
+    // `original` rather than `forced` as the bystander flag on purpose: a
+    // forced subtitle is something the subtitle rules have an opinion about,
+    // and this test is about the flags they do not.
+    const args = argsWithSubtitleChange(
+      { setHearingImpaired: true },
+      { disposition: flags({ original: true }) }
+    )
+    expect(valueAfter(args, '-disposition:s:0')?.split('+').sort()).toEqual(['hearing_impaired', 'original'])
   })
 })
 
