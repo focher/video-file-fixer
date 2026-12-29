@@ -657,6 +657,42 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * quietly replaced by the database's, and the match still says who made
      * it and carries that service's own id.
      */
+    /*
+     * The three answers that come out of the database's *episode* endpoint,
+     * which is the one call in this merge addressed by number rather than by
+     * id — and therefore the one that can be about the wrong thing.
+     *
+     * The id is a fact: the identifying service carried it, and asked under
+     * it the database is describing the same film or the same series. The
+     * season and episode numbers are not. They are *this* match's numbers,
+     * and two services do not always count a show the same way — anime,
+     * aired against DVD — so where they disagree the episode that comes back
+     * is a real episode of the right series and the wrong instalment. Taking
+     * anything of it would be the substitution this whole list exists to
+     * stop, arriving through the empty door instead of the full one.
+     *
+     * So on an episode match all three take nothing. A summary goes into
+     * `synopsis`, `description` and `sdes`; a date into the air date; and
+     * `episodeTitle` is the worst of them, because it becomes `tags.title`
+     * and fills `{title}` in the episode naming pattern — the wrong
+     * instalment's name would be written into the file and into the file's
+     * own name, under the identifying service's provider id. An episode
+     * nobody has a title or a synopsis for carries none, which is honest; a
+     * possibly-wrong one is not.
+     *
+     * Everything left in the list below keeps its fallback. The year, the
+     * genres, the network, the certificate, the studios and the series' own
+     * summary all describe the show or the film rather than an instalment of
+     * it, and there is no numbering in any of them to miscount.
+     */
+    const episodeAddressed: Pick<MetadataMatch, 'overview' | 'episodeTitle' | 'date'> = isEpisodeMatch(match)
+      ? { overview: match.overview, episodeTitle: match.episodeTitle, date: match.date }
+      : {
+          overview: match.overview ?? filled.overview,
+          episodeTitle: match.episodeTitle ?? filled.episodeTitle,
+          date: match.date ?? filled.date
+        }
+
     return {
       ...filled,
       provider: match.provider,
@@ -666,38 +702,14 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       filePath: match.filePath,
       note: match.note,
       year: match.year ?? filled.year,
-      date: match.date ?? filled.date,
       genres: match.genres?.length ? match.genres : filled.genres,
       network: match.network ?? filled.network,
       certification: match.certification ?? filled.certification,
       studios: match.studios?.length ? match.studios : filled.studios,
-      episodeTitle: match.episodeTitle ?? filled.episodeTitle,
-      /*
-       * The prose, which was the one thing here that was being overwritten.
-       *
-       * These two go into `synopsis`, `description` and `sdes`, so a match
-       * labelled as one service's and carrying another's summary is the
-       * visible kind of wrong.
-       *
-       * The series' own summary takes the database's where there is none to
-       * keep, like everything above it: it describes the show rather than an
-       * instalment, so there is no numbering for the two services to
-       * disagree about, and a film has no numbering either — asked under the
-       * id the identifying service carried, the database is describing the
-       * same film.
-       *
-       * An episode is the exception, and takes nothing. The database is
-       * addressed with *this* match's season and episode numbers, and where
-       * the two services order a show differently — anime, aired against DVD
-       * — what comes back is a real episode of the right series and the
-       * wrong instalment. Letting it fill an empty `overview` would be the
-       * very defect this list exists to stop, arriving through the empty
-       * door instead of the full one. An episode the identifying service has
-       * no synopsis for shows none, which is honest; a possibly-wrong one is
-       * not.
-       */
-      overview: isEpisodeMatch(match) ? match.overview : (match.overview ?? filled.overview),
-      seriesOverview: match.seriesOverview ?? filled.seriesOverview
+      seriesOverview: match.seriesOverview ?? filled.seriesOverview,
+      // The three above, and last so that neither `...filled` nor anything
+      // in this list can quietly put one of them back.
+      ...episodeAddressed
     }
   }
 

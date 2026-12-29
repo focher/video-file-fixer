@@ -827,6 +827,15 @@ export class IntakeRun {
      * An edit made by hand keeps its own `match` where it has one: that is
      * the answer the person was looking at when they typed, and this must
      * not overwrite it with whatever the automatic pass had settled on.
+     *
+     * Where it has none — somebody typed the tags without searching, on a
+     * row an earlier round had already matched — the row's match is taken
+     * anyway, and that is on purpose rather than by oversight. The credit it
+     * earns is then for words the person typed, which is one credit too
+     * many; the alternative is no credit for a row that is still showing
+     * TheTVDB's series name in Arrivals and may still be named from their
+     * tags, which is one too few. Of the two mistakes only the second is a
+     * licence term broken, and the Arrivals pane credits that row regardless.
      */
     const withHd: MetadataEdit = { ...hdEdit, match: hdEdit.match ?? item.match }
 

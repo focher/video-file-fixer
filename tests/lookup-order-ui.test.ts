@@ -571,13 +571,15 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
     // never leaves: the rows and their logs are the answer, and no dialog
     // was opened. Conditional on the rows actually drawn.
     expect(jobs).toContain('{visible.some((job) => job.creditsTvdb) ? <TvdbCredit className="muted" /> : null}')
-    // Both answers a job can be built out of, asked together. A repair that
-    // identified itself carries the match on its lookup note; an arrival and
-    // a file named on the metadata screen carry it on the edit, and that
-    // route reaches the queue with no lookup note at all.
-    expect(runner).toContain(
-      "const creditTvdb = creditsTvdb([lookup?.found === true ? lookup.match : undefined, options.edits?.match])"
-    )
+    // Both answers a job can be built out of, asked together: a repair that
+    // identified itself carries the match on its lookup note, while an
+    // arrival and a file named on the metadata screen carry it on the edit
+    // and reach the queue with no lookup note at all. Only the second of the
+    // two is pinned here, because narrowing back to the lookup alone is the
+    // regression that reopens the debt and the rest of the condition is
+    // covered behaviourally in `auto-metadata.test.ts` — a `.ts` surface can
+    // be driven, where the four `.tsx` ones above cannot.
+    expect(runner).toContain('options.edits?.match')
   })
 
   /*

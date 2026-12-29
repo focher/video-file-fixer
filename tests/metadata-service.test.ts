@@ -328,12 +328,23 @@ describe('filling in what the search did not say', () => {
         }
       },
       'episodes/default': {
-        data: { episodes: [{ name: 'Hello, Ms. Cobel', overview: 'TheTVDB on the episode.', seasonNumber: 2, number: 6 }] }
+        data: {
+          episodes: [
+            {
+              name: 'Hello, Ms. Cobel',
+              overview: 'TheTVDB on the episode.',
+              aired: '2025-02-13',
+              seasonNumber: 2,
+              number: 6
+            }
+          ]
+        }
       },
       'tv/95396?': { id: 95_396, name: 'Severance', overview: 'TMDB on the series.' },
       'season/2/episode/6': {
         name: 'Attila',
         overview: 'TMDB on the episode.',
+        air_date: '2025-02-14',
         credits: { cast: [{ name: 'Adam Scott' }] }
       }
     })
@@ -360,6 +371,11 @@ describe('filling in what the search did not say', () => {
     // And neither summary is the database's, although both of its were sent.
     expect(full.overview).toBe('TheTVDB on the episode.')
     expect(full.seriesOverview).toBe('TheTVDB on the series.')
+    // Nor the episode's own title and date, which came out of the same call
+    // and are addressed by the same numbers. The title is the one that ends
+    // up in the file name.
+    expect(full.episodeTitle).toBe('Hello, Ms. Cobel')
+    expect(full.date).toBe('2025-02-13')
   })
 
   /*
@@ -367,28 +383,34 @@ describe('filling in what the search did not say', () => {
    *
    * A gap is the one case the `??` above would have let the database fill,
    * and for an episode that is no safer than an overwrite: the numbers it is
-   * asked with are still this match's, so the synopsis that comes back is
-   * still possibly the wrong instalment's, and it would still be tagged into
-   * the file under the identifying service's name. An episode nobody has a
-   * synopsis for shows none.
+   * asked with are still this match's, so what comes back is still possibly
+   * the wrong instalment's, and it would still be tagged into the file under
+   * the identifying service's name.
+   *
+   * All three of the episode endpoint's answers, because all three are
+   * addressed the same way. The title is the one that does the most damage:
+   * it becomes `tags.title` and fills `{title}` in the episode naming
+   * pattern, so a wrong one is written into the file and into the file's own
+   * name.
    *
    * The series' summary is a different question and keeps its fallback.
    * There is no numbering in it to disagree about — it describes the show —
    * so the database under the id the first service carried is describing the
    * same thing.
    */
-  it('leaves an episode with no synopsis without one, rather than taking the database’s', async () => {
+  it('leaves an episode’s own title, date and synopsis empty rather than taking the database’s', async () => {
     const net = transport({
       '/v4/series/371980/extended': {
         // No `overview`: TheTVDB has nothing to say about the series either.
         data: { id: 371_980, name: 'Severance', remoteIds: [{ id: '95396', type: 2, sourceName: 'TheMovieDB.com' }] }
       },
-      // The episode is known by name and number and by nothing else.
-      'episodes/default': { data: { episodes: [{ name: 'Hello, Ms. Cobel', seasonNumber: 2, number: 6 }] } },
+      // The episode is known by its numbers and by nothing else at all.
+      'episodes/default': { data: { episodes: [{ seasonNumber: 2, number: 6 }] } },
       'tv/95396?': { id: 95_396, name: 'Severance', overview: 'TMDB on the series.' },
       'season/2/episode/6': {
         name: 'Attila',
         overview: 'TMDB on some episode or other.',
+        air_date: '2025-02-14',
         credits: { cast: [{ name: 'Adam Scott' }] }
       }
     })
@@ -405,11 +427,13 @@ describe('filling in what the search did not say', () => {
     })
     if (isProblem(full)) throw new Error(full.problem)
 
-    // The call happened — this is not a test of a lookup that never ran.
+    // The call happened — this is not a test of a lookup that never ran,
+    // and the database did send all three of the answers below.
     expect(full.cast).toEqual(['Adam Scott'])
-    // The episode's own summary is simply missing, and stays missing.
     expect(full.overview).toBeUndefined()
-    // The series' is not, because the series is not numbered.
+    expect(full.episodeTitle).toBeUndefined()
+    expect(full.date).toBeUndefined()
+    // The series' summary is not, because the series is not numbered.
     expect(full.seriesOverview).toBe('TMDB on the series.')
   })
 
@@ -428,6 +452,7 @@ describe('filling in what the search did not say', () => {
         id: 593,
         title: 'Solaris',
         overview: 'TMDB on the film.',
+        release_date: '1972-03-20',
         credits: { cast: [{ name: 'Donatas Banionis' }] }
       }
     })
@@ -440,6 +465,9 @@ describe('filling in what the search did not say', () => {
 
     expect(full.provider).toBe('radarr')
     expect(full.overview).toBe('TMDB on the film.')
+    // And its release date, for the same reason: a film has no instalment
+    // number for the two services to count differently.
+    expect(full.date).toBe('1972-03-20')
   })
 
   it('asks nobody else when there is no database set up to ask', async () => {
