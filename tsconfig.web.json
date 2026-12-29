@@ -2,7 +2,8 @@
   "include": [
     "src/renderer/src/**/*",
     "src/shared/**/*",
-    "tests/tauri-host.test.ts"
+    "tests/tauri-host.test.ts",
+    "tests/dom/**/*"
   ],
   "compilerOptions": {
     "composite": true,
