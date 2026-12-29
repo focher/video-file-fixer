@@ -75,10 +75,10 @@ export function preferred(kind: MetadataKind, enabled: readonly string[]): Metad
  * kind ahead of the other. Both are given up on purpose: a flat list cannot
  * encode an order that depends on the kind, and a tie-break kept here would be
  * a second opinion about order living in the registry, which is what making
- * the order a setting removes. The cost
- * is that somebody running both Radarr and Sonarr, whose file was guessed as
- * the kind of the one listed second, pays one wasted round trip ("no film at
- * that path") before the right one is asked.
+ * the order a setting removes. The cost is that somebody running both Radarr
+ * and Sonarr, whose file was guessed as the kind of the one listed second,
+ * pays one wasted round trip ("no film at that path") before the right one is
+ * asked.
  */
 export function askOrder(guess: MetadataKind, enabled: readonly string[]): MetadataProvider[] {
   return inListedOrder(enabled).filter(
