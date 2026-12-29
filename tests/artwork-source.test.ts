@@ -737,7 +737,9 @@ describe('the order the ladder is walked in', () => {
 
   it('falls on to the folder when the services ahead of it have nothing', async () => {
     const nothing: ArtworkProvider = { id: 'apple', name: 'tv.apple.com', ask: async () => [], get: async () => undefined }
+    const askedApple = vi.spyOn(nothing, 'ask')
     const found = await make([nothing], ['apple', 'neighbours']).find(episodeRequest({ season: 1, match }))
+    expect(askedApple).toHaveBeenCalledTimes(1)
     expect(found?.artwork.bytes).toEqual(seasonOneArt)
   })
 
@@ -771,6 +773,14 @@ describe('the order the ladder is walked in', () => {
     expect(found?.artwork.bytes).toEqual(seasonOneArt)
   })
 
+  it('gives nothing, and does not throw, when the saved order is not a list', async () => {
+    for (const broken of [undefined, null, 'apple', 7, { 0: 'apple' }]) {
+      const finder = artworkFinder({ host, settings: { ...settings, artworkOrder: broken as never }, providers: [apple()] })
+      await expect(finder.find(episodeRequest({ season: 1, match }))).resolves.toBeUndefined()
+    }
+    expect(appleAsks).toBe(0)
+  })
+
   it('asks a source named twice only once', async () => {
     const found = await make(
       [
@@ -791,7 +801,7 @@ describe('the order the ladder is walked in', () => {
     expect(found?.from).toBe('themoviedb.org')
   })
 
-  it('scans the folder once when neighbours is named twice', async () => {
+  it('lists the folder once when neighbours is named twice (the scan cache holds that, not the walk)', async () => {
     await walk(['neighbours', 'neighbours']).find(episodeRequest({ season: 2, match }))
     expect(listed.length).toBe(new Set(listed).size)
   })

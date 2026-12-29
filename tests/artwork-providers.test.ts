@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
+import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
 import { artworkProviders, tmdbImages } from '@shared/plex/artwork-providers.js'
 import type { HttpReply, HttpRequest } from '@shared/providers/http.js'
 import type { AppSettings } from '@shared/types.js'
@@ -71,6 +72,19 @@ describe('the register of services', () => {
     const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
     expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'themoviedb.org'])
     expect(providers.map((one) => one.id)).toEqual(['apple', 'tmdb'])
+  })
+})
+
+describe('the registry of sources', () => {
+  it('has a name and a hint for every id a shipped provider answers to', () => {
+    const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
+    for (const one of providers) expect(Object.keys(ARTWORK_SOURCES)).toContain(one.id)
+  })
+
+  it('lists every source in the registry order, and that is the default order', () => {
+    expect([...ARTWORK_SOURCE_ORDER].sort()).toEqual(Object.keys(ARTWORK_SOURCES).sort())
+    expect(new Set(ARTWORK_SOURCE_ORDER).size).toBe(ARTWORK_SOURCE_ORDER.length)
+    expect(DEFAULT_SETTINGS.artworkOrder).toEqual([...ARTWORK_SOURCE_ORDER])
   })
 })
 

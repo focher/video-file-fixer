@@ -655,10 +655,11 @@ export class IntakeRun {
   /**
    * The finder, with the database half taken from `artworkProviders`.
    *
-   * Which services are asked for a picture, in which order, and the rule
-   * that every refusal is "no picture" rather than an error, is one policy
-   * — and the Library asks in exactly the same way. It is written once, in
-   * `artwork-providers.ts`, so the two cannot drift.
+   * Which services exist to be asked, and the rule that every refusal is
+   * "no picture" rather than an error, is one policy — and the Library asks
+   * in exactly the same way. It is written once, in `artwork-providers.ts`,
+   * so the two cannot drift. The order they are asked in is
+   * `settings.artworkOrder`, walked by the finder.
    */
   private finder(): ReturnType<typeof artworkFinder> {
     this.artwork ??= artworkFinder({

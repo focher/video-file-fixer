@@ -1,5 +1,5 @@
 /**
- * The services the artwork ladder asks, and the order it asks them in.
+ * The services the artwork ladder can ask.
  *
  * This is the one place that knows a database exists. `artwork-source.ts`
  * walks the ladder and knows only `ArtworkProvider`; everything about who is

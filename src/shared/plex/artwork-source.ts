@@ -1,22 +1,27 @@
 /**
  * What picture should this file get?
  *
- * Two places are asked, in this order, and either may come back empty-handed.
+ * The places a picture can come from are walked in the order
+ * `settings.artworkOrder` names them, and any of them may come back
+ * empty-handed. The order is a setting; nothing in this file assumes one.
  *
- * The files beside it come first. A library built over years by other tools is
- * inconsistent between seasons and consistent within one: one season carries
- * posters, the next carries stills, most films carry stills. A poster fetched
- * from a database would be right in the abstract and wrong next to the eleven
- * files already in that folder, and copying from a neighbour is how a new file
- * stops looking like an intruder. Only when no neighbour carries a picture is
- * a service asked.
+ * As shipped, the files beside it come first. A library built over years by
+ * other tools is inconsistent between seasons and consistent within one: one
+ * season carries posters, the next carries stills, most films carry stills. A
+ * poster fetched from a database would be right in the abstract and wrong next
+ * to the eleven files already in that folder, and copying from a neighbour is
+ * how a new file stops looking like an intruder. That is the default and the
+ * argument for it, not a rule of the ladder: a person may demote the neighbour
+ * rung or switch it off, and an order without `neighbours` never reads the
+ * folder at all.
  *
  * Which services those are is deliberately not known here. This file holds
- * the ladder and nothing else: it is handed `ArtworkProvider`s, asks them in
- * the order it was given them, takes the first picture any of them yields,
- * and reports it under the name that provider gave. The implementations live
- * in `artwork-providers.ts`, and adding one there must never mean editing
- * this file — which is the point of the provider being injected at all.
+ * the ladder and nothing else: it is handed `ArtworkProvider`s, finds each one
+ * the order names by its `id`, takes the first picture any rung yields, and
+ * reports it under the name that provider gave. An id nothing answers to is
+ * skipped and one named twice is asked once. The implementations live in
+ * `artwork-providers.ts`, and adding one there must never mean editing this
+ * file — which is the point of the provider being injected at all.
  *
  * Nothing here throws. A share that is not mounted, a file that vanished
  * mid-scan, a range read that times out and a database that answers 500 each
@@ -409,7 +414,10 @@ export function artworkFinder(deps: ArtworkDeps): {
       if (!settings.artwork) return undefined
       // A source named twice is asked once; the first place it holds counts.
       const walked = new Set<string>()
-      for (const id of settings.artworkOrder) {
+      // Settings are read off disk with no shape check; an order that is not a
+      // list is an empty one, not a reason for `find` to reject.
+      const order: unknown = settings.artworkOrder
+      for (const id of Array.isArray(order) ? (order as string[]) : []) {
         if (walked.has(id)) continue
         walked.add(id)
         /*
