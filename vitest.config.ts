@@ -51,7 +51,15 @@ export default defineConfig({
         resolve: shared,
         // `.ts` as well as `.tsx`: see the node project's note above — a DOM
         // test with no JSX in it still belongs in a document.
-        test: { name: 'dom', environment: 'jsdom', include: ['tests/dom/**/*.test.{ts,tsx}'] }
+        test: {
+          name: 'dom',
+          environment: 'jsdom',
+          include: ['tests/dom/**/*.test.{ts,tsx}'],
+          // Everything a document test may assume, including a localStorage
+          // that exists and is empty. See the file: this is the difference
+          // between a green run here and a green run in CI.
+          setupFiles: ['./tests/dom/setup.ts']
+        }
       }
     ]
   }
