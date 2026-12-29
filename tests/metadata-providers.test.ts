@@ -58,13 +58,10 @@ describe('the provider list', () => {
     expect(metadataProviderById('imdb')).toBeUndefined()
   })
 
-  /*
-   * The whole ordering rule in one assertion: the thing that put the file
-   * there is asked before the database that has never seen it.
-   */
-  it('asks what knows the file before what has to guess at it', () => {
-    expect(preferred('movie', ['tmdb', 'radarr']).map((p) => p.id)).toEqual(['radarr', 'tmdb'])
-    expect(preferred('tv', ['tmdb', 'sonarr']).map((p) => p.id)).toEqual(['sonarr', 'tmdb'])
+  /* The registry has no opinion: whatever order was set is the order asked. */
+  it('keeps the order that was set', () => {
+    expect(preferred('movie', ['tmdb', 'radarr']).map((p) => p.id)).toEqual(['tmdb', 'radarr'])
+    expect(preferred('tv', ['sonarr', 'tmdb']).map((p) => p.id)).toEqual(['sonarr', 'tmdb'])
   })
 
   it('leaves out a provider that cannot answer about this kind', () => {

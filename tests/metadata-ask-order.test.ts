@@ -7,20 +7,43 @@
 
 import { describe, expect, it } from 'vitest'
 import { askOrder } from '@shared/metadata/providers/index.js'
-import { metadataSession, type MetadataNet } from '@shared/metadata/service.js'
+import { anythingAskable, askable, metadataSession, type MetadataNet } from '@shared/metadata/service.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { isProblem, type HttpReply, type HttpRequest } from '@shared/metadata/providers/types.js'
 import type { AppSettings } from '@shared/types.js'
 
 describe('askOrder', () => {
-  it('asks Sonarr about a file the name reads as a film', () => {
-    const ids = askOrder('movie', ['radarr', 'sonarr', 'tmdb']).map((p) => p.id)
-    expect(ids).toEqual(['radarr', 'sonarr', 'tmdb'])
+  it('asks in the order that was set, not the order the registry prefers', () => {
+    expect(askOrder('movie', ['tmdb', 'radarr', 'sonarr']).map((p) => p.id)).toEqual([
+      'tmdb',
+      'radarr',
+      'sonarr'
+    ])
   })
 
-  it('asks Radarr about a file the name reads as an episode', () => {
-    const ids = askOrder('tv', ['radarr', 'sonarr', 'tmdb']).map((p) => p.id)
-    expect(ids).toEqual(['sonarr', 'radarr', 'tmdb'])
+  it('asks the other way round when that is the order that was set', () => {
+    expect(askOrder('tv', ['sonarr', 'tmdb']).map((p) => p.id)).toEqual(['sonarr', 'tmdb'])
+  })
+
+  it('still asks a service that identifies by path about a file read as the other kind', () => {
+    expect(askOrder('movie', ['sonarr', 'tmdb']).map((p) => p.id)).toEqual(['sonarr', 'tmdb'])
+  })
+
+  it('asks the database once, and a service that identifies by path whatever the guess', () => {
+    expect(askOrder('tv', ['tmdb', 'radarr']).map((p) => p.id)).toEqual(['tmdb', 'radarr'])
+  })
+
+  it('skips an id no provider answers to', () => {
+    expect(askOrder('movie', ['thetvdb', 'tmdb']).map((p) => p.id)).toEqual(['tmdb'])
+  })
+
+  it('asks a service named twice only once', () => {
+    expect(askOrder('movie', ['tmdb', 'tmdb']).map((p) => p.id)).toEqual(['tmdb'])
+  })
+
+  it('treats an emptied list as a deliberate choice rather than a broken setting', () => {
+    expect(askOrder('movie', []).map((p) => p.id)).toEqual([])
+    expect(anythingAskable({ ...DEFAULT_SETTINGS, namingOrder: [] }, 'movie')).toBe(false)
   })
 
   it('leaves out a service that is switched off', () => {
@@ -29,6 +52,26 @@ describe('askOrder', () => {
 
   it('asks the database once, for the kind that was guessed', () => {
     expect(askOrder('tv', ['tmdb']).filter((p) => p.id === 'tmdb')).toHaveLength(1)
+  })
+})
+
+describe('askable', () => {
+  it('offers the services in the order they were set', () => {
+    expect(
+      askable({
+        ...DEFAULT_SETTINGS,
+        namingOrder: ['tmdb', 'radarr'],
+        tmdbCredential: 'tmdb-key',
+        radarrUrl: 'http://nas:7878',
+        radarrApiKey: 'a-radarr-key'
+      })
+    ).toEqual(['tmdb', 'radarr'])
+  })
+
+  it('skips an unknown id and a repeated one', () => {
+    expect(
+      askable({ ...DEFAULT_SETTINGS, namingOrder: ['thetvdb', 'tmdb', 'tmdb'], tmdbCredential: 'k' })
+    ).toEqual(['tmdb'])
   })
 })
 

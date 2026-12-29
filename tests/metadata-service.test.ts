@@ -26,7 +26,7 @@ const EPISODE = '/Volumes/media/TV/Dark/Season 01/Dark - S01E03.mkv'
 
 const EVERYTHING: AppSettings = {
   ...DEFAULT_SETTINGS,
-  namingOrder: ['tmdb', 'radarr', 'sonarr'],
+  namingOrder: ['radarr', 'sonarr', 'tmdb'],
   tmdbCredential: 'a-tmdb-key',
   radarrUrl: 'http://nas:7878',
   radarrApiKey: 'a-radarr-key',

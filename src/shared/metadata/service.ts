@@ -24,7 +24,7 @@
  */
 
 import type { AppSettings } from '../types.js'
-import { askOrder, METADATA_PROVIDERS, preferred } from './providers/index.js'
+import { askOrder, METADATA_PROVIDERS, metadataProviderById, preferred } from './providers/index.js'
 import type {
   HttpReply,
   HttpRequest,
@@ -81,7 +81,7 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
 /**
  * Which services are to be asked at all.
  *
- * A service is asked when it is switched on *and* it has what it needs. The
+ * Listed in the order the user set. A service is asked when it is switched on *and* it has what it needs. The
  * second half matters: a Radarr left switched on with its address cleared
  * would otherwise be asked and refuse, once per file, for nothing. `lookUp`
  * still reports the unfinished ones ("No Radarr address."), so that a file
@@ -89,13 +89,19 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
  * sends a request to them.
  */
 export function askable(settings: AppSettings): string[] {
-  return METADATA_PROVIDERS.filter((provider) => {
-    if (!settings.namingOrder.includes(provider.id)) return false
+  const seen = new Set<string>()
+  const ids: string[] = []
+  for (const id of settings.namingOrder) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    const provider = metadataProviderById(id)
+    if (!provider) continue
     const credential = credentialFor(provider, settings)
-    if (provider.needs === 'url-and-api-key') return Boolean(credential.url && credential.apiKey)
-    if (provider.needs === 'api-key') return Boolean(credential.apiKey)
-    return true
-  }).map((provider) => provider.id)
+    if (provider.needs === 'url-and-api-key' && !(credential.url && credential.apiKey)) continue
+    if (provider.needs === 'api-key' && !credential.apiKey) continue
+    ids.push(provider.id)
+  }
+  return ids
 }
 
 /**
