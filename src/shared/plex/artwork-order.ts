@@ -31,7 +31,10 @@ export const ARTWORK_SOURCES: Record<
   },
   tmdb: {
     name: 'themoviedb.org',
-    hint: 'Needs a themoviedb.org key or token.',
+    // What it is good for, as every hint here says — not what it requires.
+    // A row ticked without its key already says so underneath, in the one
+    // sentence the list control renders for exactly that.
+    hint: 'A poster or a backdrop for almost anything, including what Apple has never heard of.',
     needs: 'tmdb-credential'
   }
 }

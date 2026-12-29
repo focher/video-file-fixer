@@ -826,7 +826,8 @@ export interface AppSettings {
    *
    * Applies to fetching only. Artwork copied from a neighbouring file keeps
    * whatever shape that neighbour has — matching what is already there is the
-   * point of copying, and the copy is tried first. Poster by default because
+   * point of copying, and where that copy sits in the ladder is
+   * `artworkOrder`'s to say, not this setting's. Poster by default because
    * it is the shape Plex's tile is cut for; a 16:9 image letterboxes badly in
    * it. There is no square: TMDB serves none, and the only catalogue that did
    * has been shut down.

@@ -78,7 +78,7 @@ function searchFor(
 
 export const tmdb: MetadataProvider = {
   id: TMDB_ID,
-  name: 'The Movie Database',
+  name: 'themoviedb.org',
   site: 'https://www.themoviedb.org/settings/api',
   needs: 'api-key',
   summary: 'The database most libraries are named from. Matches on the title guessed from the file name.',
@@ -94,7 +94,7 @@ export const tmdb: MetadataProvider = {
    *
    * The year narrows a TMDB search hard: asked for a title in a year that
    * film was not released in, it answers with nothing at all, which arrives
-   * as "The Movie Database found nothing" — the one answer that reads as
+   * as "themoviedb.org found nothing" — the one answer that reads as
    * "this film is not in the database". A year read out of a folder name is
    * exactly the thing that is wrong, so when the narrow search finds nothing
    * the wide one is worth asking.

@@ -105,7 +105,7 @@ export function anythingAskable(settings: AppSettings, kind: MetadataQuery['kind
  * A refusal with the service's name on it, unless it says so already.
  *
  * Every provider's own messages name the service, because they are shown on
- * their own as well — so prefixing unconditionally gives "The Movie Database:
+ * their own as well — so prefixing unconditionally gives "themoviedb.org:
  * TMDB answered 503."
  */
 function named(name: string, id: string, problem: string): string {

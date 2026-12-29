@@ -203,11 +203,11 @@ describe('the order services are asked in', () => {
 
     /*
      * "Radarr has no film at that path" alone reads as a failure of Radarr.
-     * Followed by "The Movie Database found nothing" it is the whole story,
+     * Followed by "themoviedb.org found nothing" it is the whole story,
      * and the second half is the one that says the guessed title was wrong.
      */
     expect(answer.problem).toContain('Radarr')
-    expect(answer.problem).toContain('Movie Database')
+    expect(answer.problem).toContain('themoviedb.org')
   })
 
   it('says plainly when nothing is set up rather than reporting a failure', async () => {
@@ -418,7 +418,7 @@ describe('when the transport itself fails', () => {
 
   it('names the service that could not be reached', async () => {
     const answer = await metadataSession(throwing, settings).lookUp({ kind: 'movie', title: 'Dune' })
-    expect(isProblem(answer) && answer.problem).toContain('The Movie Database')
+    expect(isProblem(answer) && answer.problem).toContain('themoviedb.org')
   })
 
   it('reports a details call as a refusal too', async () => {
@@ -436,7 +436,7 @@ describe('when the transport itself fails', () => {
 /*
  * The report that prompted this: a Russian film in a folder named (1981)
  * that themoviedb.org has under 2012. The year goes into the search as a
- * filter, so the search came back empty and the log said "The Movie Database
+ * filter, so the search came back empty and the log said "themoviedb.org
  * found nothing" — which reads as "that film is not in the database" when
  * what happened was that the question had the wrong year in it.
  */

@@ -1014,10 +1014,13 @@ function buildApi() {
        * only when it is confident, so an uncertain answer leaves the file
        * exactly as it was rather than giving it somebody else's poster.
        *
-       * Matching is what wants Radarr, Sonarr or a themoviedb.org key. The
-       * picture that follows comes from Apple and wants none of them, which
-       * is why the button is not gated on any of it: with nothing
-       * configured the run still works and reaches the neighbours.
+       * Matching is what wants Radarr, Sonarr or a themoviedb.org key —
+       * and whether a match is wanted at all is `artworkOrder`'s business,
+       * not this function's: the ladder asks for one when it reaches a
+       * source that needs one and never before. Which is why the button is
+       * gated on the artwork switch and nothing else. The files next door
+       * and Apple TV each need nothing set up, so with nothing configured
+       * the run still works, wherever the order puts them.
        */
       giveArtwork: async (files: MediaFile[], runId: string): Promise<ArtworkRunReport> => {
         const run = { stopped: false }

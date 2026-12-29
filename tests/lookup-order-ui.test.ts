@@ -184,6 +184,52 @@ describe('copy that used to describe the old order', () => {
     expect(entry).not.toContain('themoviedb.org otherwise')
   })
 
+  /*
+   * The artwork half of the same sweep. These were the strings that still
+   * asserted the shipped ladder as a fact — on the menu entry for the
+   * feature whose order is now a setting, in the doc on the shape to
+   * fetch, and inside the control for changing the order itself.
+   */
+  it('no longer states the artwork order anywhere it used to', () => {
+    const types = readFrom('src/shared/types.ts')
+    const ladder = readFrom('src/shared/plex/library-artwork.ts')
+    const item = app.slice(app.indexOf("key: 'artwork'"), app.indexOf("key: 'metadata'"))
+
+    // Written with escapes in the source, as its siblings in that entry are.
+    expect(item).toContain('from wherever Settings \\u2192 Metadata says to look')
+    expect(item).not.toContain('from the files beside it')
+    expect(item).not.toContain('the ladder reaches Apple first')
+    expect(types).not.toContain('the copy is tried first')
+    expect(ladder).not.toContain('The neighbours had nothing')
+    expect(ladder).not.toContain('Where the ladder starts')
+    expect(bridge).not.toContain('comes from Apple and wants none of them')
+    const where = panel.slice(panel.indexOf('label="Where artwork comes from"'))
+    expect(where).not.toContain('the others are for where there is nothing to copy')
+  })
+
+  /*
+   * One service called three things in one section of one screen: the key
+   * field, the naming row and the artwork row, with nothing on screen
+   * saying the middle one was the same service — and the naming row's own
+   * remedy pointing at "the field above" under a different name.
+   */
+  it('calls themoviedb.org the same thing in both lists and on the key field', () => {
+    const sources = readFrom('src/shared/plex/artwork-order.ts')
+    const provider = readFrom('src/shared/metadata/providers/tmdb.ts')
+    expect(panel).toContain('label="themoviedb.org"')
+    expect(provider).toContain("name: 'themoviedb.org',")
+    expect(sources).toContain("name: 'themoviedb.org',")
+    expect(provider).not.toContain("name: 'The Movie Database'")
+  })
+
+  it('says what the artwork row is good for rather than what it needs', () => {
+    const sources = readFrom('src/shared/plex/artwork-order.ts')
+    // The "ticked but not set up" notice is rendered under the row already;
+    // the hint saying the same thing was the duplicate.
+    expect(sources).not.toContain("hint: 'Needs a themoviedb.org key or token.'")
+    expect(list).toContain('Switched on, but not set up. {row.setUpAt}')
+  })
+
   it('gates lookups on anything being askable, not on a themoviedb.org key', () => {
     const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
     expect(entry).toContain("disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv'))")

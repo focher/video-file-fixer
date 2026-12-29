@@ -1561,11 +1561,13 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'artwork',
                       label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
-                      hint: 'Find a picture for every selected file that has none \u2014 from the files beside it, and online for the ones with nobody beside them \u2014 and write it into the header without copying the film',
+                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
-                      // In particular not on a themoviedb.org key: the
-                      // ladder reaches Apple first and Apple asks for none.
+                      // In particular not on a themoviedb.org key: which
+                      // sources are asked, and in what order, is the list
+                      // under Settings \u2192 Metadata, and two of the three
+                      // need nothing set up.
                       disabled: !settings || !settings.artwork || artworkRun !== undefined,
                       disabledHint: artworkRun
                         ? 'One run at a time \u2014 stop the one going before starting another'
