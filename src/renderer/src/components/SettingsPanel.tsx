@@ -561,7 +561,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
   /** Switch a provider on or off in the list, keeping the rest as they were. */
   const setProvider = (id: string, on: boolean): void => {
     const without = settings.namingOrder.filter((entry) => entry !== id)
-    set({ namingOrder: on ? placeInOrder(without, id, METADATA_PROVIDERS.map((p) => p.id)) : without })
+    set({ namingOrder: on ? placeInOrder(without, id, METADATA_PROVIDERS.map((provider) => provider.id)) : without })
   }
 
   return (

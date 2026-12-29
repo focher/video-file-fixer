@@ -263,6 +263,10 @@ export function withDefaults(partial: Partial<AppSettings> | undefined | null): 
    */
   const wasASet = (partial as { metadataProviders?: unknown }).metadataProviders
   if (Array.isArray(wasASet) && partial.namingOrder === undefined) {
+    // A frozen list, deliberately not the provider registry: this is a one-time
+    // migration, so it must stay at the ids that could appear in a save made
+    // before the rename. A registry that later grows a fourth provider must not
+    // change how an old save upgrades.
     const registry = ['radarr', 'sonarr', 'tmdb']
     merged.namingOrder = wasASet
       .filter((id): id is string => typeof id === 'string')
