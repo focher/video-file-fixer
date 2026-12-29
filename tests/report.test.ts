@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
-import { buildFileReport, buildJobReport } from '@shared/report.js'
+import { buildDiagnosticsReport, buildFileReport, buildJobReport } from '@shared/report.js'
+import { TVDB_CREDIT_LINE } from '@shared/metadata/credit.js'
 import type { Job } from '@shared/types.js'
 import { mainAudio, mkv, mp4, video } from './fixtures.js'
 
@@ -103,6 +104,56 @@ describe('buildJobReport', () => {
     expect(text).toContain('# Video File Fixer repair report')
     expect(text).toContain('Done in 3.0s')
     expect(text).not.toContain('## Findings')
+  })
+})
+
+/*
+ * The diagnostics report, which is the one surface that cuts a log entry down.
+ *
+ * A failed job's last eight entries go into it and each entry's detail is
+ * trimmed, because eight untrimmed details in a row is a log file rather than
+ * something a person reads. TheTVDB's attribution lives at the end of a
+ * detail, and this report is pasted into bug threads and mails — so the trim
+ * is the one place in the app where a licence line could vanish silently, by
+ * nothing worse than somebody adding a line above it.
+ */
+describe('what the diagnostics report does with a long detail', () => {
+  function failed(detail: string): string {
+    return buildDiagnosticsReport({
+      jobs: [job({ state: 'failed', log: [{ at: 1_000, level: 'info', text: 'Queued remux', detail }] })],
+      trace: false
+    })
+  }
+
+  /** A queued entry shaped like the runner's, with the credit past the cut. */
+  const BEYOND =
+    'source     /in/Dark - S01E03.mkv\n' +
+    'target     /out/Dark - S01E03 - Past and Present.mp4\n' +
+    'container  mkv -> mp4\n' +
+    'mode       safe-remux\n' +
+    'plan       a remux\n' +
+    'naming     the pattern filled in\n' +
+    `\n${TVDB_CREDIT_LINE}`
+
+  it('keeps TheTVDB’s line when the cut would have dropped it', () => {
+    const text = failed(BEYOND)
+    expect(text).toContain('Series and episode information is provided by TheTVDB.com')
+    expect(text).toContain('https://thetvdb.com')
+    // What fitted above the credit is still there; the third test below is
+    // where the trim itself is held to still being a trim.
+    expect(text).toContain('naming     the pattern filled in')
+  })
+
+  it('does not print it a second time when it was inside the cut anyway', () => {
+    const text = failed(`source     /in/x.mkv\ntarget     /out/x.mp4\nplan       a remux\n\n${TVDB_CREDIT_LINE}`)
+    expect(text.split('Series and episode information is provided by')).toHaveLength(2)
+  })
+
+  it('trims a detail that owes nothing exactly as it always did', () => {
+    const text = failed('one\ntwo\nthree\nfour\nfive\nsix\nseven')
+    expect(text).toContain('        six')
+    expect(text).not.toContain('        seven')
+    expect(text).not.toContain('thetvdb.com')
   })
 })
 

@@ -24,6 +24,7 @@ import { explainProblem, nameFor, templateFor } from './plex/naming.js'
 import { episodeNumberFrom, tagsOf } from './plex/metadata.js'
 import { diagnoseMetrics, formatBytes, formatMs, metricsLines, phase, summarizeMetrics } from './metrics.js'
 import { traceReport, traceTotals } from './trace.js'
+import { TVDB_CREDIT_LINE } from './metadata/credit.js'
 
 export interface ReportContext {
   job: Job
@@ -461,6 +462,33 @@ export interface DiagnosticsContext {
   trace?: false
 }
 
+/**
+ * How much of a failed step's detail the diagnostics report prints.
+ *
+ * Enough to see what the step was doing, and short enough that eight of them
+ * in a row are still a report somebody will read rather than a log file.
+ */
+const DETAIL_LINES = 6
+
+/**
+ * A log entry's detail, cut to that length, with the attribution kept whatever
+ * the cut.
+ *
+ * The queued entry is the one this matters for: it ends in TheTVDB's line
+ * where the file was identified by them, and that line sat at index 5 — inside
+ * the cut by one line and by accident, so that one more line of detail
+ * anywhere above it would have dropped an attribution the licence requires.
+ * It is put back on the end instead, because a report is pasted into a bug
+ * thread and a mail, and it has to say where the series and episode names in
+ * it came from wherever it ends up.
+ */
+function detailLines(detail: string): string[] {
+  const lines = detail.split('\n')
+  const kept = lines.slice(0, DETAIL_LINES)
+  if (lines.includes(TVDB_CREDIT_LINE) && !kept.includes(TVDB_CREDIT_LINE)) kept.push(TVDB_CREDIT_LINE)
+  return kept
+}
+
 /** The settings that decide how fast a repair runs, rather than what it does. */
 function describePerformanceSettings(settings: AppSettings): string[] {
   return [
@@ -552,7 +580,7 @@ export function buildDiagnosticsReport(context: DiagnosticsContext): string {
       out.push('  Last steps:')
       for (const entry of job.log.slice(-8)) {
         out.push(`    ${entry.level === 'info' ? ' ' : entry.level === 'warn' ? '!' : 'x'} ${entry.text}`)
-        if (entry.detail) for (const line of entry.detail.split('\n').slice(0, 6)) out.push(`        ${line}`)
+        if (entry.detail) for (const line of detailLines(entry.detail)) out.push(`        ${line}`)
       }
     }
   }
