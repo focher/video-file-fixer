@@ -3,20 +3,26 @@
  *
  * These are used by the main process (analysis + job execution), the preload
  * bridge and the renderer. Keep this file dependency-free so the pure analysis
- * code in `src/shared/plex` stays unit-testable outside Electron: both imports
- * below are types and nothing else, erased at compile time, so neither puts a
- * module behind this one at run time.
+ * code in `src/shared/plex` stays unit-testable outside Electron: the one
+ * import below is a type and nothing else, erased at compile time, so no
+ * module stands behind this one at run time.
  *
- * The second of them points back into `src/shared/plex`, which looks like a
- * loop and is not one. What a subtitle track is for is defined beside the
- * classifier that works it out, because a kind nobody can produce and a
- * producer of kinds nobody declared are the two halves of the same defect;
- * only the name of the type travels here, to be hung on the stream the
- * classifier describes.
+ * It is worth being exact about which half of that sentence is doing the
+ * work, because the obvious shorter version is false. The module imported
+ * from is not itself nothing but types — `metadata/providers/types.ts` also
+ * carries a `baseUrl` helper and re-exports the HTTP module — so what keeps
+ * this file free of dependencies is the `import type`, not the name of the
+ * file it points at. Everything else here must arrive the same way, and
+ * nothing here may import a value.
+ *
+ * This is also why nothing in this file reaches into `src/shared/plex`. Types
+ * that a module in there needs are declared here, beside the interface whose
+ * fields hold them, so the arrows all run one way; two type-only arrows
+ * between the same pair of files compile cleanly today and become a run-time
+ * cycle the first time somebody adds a value import to either end.
  */
 
 import type { MetadataMatch } from './metadata/providers/types.js'
-import type { SubtitleKindConfidence, SubtitleTrackKind } from './plex/subtitle-kind.js'
 
 /* ------------------------------------------------------------------ *
  * Probe results (normalised ffprobe output)
@@ -113,6 +119,28 @@ export interface AudioStream extends BaseStream {
   /** e.g. "LC", "HE-AAC", "DTS-HD MA" */
   profile?: string
 }
+
+/**
+ * What a subtitle track is for, once something has worked it out.
+ *
+ * Declared here rather than beside the classifier because it is the type of a
+ * field on `SubtitleStream` below, and every surface that reads that field
+ * already imports from this file. The classifier itself — the thresholds, the
+ * order of the tests and the rule that a count may never claim more than a
+ * count can know — is `plex/subtitle-kind.ts`. `duplicate` and `sdh` are
+ * reachable only from cue text; nothing arrived at from counts alone can be
+ * either.
+ */
+export type SubtitleTrackKind = 'junk' | 'duplicate' | 'forced' | 'sdh' | 'full'
+
+/**
+ * How that answer was arrived at, which is not the same question as what the
+ * answer is. A count-only classification and a text-confirmed one are
+ * different claims, and the rule that drops tracks has to be able to tell
+ * them apart before it drops anything: a count alone may never cost somebody
+ * a track.
+ */
+export type SubtitleKindConfidence = 'counted' | 'read'
 
 export interface SubtitleStream extends BaseStream {
   kind: 'subtitle'

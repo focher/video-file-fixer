@@ -15,8 +15,7 @@ import {
   classifyByCueCount,
   largestSubtitleCueCount
 } from '@shared/plex/subtitle-kind.js'
-import type { SubtitleTrackKind } from '@shared/plex/subtitle-kind.js'
-import type { SubtitleStream } from '@shared/types.js'
+import type { SubtitleStream, SubtitleTrackKind } from '@shared/types.js'
 import { subtitle } from './fixtures.js'
 
 /** The kind the classifier gives one track, with the others as its yardstick. */

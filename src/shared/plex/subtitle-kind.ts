@@ -27,23 +27,19 @@
  * classification is a question with one answer given the same inputs.
  */
 
-import type { SubtitleStream } from '../types.js'
+import type { SubtitleKindConfidence, SubtitleStream, SubtitleTrackKind } from '../types.js'
 
-/**
- * The kinds a subtitle track can be found to be, from either half of the
- * classifier. `duplicate` and `sdh` are only ever reachable from cue text;
- * see `classifyByCueCount`, which cannot return them.
+/*
+ * `SubtitleTrackKind` and `SubtitleKindConfidence` are declared in
+ * `../types.js`, beside the `SubtitleStream` fields that hold them, and are
+ * not re-exported from here. A type that is a field's type belongs with the
+ * field: every call site that will read `stream.identity` is already
+ * importing `SubtitleStream` from there, so one home means one place to look
+ * and no second path for the two to be imported by. This file owns the
+ * question and the answer — the thresholds, the order of the tests and what
+ * a count is entitled to conclude — and the vocabulary the answer is spoken
+ * in is shared.
  */
-export type SubtitleTrackKind = 'junk' | 'duplicate' | 'forced' | 'sdh' | 'full'
-
-/**
- * How the answer was arrived at, which is not the same question as what the
- * answer is. A count-only classification and a text-confirmed one are
- * different claims, and the rule that drops tracks has to be able to tell
- * them apart before it drops anything: a count alone may never cost somebody
- * a track.
- */
-export type SubtitleKindConfidence = 'counted' | 'read'
 
 /**
  * A classification and its standing, returned together on purpose. The two
