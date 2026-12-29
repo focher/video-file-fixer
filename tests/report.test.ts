@@ -137,8 +137,10 @@ describe('what the diagnostics report does with a long detail', () => {
 
   it('keeps TheTVDB’s line when the cut would have dropped it', () => {
     const text = failed(BEYOND)
-    expect(text).toContain('Series and episode information is provided by TheTVDB.com')
-    expect(text).toContain('https://thetvdb.com')
+    // Indented, because that is how the step's own detail is printed: these
+    // jobs carry no `creditsTvdb`, so the document-wide credit below cannot
+    // be what is satisfying this.
+    expect(text).toContain(`        ${TVDB_CREDIT_LINE}`)
     // What fitted above the credit is still there; the third test below is
     // where the trim itself is held to still being a trim.
     expect(text).toContain('naming     the pattern filled in')
@@ -154,6 +156,44 @@ describe('what the diagnostics report does with a long detail', () => {
     expect(text).toContain('        six')
     expect(text).not.toContain('        seven')
     expect(text).not.toContain('thetvdb.com')
+  })
+})
+
+/*
+ * The document's own attribution, which the trimmed details are only a belt to.
+ *
+ * The line printed for every repair carries `job.message`, and for the rename
+ * an identified file produces that message is the new file name — on this
+ * route, TheTVDB's series name and their episode's own title. The log details
+ * that carry the attribution are printed for a *failed* job and nothing else,
+ * so the ordinary case, a repair that worked, had their words in it and no
+ * credit anywhere. Nor is there a backstop: this document embeds the About
+ * text, and the unconditional credit on that screen is markup, which does not
+ * travel into a file somebody pastes into a mail.
+ */
+describe('what the diagnostics report says about where its file names came from', () => {
+  it('credits TheTVDB when a job it lists was identified by them, failure or not', () => {
+    const text = buildDiagnosticsReport({
+      jobs: [job({ state: 'done', message: 'renamed to Dark - S01E03 - Past and Present.mp4', creditsTvdb: true })],
+      trace: false
+    })
+
+    // The words being credited, and the credit, in a document with no
+    // failure in it and therefore no log detail printed at all.
+    expect(text).toContain('renamed to Dark - S01E03 - Past and Present.mp4')
+    expect(text).not.toContain('Last steps:')
+    expect(text).toContain(TVDB_CREDIT_LINE)
+  })
+
+  it('says nothing about them when nothing in the report is theirs', () => {
+    const text = buildDiagnosticsReport({ jobs: [job({ state: 'done' }), job({ state: 'failed' })], trace: false })
+    expect(text).not.toContain('thetvdb.com')
+  })
+
+  it('prints it once for a session full of their answers', () => {
+    const credited = job({ state: 'done', creditsTvdb: true })
+    const text = buildDiagnosticsReport({ jobs: [credited, credited, job({ state: 'done' })], trace: false })
+    expect(text.split('Series and episode information is provided by')).toHaveLength(2)
   })
 })
 

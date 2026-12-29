@@ -25,7 +25,8 @@ import type { MetadataSession } from '@shared/metadata/service.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import type { AppSettings, MediaFile } from '@shared/types.js'
 import { RepairRunner } from '@shared/plex/runner.js'
-import { buildJobReport } from '@shared/report.js'
+import { buildDiagnosticsReport, buildJobReport } from '@shared/report.js'
+import { TVDB_CREDIT_LINE } from '@shared/metadata/credit.js'
 import { mainAudio, mp4, video } from './fixtures.js'
 import { localHost } from './node-host.js'
 
@@ -332,6 +333,34 @@ describe('the job’s account of the lookup', () => {
     expect(job.log.filter((one) => one.detail?.includes('thetvdb.com'))).toHaveLength(1)
     expect(job.log.find((one) => one.text.startsWith('Identified as'))?.detail).toContain('thetvdb.com')
     expect(job.log.find((one) => one.text.startsWith('Queued'))?.detail).not.toContain('thetvdb.com')
+  })
+
+  /*
+   * The two halves of the credit meeting, which neither side's own tests see.
+   *
+   * The diagnostics report trims a failed step's detail and puts the line
+   * back when the trim dropped it — by matching the line exactly, on its own
+   * line. That holds only while the runner keeps writing it that way, and
+   * the report's tests build their fixture by hand. So this one takes a real
+   * detail from a real `enqueue` and sends it through the real report: an
+   * indent, a prefix or a second sentence on that line, and nothing else in
+   * the suite would notice the attribution had stopped being restored.
+   */
+  it('writes a detail the diagnostics report can still find the credit in', () => {
+    const queued = runner().enqueue({
+      result: analyzeFile(untagged(RELEASE), settings()),
+      settings: settings(),
+      mode: 'report',
+      edits: { match: match({ provider: 'tvdb', kind: 'tv', id: '70523', title: 'Dark' }) }
+    })
+    // Longer than the trim, which is the case that needs the restoration:
+    // the queued detail is already past it and anything added would be too.
+    expect(queued.log[0]?.detail?.split('\n').length).toBeGreaterThan(6)
+
+    const text = buildDiagnosticsReport({ jobs: [{ ...queued, state: 'failed' }], trace: false })
+    // Indented, so this is the restored copy inside the step's detail and
+    // not the document-wide credit that the same job also earns.
+    expect(text).toContain(`        ${TVDB_CREDIT_LINE}`)
   })
 
   /*

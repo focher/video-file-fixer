@@ -585,6 +585,31 @@ export function buildDiagnosticsReport(context: DiagnosticsContext): string {
     }
   }
 
+  /*
+   * TheTVDB's line, under the list of repairs it is owed for.
+   *
+   * The line above each repair carries `job.message`, and for the rename an
+   * identified file produces that message is the new file name — which on
+   * this route is their series name and their episode's own title. Every job
+   * prints it; only a failed one prints the log details where the
+   * attribution is written, so the ordinary case, a repair that worked, was
+   * showing their words with nothing to say so. Nothing else in this
+   * document is a backstop either: it embeds `buildAboutText`, which has no
+   * such line, and the unconditional credit on the About screen is markup
+   * and does not travel into a text file.
+   *
+   * Here rather than at the foot of the document, because the foot is below
+   * the trace and the trace can run to thousands of lines. The credit sits
+   * against the list it is about, the way every screen in the app puts it
+   * under the rows it is about. The restoration in `detailLines` stays: this
+   * one answers for the whole document, that one keeps a copied-out failure
+   * honest on its own.
+   */
+  if (jobs.some((job) => job.creditsTvdb)) {
+    out.push('')
+    out.push(TVDB_CREDIT_LINE)
+  }
+
   const throughputs = measured
     .map((job) => job.metrics?.mbPerSecond)
     .filter((rate): rate is number => typeof rate === 'number' && rate > 0)
