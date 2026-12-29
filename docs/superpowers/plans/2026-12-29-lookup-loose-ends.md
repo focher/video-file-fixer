@@ -192,7 +192,9 @@ Base URL `https://api4.thetvdb.com/v4`, in one named constant.
 - **`login(credential)`** — `POST /login`, `content-type: application/json`,
   body `{ apikey }` plus `pin` **only when the PIN is non-empty**. The
   specification says to remove it entirely otherwise; an empty string is not
-  the same thing. Refuse with a hint when there is no key.
+  the same thing. Refuse with a hint when there is no key — and that refusal
+  carries `needsLogin`, never `tokenRejected`, or an empty key is POSTed in
+  a loop.
 - **`readLogin(reply)`** — `data.token`. A 401 is "TheTVDB did not accept
   that key." Anything else without a token is a refusal naming the status.
 - **`search(query, credential)`** — refuse unless `query.title` is set.
@@ -201,7 +203,31 @@ Base URL `https://api4.thetvdb.com/v4`, in one named constant.
   When there is no token, still build the request: the 401 it earns is what
   triggers the login, and that is the design.
 - **`readSearch(reply, query)`** — **a 401 must return a refusal carrying
-  `needsLogin: true`.** This is the trigger for everything in Task 1.
+  `tokenRejected: true`.** This is the trigger for everything in Task 1,
+  and it is a contract no type can enforce, so read this twice.
+
+  `ProviderProblem` carries two flags that look interchangeable and are
+  not:
+
+  | Flag | Means | Set it when |
+  |---|---|---|
+  | `needsLogin` | the credential in Settings is absent or wrong | **no key has been pasted** — the refusal built before any request |
+  | `tokenRejected` | a request was made and the service refused or demanded a token | **the 401 path** |
+
+  Every other provider in this folder uses `needsLogin` for "no key in
+  Settings" (`tmdb.ts:71`, `radarr.ts:50`, `sonarr.ts:58`, `queue.ts:108`,
+  `activity.ts:136`). Following that pattern for the 401 as well — which is
+  the natural thing to do — means TheTVDB **never signs in at all**, and
+  there is no symptom that looks like a bug: lookups simply always fail.
+
+  Setting `tokenRejected` on the no-key refusal is the opposite mistake and
+  is just as bad: a ticked-but-keyless TheTVDB would POST an empty key once
+  per file and replace "No TheTVDB key — paste one under Metadata" with
+  "that key was not accepted", sending the user to check a key they never
+  entered.
+
+  So: **no key → `needsLogin`. 401 → `tokenRejected`.** Write a test for
+  each, asserting the flag, not just that a refusal happened.
   Otherwise read `data[]` into `MetadataMatch[]`:
   `provider: 'tvdb'`, `id` from **`tvdb_id`** (not `id`, which carries the
   `series-` prefix — this is the single easiest mistake in this task),
@@ -254,6 +280,11 @@ registers. Keep the paragraph about the bar for adding one.
 
 Against saved replies, as every provider test here is. Cover:
 
+0. **The two flags, each on its own path.** No key pasted → the refusal
+   carries `needsLogin` and **not** `tokenRejected`. A 401 from the service
+   → the refusal carries `tokenRejected` and **not** `needsLogin`. Assert
+   both halves of each; an assertion that only checks the flag you want
+   present passes on a refusal that sets both.
 1. The login body **omits `pin` entirely** when the PIN is blank, and
    includes it when it is not. Assert on the parsed body object's keys, not
    on a substring — `'pin'` appears inside `apikey` values by chance.

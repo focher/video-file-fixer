@@ -65,14 +65,35 @@ export interface ProviderProblem {
   problem: string
   /** What to do about it, when there is something. */
   hint?: string
-  /** True when signing in, or signing in again, would fix it. */
+  /**
+   * The credential in Settings is absent, or the service would not have it.
+   *
+   * Read the sentence this used to carry — "true when signing in, or signing
+   * in again, would fix it" — as the trap it was. It is what a reply handler
+   * reads just before answering a 401, and acting on it is how a service
+   * ends up posting a key nobody pasted. **A metadata service layer never
+   * signs in on this flag; it signs in on `tokenRejected` below.**
+   *
+   * Both the before-the-request sites (`tmdb.ts:71`, `radarr.ts:50`,
+   * `sonarr.ts:58`, `queue.ts:108`, `activity.ts:136`) and the ones a reply
+   * sets (`tmdb.ts:121`, `sonarr.ts:83`, `rescan.ts:71`, `bazarr.ts:389`)
+   * mean the same thing by it: go and look at Settings. What it drives is
+   * what the user is told, not what the app does next.
+   *
+   * The subtitle layer is the exception, and it predates the split: its own
+   * sign-in at `subtitles/service.ts:300` still triggers on this flag,
+   * because OpenSubtitles is the only service there that logs in and it
+   * never uses the flag for anything else.
+   */
   needsLogin?: boolean
   /**
    * A request was made, and the service answered that the token was missing,
    * stale or refused.
    *
-   * The narrow half of `needsLogin`, and the only thing that makes a service
-   * layer sign in again. The two are not interchangeable: across the metadata
+   * The narrow half of `needsLogin`, and the only thing that makes the
+   * *metadata* service layer sign in again. (The subtitle layer still
+   * triggers on `needsLogin`; see the note there.) The two are not
+   * interchangeable: across the metadata
    * providers `needsLogin` already means "the credential in Settings is
    * absent or wrong" — `tmdb.ts:71`, `radarr.ts:50`, `sonarr.ts:58`,
    * `queue.ts:108`, `activity.ts:136` all set it on a refusal built before
