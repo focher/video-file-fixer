@@ -307,6 +307,15 @@ export const tvdb: MetadataProvider = {
     // The 401. Everything about TheTVDB signing in hangs off this flag, and
     // `needsLogin` here — which is what every other provider in this folder
     // sets for a rejected key — would mean it never signs in at all.
+    //
+    // And this is the line that changes if a 403 turns out to mean a stale
+    // token rather than a forbidden one. The specification does not say what
+    // an expired bearer token is answered with, so 403 is left as a plain
+    // refusal rather than guessed into a sign-in: a wrong guess spends a
+    // login and a retry on every request to an endpoint the account is not
+    // entitled to, and replaces a status the person can look up with "the
+    // token was turned down". The same three lines are in `readDetails` and
+    // `readEnrich`, and they move together or not at all.
     if (reply.status === 401) return tokenRefused()
     if (reply.status >= 400) return { problem: `TheTVDB answered ${reply.status}.` }
 
@@ -372,6 +381,8 @@ export const tvdb: MetadataProvider = {
   },
 
   readDetails(reply, match) {
+    // The second of the three places a 403 would have to be added, were one
+    // ever shown to mean an expired token; see the note in `readSearch`.
     if (reply.status === 401) return tokenRefused()
     if (reply.status >= 400) return { problem: `TheTVDB answered ${reply.status}.` }
 
@@ -427,6 +438,9 @@ export const tvdb: MetadataProvider = {
   },
 
   readEnrich(reply, match) {
+    // The third of them, and the one that would be noticed last: an episode
+    // call that stops working leaves the series named and only the episode's
+    // own title missing. See the note in `readSearch`.
     if (reply.status === 401) return tokenRefused()
     if (reply.status >= 400) return { problem: `TheTVDB answered ${reply.status}.` }
 

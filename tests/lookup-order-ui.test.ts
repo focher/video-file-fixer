@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
+import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { howToSetUpNaming } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
@@ -66,6 +67,94 @@ describe('the Settings screen', () => {
 
   it('still offers Bazarr its own switch', () => {
     expect(panel).toContain('Look for subtitles here instead')
+  })
+})
+
+/*
+ * TheTVDB was in the registry and unreachable: the settings held a key and a
+ * PIN and no screen let anybody type into either, so the provider could be
+ * ticked, would never be set up, and nothing said why.
+ */
+describe('the TheTVDB fields', () => {
+  const key = metadataSection.slice(
+    metadataSection.indexOf('label="TheTVDB API key"'),
+    metadataSection.indexOf('label="TheTVDB subscriber PIN"')
+  )
+  const pin = metadataSection.slice(
+    metadataSection.indexOf('label="TheTVDB subscriber PIN"'),
+    metadataSection.indexOf('label="Who names a file"')
+  )
+
+  it('gives the key and the PIN a field each, written like the key field above them', () => {
+    expect(metadataSection).toContain('label="TheTVDB API key"')
+    expect(metadataSection).toContain('label="TheTVDB subscriber PIN"')
+    // A secret in each, typed into the house pattern for one: masked, and
+    // with nothing offering to remember or correct it.
+    for (const field of [key, pin]) {
+      expect(field).toContain('type="password"')
+      expect(field).toContain('autoComplete="off"')
+      expect(field).toContain('spellCheck={false}')
+    }
+    expect(key).toContain('value={settings.tvdbApiKey}')
+    expect(key).toContain('onChange={(event) => set({ tvdbApiKey: event.target.value })}')
+    expect(pin).toContain('value={settings.tvdbPin}')
+    expect(pin).toContain('onChange={(event) => set({ tvdbPin: event.target.value })}')
+  })
+
+  it('says the PIN belongs to a user-supported key and is left empty otherwise', () => {
+    // An empty PIN is not a blank one — TheTVDB ask that the field be left
+    // out of the sign-in entirely — so somebody who types a placeholder into
+    // it has broken their own sign-in, and the hint is what stops them.
+    expect(pin).toContain('Only for a user-supported key')
+    expect(pin).toContain('Leave it empty otherwise')
+  })
+
+  /*
+   * The attribution, which is a licence term.
+   *
+   * TheTVDB require attribution with a direct link to TheTVDB.com displayed
+   * to end users viewing metadata from their API, and the concession that
+   * lets a command line product or a development library put it on a readme
+   * page does not reach a desktop application. Shipping TheTVDB as a source
+   * without this on screen is shipping it outside its licence, so this test
+   * is a release gate and not a copy check.
+   */
+  it('displays the attribution and a real link to TheTVDB.com whenever TheTVDB names files', () => {
+    const attribution = metadataSection.slice(
+      metadataSection.indexOf('{namesFiles.includes(TVDB_ID)'),
+      metadataSection.indexOf('label="Who names a file"')
+    )
+    expect(attribution).toContain('Series and episode information is provided by')
+    expect(attribution).toContain('<a href="https://thetvdb.com" target="_blank" rel="noreferrer">')
+    expect(attribution).toContain('TheTVDB.com')
+    // Conditional on the saved naming order holding TheTVDB, and on nothing
+    // else: the attribution is owed for as long as the app will ask them.
+    expect(metadataSection).toContain('{namesFiles.includes(TVDB_ID) ? (')
+    expect(attribution).toContain(') : null}')
+    // Read through the guard both order walks use, so a hand-edited setting
+    // cannot take the section down and the attribution with it.
+    expect(metadataSection).toContain('const namesFiles = savedOrder(settings.namingOrder)')
+    expect(panel).toContain("import { savedOrder } from '@shared/metadata/order.js'")
+    // And the id compared against is the provider's own, not a loose string.
+    expect(METADATA_PROVIDERS.map((provider) => provider.id)).toContain(TVDB_ID)
+  })
+
+  it('derives a naming row\u2019s remedy from what the provider needs, not from its id', () => {
+    // The ternary this replaced read `provider.id === 'tmdb'`, so every
+    // provider that was not themoviedb.org was sent to Services — right for
+    // the two library managers, and for TheTVDB a screen with nothing on it.
+    expect(metadataSection).toContain(
+      "setUpAt: provider.needs === 'url-and-api-key' ? 'Add its address and key under Services.' : 'Paste a key in the field above.'"
+    )
+    expect(metadataSection).not.toContain("provider.id === 'tmdb'")
+    // Which branch each provider lands in, since the string alone proves
+    // nothing about where anybody is actually sent.
+    const needs = (id: string): string | undefined =>
+      METADATA_PROVIDERS.find((provider) => provider.id === id)?.needs
+    expect(needs(TVDB_ID)).toBe('api-key')
+    expect(needs('tmdb')).toBe('api-key')
+    expect(needs('radarr')).toBe('url-and-api-key')
+    expect(needs('sonarr')).toBe('url-and-api-key')
   })
 })
 

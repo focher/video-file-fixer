@@ -24,7 +24,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { METADATA_PROVIDERS, TMDB_ID } from '@shared/metadata/providers/index.js'
+import { METADATA_PROVIDERS, TMDB_ID, TVDB_ID } from '@shared/metadata/providers/index.js'
 import {
   asRecord,
   asText,
@@ -40,6 +40,17 @@ import type { AppSettings } from '@shared/types.js'
 
 const TOKEN = 'a-token-the-service-minted'
 
+/**
+ * One token per key *and* PIN, which is what a real sign-in mints.
+ *
+ * The two halves of a credential buy two different tokens, and a test that
+ * could only count sign-ins would pass on a service that handed the same
+ * string back both times.
+ */
+function tokenFor(pin?: string): string {
+  return pin ? `${TOKEN}-bought-with-a-pin` : TOKEN
+}
+
 /* ------------------------------------------------------------------ *
  * A service that signs in
  * ------------------------------------------------------------------ */
@@ -51,9 +62,13 @@ const TOKEN = 'a-token-the-service-minted'
  * the pair must never be retried, however loudly it says a sign-in would
  * help, because there is nothing to sign in with. `hasDetails` is for the
  * second half of a lookup, where a token earned identifying a file is spent.
+ *
+ * `id` is which registry slot this fake is going to stand in. It matters
+ * because `credentialFor` decides what a provider is handed by its id, and
+ * only TheTVDB's id is handed a second secret beside the key.
  */
-function fake(options: { signsIn?: boolean; hasDetails?: boolean } = {}): MetadataProvider {
-  const { signsIn = true, hasDetails = false } = options
+function fake(options: { signsIn?: boolean; hasDetails?: boolean; id?: string } = {}): MetadataProvider {
+  const { signsIn = true, hasDetails = false, id = TMDB_ID } = options
 
   /** Every refusal this fake can make, which is the whole point of it. */
   function refusal(reply: HttpReply): { problem: string; needsLogin?: boolean; tokenRejected?: true } | undefined {
@@ -67,7 +82,7 @@ function fake(options: { signsIn?: boolean; hasDetails?: boolean } = {}): Metada
   }
 
   const provider: MetadataProvider = {
-    id: TMDB_ID,
+    id,
     name: 'Fakedb',
     site: 'https://fakedb.invalid',
     needs: 'api-key',
@@ -90,7 +105,7 @@ function fake(options: { signsIn?: boolean; hasDetails?: boolean } = {}): Metada
       if (isProblem(body)) return body
       const title = asText(asRecord(body)?.title)
       if (!title) return { problem: 'Fakedb said nothing useful.' }
-      return [{ provider: TMDB_ID, id: '1', kind: query.kind, title, pathMatch: false }]
+      return [{ provider: id, id: '1', kind: query.kind, title, pathMatch: false }]
     }
   }
 
@@ -114,7 +129,13 @@ function fake(options: { signsIn?: boolean; hasDetails?: boolean } = {}): Metada
   provider.login = (credential) => ({
     url: 'https://fakedb.invalid/login',
     method: 'POST',
-    body: JSON.stringify({ apikey: credential.apiKey ?? '' })
+    // The PIN goes in beside the key when there is one, as TheTVDB's own
+    // sign-in does, so that a token can be told apart by what bought it.
+    body: JSON.stringify(
+      credential.password
+        ? { apikey: credential.apiKey ?? '', pin: credential.password }
+        : { apikey: credential.apiKey ?? '' }
+    )
   })
   provider.readLogin = (reply) => {
     if (reply.status !== 200) return { problem: 'Fakedb would not accept that key.' }
@@ -144,12 +165,30 @@ const slot = registry.findIndex((provider) => provider.id === TMDB_ID)
 if (slot < 0) throw new Error('No themoviedb.org in the registry: this file has nothing to stand in for.')
 const realProvider = registry[slot]
 
+/*
+ * TheTVDB's slot, for the one thing themoviedb.org's cannot show.
+ *
+ * `credentialFor` hands a provider what its id says it should get, and
+ * `tmdb` is handed a key and nothing else — so a fake standing there can
+ * never be given the second secret, and the half of the token cache key
+ * that reads it would be untestable from that slot. TheTVDB's id is the one
+ * handed a `password`, which is where its subscriber PIN travels.
+ */
+const tvdbSlot = registry.findIndex((provider) => provider.id === TVDB_ID)
+if (tvdbSlot < 0) throw new Error('No TheTVDB in the registry: this file has nothing to stand in for.')
+const realTvdb = registry[tvdbSlot]
+
 function install(provider: MetadataProvider): void {
   registry[slot] = provider
 }
 
+function installAsTvdb(provider: MetadataProvider): void {
+  registry[tvdbSlot] = provider
+}
+
 beforeEach(() => {
   registry[slot] = realProvider
+  registry[tvdbSlot] = realTvdb
   // The token cache outlives a session on purpose, so without this a test
   // would find a token it never earned, never sign in, and pass while
   // proving nothing.
@@ -181,6 +220,10 @@ function service(options: { acceptsTheKey?: boolean; refuses?: number } = {}): R
   const { acceptsTheKey = true, refuses = 401 } = options
   const requests: HttpRequest[] = []
   let expired = false
+  // What this service has handed out, which is a function of what signed in
+  // and not a constant: a sign-in carrying a PIN earns a different token, so
+  // that a test can see which of the two a later request was given.
+  let issued = tokenFor()
 
   return {
     requests,
@@ -197,12 +240,14 @@ function service(options: { acceptsTheKey?: boolean; refuses?: number } = {}): R
       requests.push(request)
       if (request.url.endsWith('/login')) {
         if (!acceptsTheKey) return { status: 401, text: JSON.stringify({ message: 'no' }) }
-        // The same string every time, deliberately: a service that keeps one
-        // token per key re-issues the one it just turned down.
+        // The same string every time for the same credential, deliberately:
+        // a service that keeps one token per key re-issues the one it just
+        // turned down.
         expired = false
-        return { status: 200, text: JSON.stringify({ data: { token: TOKEN } }) }
+        issued = tokenFor(asText(asRecord(JSON.parse(request.body ?? '{}'))?.pin))
+        return { status: 200, text: JSON.stringify({ data: { token: issued } }) }
       }
-      if (!expired && request.headers?.Authorization === `Bearer ${TOKEN}`) {
+      if (!expired && request.headers?.Authorization === `Bearer ${issued}`) {
         return request.url.includes('/episode/')
           ? { status: 200, text: JSON.stringify({ episodeTitle: 'Past and Present' }) }
           : { status: 200, text: JSON.stringify({ title: 'Dark' }) }
@@ -381,6 +426,72 @@ describe('a service that signs in', () => {
       LOGIN,
       'https://fakedb.invalid/search?q=Severance'
     ])
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The second secret
+ * ------------------------------------------------------------------ */
+
+/*
+ * A PIN added to a key that has already been used.
+ *
+ * The token cache is keyed by the service, the key *and* the second secret,
+ * and the last of those three is the one with nothing holding it in place:
+ * the service layer would still compile, and every other test here would
+ * still pass, with it deleted. What it costs is this — somebody who signs in
+ * with a key, then pastes the subscriber PIN that key actually needs, goes on
+ * being handed the token the key alone earned until the app is restarted, and
+ * nothing on screen says why TheTVDB is still refusing them.
+ *
+ * It is staged in TheTVDB's slot rather than themoviedb.org's because only
+ * TheTVDB's id is handed a `password` by `credentialFor`; see the note there.
+ */
+describe('a key with a PIN added to it', () => {
+  const tvdbSettings = (apiKey: string, pin: string): AppSettings => ({
+    ...DEFAULT_SETTINGS,
+    namingOrder: [TVDB_ID],
+    tvdbApiKey: apiKey,
+    tvdbPin: pin
+  })
+
+  it('signs in again, and is handed a different token from the one the key alone bought', async () => {
+    installAsTvdb(fake({ id: TVDB_ID }))
+
+    const first = service()
+    await metadataSession(first, tvdbSettings('the-key', '')).lookUp(DARK)
+    expect(first.logins).toBe(1)
+    expect(first.requests[2]?.headers?.Authorization).toBe(`Bearer ${tokenFor()}`)
+
+    const second = service()
+    const answer = await metadataSession(second, tvdbSettings('the-key', '4321')).lookUp(DARK)
+
+    expect(isProblem(answer)).toBe(false)
+    expect(second.logins).toBe(1)
+    // The PIN went with the key, which is why there was a second sign-in.
+    const sent = asRecord(JSON.parse(second.requests[1]?.body ?? '{}'))
+    expect(sent?.apikey).toBe('the-key')
+    expect(sent?.pin).toBe('4321')
+    // And the token spent afterwards is the one that sign-in minted, not the
+    // one the key alone did. Counting sign-ins alone would not show this.
+    expect(second.requests[2]?.headers?.Authorization).toBe(`Bearer ${tokenFor('4321')}`)
+  })
+
+  it('keeps both, so clearing the PIN again does not buy a third sign-in', async () => {
+    // Two cache entries rather than one overwritten: somebody who pastes a
+    // PIN, finds their key never needed one and clears it again is handed
+    // back the token they already had.
+    installAsTvdb(fake({ id: TVDB_ID }))
+
+    await metadataSession(service(), tvdbSettings('the-key', '')).lookUp(DARK)
+    await metadataSession(service(), tvdbSettings('the-key', '4321')).lookUp(DARK)
+
+    const third = service()
+    const answer = await metadataSession(third, tvdbSettings('the-key', '')).lookUp(DARK)
+
+    expect(isProblem(answer)).toBe(false)
+    expect(third.logins).toBe(0)
+    expect(third.requests[0]?.headers?.Authorization).toBe(`Bearer ${tokenFor()}`)
   })
 })
 

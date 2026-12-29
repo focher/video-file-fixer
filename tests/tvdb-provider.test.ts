@@ -84,6 +84,25 @@ describe('the flag a refusal carries', () => {
     expect(login.tokenRejected).toBeUndefined()
   })
 
+  it('says the same on the details and episode calls, which also refuse without a key', () => {
+    // The other two sites that build a refusal before any request leaves.
+    // They were right by inspection and by nothing else, and a refusal that
+    // picked up `tokenRejected` here would POST the empty key nobody pasted
+    // once per file and then report that the key was not accepted.
+    const details = tvdb.details?.(matched(), {})
+    if (!details || !isProblem(details)) throw new Error('a details call with no key should be refused')
+    expect(details.needsLogin).toBe(true)
+    expect(details.tokenRejected).toBeUndefined()
+
+    // Past the season-and-episode guard, which comes first and is a
+    // different refusal: `matched()` carries both numbers.
+    const enriched = tvdb.enrich?.(matched(), {})
+    if (!enriched || !isProblem(enriched)) throw new Error('an episode call with no key should be refused')
+    expect(enriched.needsLogin).toBe(true)
+    expect(enriched.tokenRejected).toBeUndefined()
+    expect(enriched.problem).toContain('No TheTVDB key.')
+  })
+
   it('says tokenRejected, and not needsLogin, when the service answers 401', () => {
     const refusal = tvdb.readSearch({ status: 401, text: '' }, QUERY)
     if (!isProblem(refusal)) throw new Error('a 401 should be refused')

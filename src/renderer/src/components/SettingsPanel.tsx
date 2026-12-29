@@ -19,7 +19,8 @@ import { readCredential } from '@shared/tmdb.js'
 import { LLM_ENGINES, llmEngine, type LlmModel } from '@shared/subtitles/llm.js'
 import { ASR_SERVICES, asrService } from '@shared/subtitles/asr.js'
 import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.js'
-import { METADATA_PROVIDERS } from '@shared/metadata/providers/index.js'
+import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js'
+import { savedOrder } from '@shared/metadata/order.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
 import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
@@ -623,6 +624,10 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
   const credential = readCredential(settings.tmdbCredential)
+  // Through `savedOrder`, as every other reader of this setting is: a
+  // hand-edited `"namingOrder": 7` must not take the whole window down, and
+  // the attribution below is decided by what this says.
+  const namesFiles = savedOrder(settings.namingOrder)
 
   const namingRows: Record<string, SourceRow> = {}
   for (const provider of METADATA_PROVIDERS) {
@@ -630,7 +635,14 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       name: provider.name,
       hint: provider.summary,
       setUp: isSetUp(provider.id, settings),
-      setUpAt: provider.id === 'tmdb' ? 'Paste a key in the field above.' : 'Add its address and key under Services.'
+      // From what the provider says it needs, never from its id. The version
+      // of this that compared against `'tmdb'` sent every other provider to
+      // Services, which was right for the two library managers and sent
+      // TheTVDB to a screen with nothing on it for TheTVDB.
+      setUpAt:
+        provider.needs === 'url-and-api-key'
+          ? 'Add its address and key under Services.'
+          : 'Paste a key in the field above.'
     }
   }
   const artworkRows: Record<string, SourceRow> = {}
@@ -691,6 +703,62 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
         <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
         Video File Fixer is not endorsed by or affiliated with TMDB.
       </p>
+
+      <Field
+        label="TheTVDB API key"
+        hint="Television, in depth: the episode’s own title, air date and summary, which is what a number read out of a file name usually gets wrong. Yours rather than one shipped inside this program, for the same reason as the key above — TheTVDB licenses by the revenue of whoever uses the key."
+      >
+        <input
+          type="password"
+          value={settings.tvdbApiKey}
+          placeholder="API Key"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ tvdbApiKey: event.target.value })}
+        />
+      </Field>
+
+      <Field
+        label="TheTVDB subscriber PIN"
+        hint="Only for a user-supported key, which is the kind that comes with a TheTVDB subscription. Leave it empty otherwise: an empty PIN is not the same as a blank one, and TheTVDB’s own instruction is to leave the field out of the sign-in entirely when there is none."
+      >
+        <input
+          type="password"
+          value={settings.tvdbPin}
+          placeholder="Leave empty unless your key is user-supported"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ tvdbPin: event.target.value })}
+        />
+      </Field>
+
+      <p className="section-hint">
+        A key is free to register at <code>thetvdb.com</code> → your account → API, under the revenue the project
+        using it earns. Video File Fixer is not endorsed by or affiliated with TheTVDB.
+      </p>
+
+      {/*
+        * The attribution, which is a licence term and not decoration.
+        *
+        * TheTVDB's terms say that attribution with a direct link to
+        * TheTVDB.com must be displayed to end users viewing metadata from
+        * their API. They allow a command line product or a development
+        * library to put it on an about or readme page instead; this is
+        * neither, so the readme is not where this belongs. It is shown for
+        * as long as TheTVDB is in the list of who names a file — the one
+        * condition under which this app ever asks them anything — and
+        * removing it would mean shipping the source without the licence it
+        * is used under. See `docs/reference/thetvdb-v4-api.md`.
+        */}
+      {namesFiles.includes(TVDB_ID) ? (
+        <p className="section-hint">
+          Series and episode information is provided by{' '}
+          <a href="https://thetvdb.com" target="_blank" rel="noreferrer">
+            TheTVDB.com
+          </a>
+          . Please consider adding missing information or subscribing.
+        </p>
+      ) : null}
 
       <Field
         label="Who names a file"
