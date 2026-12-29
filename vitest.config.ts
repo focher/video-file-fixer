@@ -22,12 +22,36 @@ export default defineConfig({
     projects: [
       {
         resolve: shared,
-        test: { name: 'node', environment: 'node', include: ['tests/**/*.test.ts'] }
+        /*
+         * The exclude is not redundant with the include, and removing it is
+         * the obvious-looking tidy-up that breaks this. `tests/dom/` is the
+         * DOM project's folder, but the node project's glob is `*.test.ts`
+         * and claims any file there that is not `.tsx` — so a DOM test for a
+         * hook with no JSX in it, named `.ts` and put in the right folder,
+         * runs in node and fails with `document is not defined` from a
+         * project nobody meant to be in. The separation is by folder; the
+         * extension is not what decides it.
+         *
+         * The exclude alone is a trap of its own, and the DOM project's
+         * include is the other half of this pair: excluding `tests/dom` from
+         * node while the DOM project took only `.tsx` left such a file
+         * running in *neither* project — a test that silently never runs,
+         * which is worse than one that fails loudly. Both globs have to
+         * agree that the folder is what decides.
+         */
+        test: {
+          name: 'node',
+          environment: 'node',
+          include: ['tests/**/*.test.ts'],
+          exclude: ['tests/dom/**']
+        }
       },
       {
         plugins: [react()],
         resolve: shared,
-        test: { name: 'dom', environment: 'jsdom', include: ['tests/dom/**/*.test.tsx'] }
+        // `.ts` as well as `.tsx`: see the node project's note above — a DOM
+        // test with no JSX in it still belongs in a document.
+        test: { name: 'dom', environment: 'jsdom', include: ['tests/dom/**/*.test.{ts,tsx}'] }
       }
     ]
   }
