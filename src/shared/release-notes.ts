@@ -34,6 +34,44 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.11',
+    headline: 'TheTVDB names your episodes, and a source that cannot be used stops costing you a lookup.',
+    changes: [
+      {
+        title: 'TheTVDB, for the episodes themoviedb.org gets wrong',
+        body:
+          'The television database Sonarr itself is built on is now one of the services that can work out ' +
+          'what a file is. Paste a key under Settings → Metadata and tick it in the naming list. It answers ' +
+          'about series only — films still go to Radarr or themoviedb.org — and it is where an episode ' +
+          'title, an air date and a series cast are at their best, which is exactly where a title guessed ' +
+          'out of a file name is at its worst. A key is free from thetvdb.com for a project of this size, ' +
+          'and nothing changes until you add one.'
+      },
+      {
+        title: 'A source with no key no longer costs you a round trip',
+        body:
+          'Working out who a file is means asking a service, and the artwork ladder was asking whenever it ' +
+          'reached a rung — including a rung with no key, which could do nothing with the answer. Over a ' +
+          'few hundred files that was a few hundred lookups bought and thrown away. A rung that is not set ' +
+          'up is now stepped over before anything is spent.'
+      },
+      {
+        title: 'Links in the app open again',
+        body:
+          'Releases, What\u2019s New and every other outward link were quietly refusing to open: the app was ' +
+          'allowed to ask for a browser but had never been allowed to name an address, so the click was ' +
+          'swallowed and nothing happened. They work.'
+      },
+      {
+        title: 'Look up stops offering itself where it cannot help',
+        body:
+          'With a service that answers only about television, a film row could still offer Look up and then ' +
+          'open a screen whose Search button could never be pressed. The button now knows which kind of ' +
+          'thing it is being asked about, and when nothing can answer, the screen says what to set up.'
+      }
+    ]
+  },
+  {
     version: '0.8.10',
     headline: 'The order services are asked in is yours to set — one list for who names a file, one for where its picture comes from.',
     changes: [
