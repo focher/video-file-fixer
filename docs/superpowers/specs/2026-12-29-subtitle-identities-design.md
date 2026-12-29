@@ -72,9 +72,29 @@ available during an ordinary scan for the price of one line in the parser.
 `full`, and the hash that confirms a `duplicate`, both need the words. A
 second full read of a film to get them would be indefensible.
 
-So the text-based half is **folded into the repair's own ffmpeg
-invocation** — the file is already being read end to end, and the subtitle
-streams can be written out alongside what the repair is already doing.
+So the text-based half rides on a read that is already happening.
+
+**Corrected after reading the code, and this changes the plan.** The
+original design said the extraction would be *folded into the repair's own
+ffmpeg invocation*. It does not need to be: `buildSubtitleReadCommand`
+(`plex/command.ts:698`) already exists, already writes every requested
+track out as SRT in **one** pass over the film — its own comment says
+running it per track "meant reading a 4.6 GB film three times to recover a
+few hundred kilobytes of text" — and `runner.ts:3378` already calls it,
+with a per-track fallback for the one track ffmpeg will not decode.
+
+So the text half uses that reader rather than complicating
+`buildRepairCommand` with extra mapped outputs and teaching
+`redirectOutput` about them. It is the same number of reads for strictly
+less risk.
+
+**When that read happens, stated honestly:** whenever something already
+needs the cue text — a translate, a resync, a format conversion — and
+whenever the **Subtitle track names** action is chosen. The second is a
+deliberate choice on named files, and writing a track name forces a full
+rewrite anyway, so one subtitle read alongside it is proportionate rather
+than a surprise. A plain repair that touches no subtitles pays nothing and
+keeps its count-only classification.
 
 **The consequence, stated plainly:** a track classified only by count is
 named conservatively, and refined the next time the file is repaired. A
