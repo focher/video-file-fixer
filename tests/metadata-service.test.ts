@@ -303,6 +303,65 @@ describe('filling in what the search did not say', () => {
     expect(full.pathMatch).toBe(true)
   })
 
+  /*
+   * The credits are the only thing the database is being asked for, and
+   * everything else it volunteers is somebody else's answer arriving under
+   * the first service's name. The summaries are the ones that matter: they
+   * are what `synopsis`, `description` and `sdes` are written from, so a
+   * clobbered one is read by anybody who opens the file.
+   *
+   * An episode makes the point sharply. The database is addressed by the
+   * season and episode numbers of the match in hand, and two services do not
+   * always count a show the same way — so what comes back can be a real
+   * episode of the right series and the wrong instalment. Taking its summary
+   * would tag the file with a different episode's plot and still call the
+   * answer TheTVDB's.
+   */
+  it('keeps the summaries of the service that identified it when the database fills in the cast', async () => {
+    const net = transport({
+      '/v4/series/371980/extended': {
+        data: {
+          id: 371_980,
+          name: 'Severance',
+          overview: 'TheTVDB on the series.',
+          remoteIds: [{ id: '95396', type: 2, sourceName: 'TheMovieDB.com' }]
+        }
+      },
+      'episodes/default': {
+        data: { episodes: [{ name: 'Hello, Ms. Cobel', overview: 'TheTVDB on the episode.', seasonNumber: 2, number: 6 }] }
+      },
+      'tv/95396?': { id: 95_396, name: 'Severance', overview: 'TMDB on the series.' },
+      'season/2/episode/6': {
+        name: 'Attila',
+        overview: 'TMDB on the episode.',
+        credits: { cast: [{ name: 'Adam Scott' }] }
+      }
+    })
+    const session = metadataSession(net, {
+      ...EVERYTHING,
+      namingOrder: ['tvdb', 'tmdb'],
+      tvdbApiKey: 'a-tvdb-key'
+    })
+
+    const full = await session.fillIn({
+      provider: 'tvdb',
+      id: '371980',
+      kind: 'tv',
+      title: 'Severance',
+      season: 2,
+      episode: 6,
+      pathMatch: false
+    })
+    if (isProblem(full)) throw new Error(full.problem)
+
+    // The database was asked, and answered: this is the one thing it was for.
+    expect(full.cast).toEqual(['Adam Scott'])
+    expect(full.provider).toBe('tvdb')
+    // And neither summary is the database's, although both of its were sent.
+    expect(full.overview).toBe('TheTVDB on the episode.')
+    expect(full.seriesOverview).toBe('TheTVDB on the series.')
+  })
+
   it('asks nobody else when there is no database set up to ask', async () => {
     const net = transport({ '/api/v3/movie': RADARR })
     const session = metadataSession(net, { ...EVERYTHING, tmdbCredential: '' })

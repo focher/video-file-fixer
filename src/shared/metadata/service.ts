@@ -670,7 +670,21 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
       network: match.network ?? filled.network,
       certification: match.certification ?? filled.certification,
       studios: match.studios?.length ? match.studios : filled.studios,
-      episodeTitle: match.episodeTitle ?? filled.episodeTitle
+      episodeTitle: match.episodeTitle ?? filled.episodeTitle,
+      /*
+       * The prose, which was the one thing here that was being overwritten.
+       *
+       * These two go into `synopsis`, `description` and `sdes`, so a match
+       * labelled as one service's and carrying another's summary is the
+       * visible kind of wrong. It is worst for a series: the database is
+       * asked by *this* match's season and episode numbers, and where the
+       * two services order a show differently — anime, aired against DVD —
+       * the episode that comes back is a real episode of the right series
+       * and the wrong instalment, whose summary would then be tagged into
+       * the file as if the service that identified it had said so.
+       */
+      overview: match.overview ?? filled.overview,
+      seriesOverview: match.seriesOverview ?? filled.seriesOverview
     }
   }
 
