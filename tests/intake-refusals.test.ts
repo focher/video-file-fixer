@@ -45,7 +45,7 @@ function settings(patch: Partial<AppSettings>): AppSettings {
     sonarrUrl: '',
     sonarrApiKey: '',
     tmdbCredential: '',
-    metadataProviders: [],
+    namingOrder: [],
     ...patch
   }
 }
@@ -78,7 +78,7 @@ describe('what a held arrival says the services answered', () => {
   it('names only the services it could not get an answer from', async () => {
     // Sonarr answers 401; Radarr has no address; TMDB is not configured.
     const item = await runToHold(
-      settings({ sonarrUrl: 'http://sonarr.test', sonarrApiKey: 'bad', metadataProviders: ['radarr', 'sonarr'] }),
+      settings({ sonarrUrl: 'http://sonarr.test', sonarrApiKey: 'bad', namingOrder: ['radarr', 'sonarr'] }),
       async () => ({ status: 401, text: '{}' })
     )
     const said = item.heldFor!.join(' ')
@@ -90,7 +90,7 @@ describe('what a held arrival says the services answered', () => {
   it('never claims a service was consulted when it was not', async () => {
     // Only Radarr is switched on, and it answered "no film of that name".
     const item = await runToHold(
-      settings({ radarrUrl: 'http://radarr.test', radarrApiKey: 'key', metadataProviders: ['radarr'] }),
+      settings({ radarrUrl: 'http://radarr.test', radarrApiKey: 'key', namingOrder: ['radarr'] }),
       async (request) =>
         request.url.includes('/api/v3/queue')
           ? { status: 200, text: '{"records":[]}' }
@@ -101,7 +101,7 @@ describe('what a held arrival says the services answered', () => {
 
   it('says so plainly when every service is simply unaware of the file', async () => {
     const item = await runToHold(
-      settings({ tmdbCredential: 'tmdb-key', metadataProviders: ['tmdb'] }),
+      settings({ tmdbCredential: 'tmdb-key', namingOrder: ['tmdb'] }),
       async () => ({ status: 200, text: '{"results":[]}' })
     )
     expect(item.note).toContain('Nothing could say what this file is')
@@ -114,7 +114,7 @@ describe('what a held arrival says the services answered', () => {
         radarrUrl: 'http://radarr.test',
         radarrApiKey: 'bad',
         tmdbCredential: 'tmdb-key',
-        metadataProviders: ['radarr', 'tmdb']
+        namingOrder: ['radarr', 'tmdb']
       }),
       async (request) =>
         request.url.includes('radarr.test')

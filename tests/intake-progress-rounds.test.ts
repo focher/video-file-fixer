@@ -81,7 +81,7 @@ function settings(): AppSettings {
     intakeTakeUnclaimed: true,
     radarrUrl: 'http://radarr.test',
     radarrApiKey: 'key',
-    metadataProviders: ['radarr']
+    namingOrder: ['radarr']
   }
 }
 

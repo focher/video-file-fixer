@@ -90,7 +90,7 @@ export function credentialFor(provider: MetadataProvider, settings: AppSettings)
  */
 export function askable(settings: AppSettings): string[] {
   return METADATA_PROVIDERS.filter((provider) => {
-    if (!settings.metadataProviders.includes(provider.id)) return false
+    if (!settings.namingOrder.includes(provider.id)) return false
     const credential = credentialFor(provider, settings)
     if (provider.needs === 'url-and-api-key') return Boolean(credential.url && credential.apiKey)
     if (provider.needs === 'api-key') return Boolean(credential.apiKey)
@@ -279,7 +279,7 @@ export function metadataSession(net: MetadataNet, settings: AppSettings): Metada
      * is made, so naming them does not claim a call that never happened.
      */
     const asked = new Set(asking.map((provider) => provider.id))
-    const unfinished = settings.metadataProviders.filter((id) => !asked.has(id))
+    const unfinished = settings.namingOrder.filter((id) => !asked.has(id))
     for (const provider of askOrder(query.kind, unfinished)) {
       const answer = await ask(provider, query)
       if (isProblem(answer)) refusals.push(...refusalsOf(provider, answer))

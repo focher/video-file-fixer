@@ -54,7 +54,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     radarrApiKey: 'key',
     // Switched on as somewhere to look things up as well as somewhere to read
     // a download queue; those are two different settings and this needs both.
-    metadataProviders: ['radarr', 'sonarr'],
+    namingOrder: ['radarr', 'sonarr'],
     ...patch
   }
 }
@@ -69,7 +69,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
  * queue being asked first.
  */
 function lookedUpByName(): AppSettings {
-  return settings({ metadataProviders: ['tmdb'], tmdbCredential: 'tmdb-key' })
+  return settings({ namingOrder: ['tmdb'], tmdbCredential: 'tmdb-key' })
 }
 
 /**

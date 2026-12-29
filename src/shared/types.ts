@@ -834,13 +834,23 @@ export interface AppSettings {
   artworkShape: ArtworkShape
 
   /**
-   * Which metadata services to ask, by provider id.
+   * Where artwork comes from, by source id.
    *
-   * In the order the registry prefers rather than the order of this list: a
-   * service that identifies a file by where it is answers before one that has
-   * to guess from the name, whatever order they were switched on in.
+   * Position means when it is asked and membership means whether it is asked
+   * at all: the first entry is tried first, and a source not in the list is
+   * never tried.
    */
-  metadataProviders: string[]
+  artworkOrder: string[]
+
+  /**
+   * Which metadata services name a file, by provider id.
+   *
+   * Position means when it is asked and membership means whether it is asked
+   * at all: the first entry is asked first, and a service not in the list is
+   * never asked. (Before this was an order, the list was only a set and the
+   * registry decided the order whatever this said.)
+   */
+  namingOrder: string[]
 
   /* ---------------------------------------------------------------- *
    * Services of your own

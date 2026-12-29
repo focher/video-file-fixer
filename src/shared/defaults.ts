@@ -1,4 +1,5 @@
 import type { AppSettings } from './types.js'
+import { placeInOrder } from './metadata/order.js'
 
 /**
  * Shipped defaults, tuned for "plays on anything, anywhere".
@@ -117,6 +118,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   artwork: true,
   artworkShape: 'poster',
 
+  // Neighbours first because copying what is already beside the file matches
+  // it by construction; then the catalogues, best-matched first.
+  artworkOrder: ['neighbours', 'apple', 'tmdb'],
+
   subtitleProvider: 'opensubtitles',
   // Empty until somebody pastes in a key and an account of their own.
   openSubtitlesKey: '',
@@ -163,7 +168,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   // manager is better at this than a database, but only for the person who
   // runs one, and a provider switched on with nowhere to reach is only an
   // error waiting to be reported.
-  metadataProviders: ['tmdb'],
+  namingOrder: ['tmdb'],
 
   radarrUrl: '',
   radarrApiKey: '',
@@ -244,6 +249,24 @@ export function withDefaults(partial: Partial<AppSettings> | undefined | null): 
   const intakeEpisode = (partial as { intakeEpisodeTemplate?: unknown }).intakeEpisodeTemplate
   if (typeof intakeEpisode === 'string' && intakeEpisode !== '' && partial.episodeTemplate === undefined) {
     merged.episodeTemplate = intakeEpisode
+  }
+
+  /*
+   * `metadataProviders` was a set: which services to ask, with the registry
+   * deciding the order whatever the list said. `namingOrder` is an order that
+   * is read, and it is a new key rather than the old one reused because the
+   * old order was never read — a saved ['tmdb', 'radarr'] would silently
+   * invert on upgrade if it were. So the set is carried over in the order it
+   * effectively had, the registry's, and only when no order was ever saved:
+   * this runs on every load, and anything that re-sorted a saved order would
+   * make the setting impossible to use.
+   */
+  const wasASet = (partial as { metadataProviders?: unknown }).metadataProviders
+  if (Array.isArray(wasASet) && partial.namingOrder === undefined) {
+    const registry = ['radarr', 'sonarr', 'tmdb']
+    merged.namingOrder = wasASet
+      .filter((id): id is string => typeof id === 'string')
+      .reduce<string[]>((list, id) => placeInOrder(list, id, registry), [])
   }
 
   return merged

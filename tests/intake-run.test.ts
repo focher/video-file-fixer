@@ -327,7 +327,7 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     // Nothing configured to ask, and nothing claiming it: it settles on the
     // quiet period and then there is nobody to say what it is.
     const kit = harness(
-      settings({ radarrUrl: '', radarrApiKey: '', metadataProviders: [] }),
+      settings({ radarrUrl: '', radarrApiKey: '', namingOrder: [] }),
       async () => ({ status: 404, text: '{}' })
     )
     const [item] = await kit.settle()

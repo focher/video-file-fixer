@@ -19,6 +19,8 @@ import { readCredential } from '@shared/tmdb.js'
 import { LLM_ENGINES, llmEngine, type LlmModel } from '@shared/subtitles/llm.js'
 import { ASR_SERVICES, asrService } from '@shared/subtitles/asr.js'
 import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.js'
+import { METADATA_PROVIDERS } from '@shared/metadata/providers/index.js'
+import { placeInOrder } from '@shared/metadata/order.js'
 import WhisperBuild from './WhisperBuild.js'
 import WhisperModels from './WhisperModels.js'
 import {
@@ -558,8 +560,8 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
 
   /** Switch a provider on or off in the list, keeping the rest as they were. */
   const setProvider = (id: string, on: boolean): void => {
-    const without = settings.metadataProviders.filter((entry) => entry !== id)
-    set({ metadataProviders: on ? [...without, id] : without })
+    const without = settings.namingOrder.filter((entry) => entry !== id)
+    set({ namingOrder: on ? placeInOrder(without, id, METADATA_PROVIDERS.map((p) => p.id)) : without })
   }
 
   return (
@@ -580,7 +582,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         where="Radarr identifies a film by where the file is, so it is right even when the file name is not."
         url={settings.radarrUrl}
         apiKey={settings.radarrApiKey}
-        enabled={settings.metadataProviders.includes('radarr')}
+        enabled={settings.namingOrder.includes('radarr')}
         onUrl={(radarrUrl) => set({ radarrUrl })}
         onApiKey={(radarrApiKey) => set({ radarrApiKey })}
         onEnabled={(on) => setProvider('radarr', on)}
@@ -593,7 +595,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself."
         url={settings.sonarrUrl}
         apiKey={settings.sonarrApiKey}
-        enabled={settings.metadataProviders.includes('sonarr')}
+        enabled={settings.namingOrder.includes('sonarr')}
         onUrl={(sonarrUrl) => set({ sonarrUrl })}
         onApiKey={(sonarrApiKey) => set({ sonarrApiKey })}
         onEnabled={(on) => setProvider('sonarr', on)}

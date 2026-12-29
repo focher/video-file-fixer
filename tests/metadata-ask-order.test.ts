@@ -36,7 +36,7 @@ const CONTESTED = '/Volumes/MEDIA/seedbox/Some.Release.1080p-GROUP/some.release.
 
 const SETTINGS: AppSettings = {
   ...DEFAULT_SETTINGS,
-  metadataProviders: ['radarr', 'sonarr'],
+  namingOrder: ['radarr', 'sonarr'],
   radarrUrl: 'http://nas:7878',
   radarrApiKey: 'a-radarr-key',
   sonarrUrl: 'http://nas:8989',
@@ -177,7 +177,7 @@ describe('a service switched on but not finished being set up', () => {
           return { status: 200, text: JSON.stringify(request.url.includes('/series') ? [] : { records: [] }) }
         }
       },
-      { ...SETTINGS, metadataProviders: ['radarr', 'sonarr', 'tmdb'], tmdbCredential: 'tmdb-key' }
+      { ...SETTINGS, namingOrder: ['radarr', 'sonarr', 'tmdb'], tmdbCredential: 'tmdb-key' }
     )
     const answer = await session.lookUp({ kind: 'movie', filePath: CONTESTED, title: 'Some Release' })
     if (isProblem(answer)) throw new Error('expected an answer')

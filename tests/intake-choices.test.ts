@@ -47,7 +47,7 @@ function settings(patch: Partial<AppSettings> = {}): AppSettings {
     intakeSeriesRoot: join(dir, 'TV Shows'),
     intakeQuietSeconds: 0,
     intakeTakeUnclaimed: false,
-    metadataProviders: ['tmdb'],
+    namingOrder: ['tmdb'],
     tmdbCredential: 'tmdb-key',
     ...patch
   }
@@ -188,7 +188,7 @@ describe('choosing between matches by hand', () => {
       }
     }
     const { run, item } = await waiting(
-      settings({ metadataProviders: ['radarr'], radarrUrl: 'http://radarr.test', radarrApiKey: 'key' }),
+      settings({ namingOrder: ['radarr'], radarrUrl: 'http://radarr.test', radarrApiKey: 'key' }),
       claimed,
       'heat.1995.mkv'
     )

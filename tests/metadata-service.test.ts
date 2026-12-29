@@ -26,7 +26,7 @@ const EPISODE = '/Volumes/media/TV/Dark/Season 01/Dark - S01E03.mkv'
 
 const EVERYTHING: AppSettings = {
   ...DEFAULT_SETTINGS,
-  metadataProviders: ['tmdb', 'radarr', 'sonarr'],
+  namingOrder: ['tmdb', 'radarr', 'sonarr'],
   tmdbCredential: 'a-tmdb-key',
   radarrUrl: 'http://nas:7878',
   radarrApiKey: 'a-radarr-key',
@@ -87,19 +87,19 @@ describe('which services are worth asking', () => {
   })
 
   it('leaves out one that is set up but switched off', () => {
-    expect(askable({ ...EVERYTHING, metadataProviders: ['tmdb'] })).toEqual(['tmdb'])
+    expect(askable({ ...EVERYTHING, namingOrder: ['tmdb'] })).toEqual(['tmdb'])
   })
 
   it('says when there is nothing at all', () => {
-    const nothing = { ...DEFAULT_SETTINGS, metadataProviders: [], tmdbCredential: '' }
+    const nothing = { ...DEFAULT_SETTINGS, namingOrder: [], tmdbCredential: '' }
     expect(anythingAskable(nothing, 'movie')).toBe(false)
     expect(anythingAskable(EVERYTHING, 'movie')).toBe(true)
     // Radarr and Sonarr identify a file by where it is, not by what its name
     // looks like, so either is worth asking whichever way the name reads.
-    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['radarr'] }, 'tv')).toBe(true)
-    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['sonarr'] }, 'movie')).toBe(true)
+    expect(anythingAskable({ ...EVERYTHING, namingOrder: ['radarr'] }, 'tv')).toBe(true)
+    expect(anythingAskable({ ...EVERYTHING, namingOrder: ['sonarr'] }, 'movie')).toBe(true)
     // A service that is not set up still does not count.
-    expect(anythingAskable({ ...EVERYTHING, metadataProviders: ['sonarr'], sonarrApiKey: '' }, 'movie')).toBe(false)
+    expect(anythingAskable({ ...EVERYTHING, namingOrder: ['sonarr'], sonarrApiKey: '' }, 'movie')).toBe(false)
   })
 })
 
@@ -213,7 +213,7 @@ describe('the order services are asked in', () => {
 
   it('says plainly when nothing is set up rather than reporting a failure', async () => {
     const net = transport({})
-    const bare = { ...DEFAULT_SETTINGS, metadataProviders: [], tmdbCredential: '' }
+    const bare = { ...DEFAULT_SETTINGS, namingOrder: [], tmdbCredential: '' }
     const answer = await metadataSession(net, bare).lookUp({ kind: 'movie', title: 'Solaris' })
 
     expect(isProblem(answer) && answer.needsLogin).toBe(true)
@@ -369,7 +369,7 @@ describe('telling the library a file has been replaced', () => {
      * is asserted is the outcome — nothing is asked and nothing is written.
      */
     const net = transport({ 'themoviedb.org': TMDB_SEARCH, '/api/v3/command': ACCEPTED })
-    const onlyTmdb = { ...EVERYTHING, metadataProviders: ['tmdb'] }
+    const onlyTmdb = { ...EVERYTHING, namingOrder: ['tmdb'] }
     expect(await metadataSession(net, onlyTmdb).tellTheLibrary('movie', FILM)).toBeUndefined()
     expect(net.asked).toEqual([])
   })
@@ -406,7 +406,7 @@ describe('telling the library a file has been replaced', () => {
  * the one-file screen sat on "Looking…" until it was closed.
  */
 describe('when the transport itself fails', () => {
-  const settings: AppSettings = { ...DEFAULT_SETTINGS, tmdbCredential: 'a'.repeat(32), metadataProviders: ['tmdb'] }
+  const settings: AppSettings = { ...DEFAULT_SETTINGS, tmdbCredential: 'a'.repeat(32), namingOrder: ['tmdb'] }
   const throwing = { fetch: () => Promise.reject(new Error('missing required key following')) }
 
   it('reports a lookup as a refusal rather than throwing', async () => {
@@ -457,7 +457,7 @@ describe('a year the file name got wrong', () => {
     }
   }
 
-  const ONLY_TMDB: AppSettings = { ...EVERYTHING, metadataProviders: ['tmdb'] }
+  const ONLY_TMDB: AppSettings = { ...EVERYTHING, namingOrder: ['tmdb'] }
   const FOUND = [{ id: 42, title: RUSSIAN, release_date: '2012-10-18', overview: 'Thirty-first of December.' }]
 
   it('asks again without the year when the year found nothing', async () => {
