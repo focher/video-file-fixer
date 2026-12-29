@@ -66,6 +66,7 @@ interface RawStream {
   channel_layout?: string
   sample_rate?: string
   bit_rate?: string
+  nb_frames?: string | number
   r_frame_rate?: string
   avg_frame_rate?: string
   disposition?: RawDisposition
@@ -288,7 +289,16 @@ function mapStream(raw: RawStream): MediaStream {
     const subtitle: SubtitleStream = {
       ...base,
       kind: 'subtitle',
-      isImageBased: isImageSubtitle(base.codec)
+      isImageBased: isImageSubtitle(base.codec),
+      /*
+       * Left undefined, never defaulted to zero, when the container does not
+       * say. Matroska only reports a track's frame count when the muxer wrote
+       * statistics tags (mkvmerge does; many other tools do not), so a missing
+       * `nb_frames` means "not known" rather than "no cues". Reading it as zero
+       * would make a perfectly real track look empty, and anything that later
+       * discards near-empty tracks would then discard it.
+       */
+      cueCount: toNumber(raw.nb_frames)
     }
     return subtitle
   }

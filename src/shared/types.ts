@@ -110,6 +110,12 @@ export interface SubtitleStream extends BaseStream {
   kind: 'subtitle'
   /** Image-based subtitles (PGS/VobSub) cannot be direct-played. */
   isImageBased: boolean
+  /**
+   * How many cues the track holds, from ffprobe's frame count. Optional
+   * because Matroska files written without statistics tags do not report it,
+   * and "the container did not say" is not the same as "there are no cues".
+   */
+  cueCount?: number
 }
 
 export interface OtherStream extends BaseStream {
