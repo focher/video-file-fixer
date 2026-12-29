@@ -34,6 +34,18 @@ const NEEDED: { permission: string; because: string }[] = [
   { permission: 'dialog:allow-open', because: 'Add files… and Add folder… open a file dialog' },
   { permission: 'dialog:allow-save', because: 'Save diagnostics… opens a save dialog' },
   { permission: 'opener:allow-open-url', because: 'release notes and service pages open in a browser' },
+  /*
+   * Granting the command is only half of it, and the half that is easy to
+   * miss. `open_url` ends in `Scope::is_url_allowed`, which is
+   * `self.allowed.iter().any(...)` — false over an empty list — so with the
+   * command allowed and no scope behind it every outbound link in the app
+   * was refused with `ForbiddenUrl` *after* the plugin's click handler had
+   * already cancelled the navigation. Nothing looked broken in the code and
+   * nothing opened. This permission is where `http://*` and `https://*` come
+   * from; `opener:default` bundles the two together, which is why the pair
+   * is easy to split by accident when listing permissions one at a time.
+   */
+  { permission: 'opener:allow-default-urls', because: 'without the http(s) scope, open_url refuses every link' },
   { permission: 'opener:allow-reveal-item-in-dir', because: 'a finished repair can be shown in the file manager' },
   { permission: 'os:allow-platform', because: 'the About panel names the platform' },
   { permission: 'updater:default', because: 'the app offers its own updates' }

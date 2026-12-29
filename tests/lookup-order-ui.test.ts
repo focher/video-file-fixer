@@ -606,6 +606,15 @@ describe('crediting TheTVDB wherever its answers are shown', () => {
     // outbound link in the app, this one included.
     expect(lib).not.toContain('open_js_links_on_click(false)')
     expect(capability).toContain('opener:allow-open-url')
+    /*
+     * The scope, which is the half this test used to miss while calling
+     * itself "opens the link in a browser". Allowing the command without
+     * allowing any URL leaves `is_url_allowed` matching against an empty
+     * list, so `open_url` answers `ForbiddenUrl` once the click handler has
+     * already cancelled the navigation — a dead link that no amount of
+     * reading the renderer would reveal.
+     */
+    expect(capability).toContain('opener:allow-default-urls')
   })
 })
 
