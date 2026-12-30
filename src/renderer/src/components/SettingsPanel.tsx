@@ -54,12 +54,17 @@ interface FieldProps {
   setting?: keyof AppSettings
   /** A line under the control that is not part of it. */
   note?: React.ReactNode
+  /**
+   * The `id` of the control the label names. Only needed where two fields share
+   * a label's words, or where nothing but the label says what the box is for.
+   */
+  htmlFor?: string
 }
 
-function Field({ label, hint, children, inline, setting, note }: FieldProps): React.JSX.Element {
+function Field({ label, hint, children, inline, setting, note, htmlFor }: FieldProps): React.JSX.Element {
   return (
     <div className="field" data-setting={setting}>
-      <label>
+      <label htmlFor={htmlFor}>
         {label}
         {hint ? <span className="hint">{hint}</span> : null}
       </label>
@@ -583,7 +588,7 @@ function RuleDial({
         <Field
           setting={setting}
           note={note}
-          label="Video codec"
+          label="Re-encode to"
           hint="HEVC is about half the size at the same quality and is what every current client plays. Choose H.264 if anything on your network is old enough to need it."
         >
           <select
@@ -597,7 +602,7 @@ function RuleDial({
       )
     case 'videoQuality':
       return (
-        <Field setting={setting} note={note} label="Quality" hint="Lower is better quality and a larger file. 21 is a good default.">
+        <Field setting={setting} note={note} label="Re-encode quality" hint="Lower is better quality and a larger file. 21 is a good default.">
           <input
             type="number"
             min={14}
@@ -834,6 +839,7 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
         rule to see them — and a dial that two rules read is the same dial on both.
       </p>
 
+      <h4 className="modules-heading">Languages every rule reads</h4>
       <Field
         setting="preferredLanguages"
         label="Preferred languages"
@@ -859,6 +865,7 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
         />
       </Field>
 
+      <h4 className="modules-heading">The rules</h4>
       <p className="section-hint">
         Every rule the app knows, one at a time. A <strong>check</strong> looks for one thing that can be wrong with a
         file; a <strong>repair</strong> does one thing about it. Open any of them to read what it looks for, how it
@@ -953,7 +960,7 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
       </div>
 
       <p className="muted modules-footnote">
-        The checks and repairs above ship with Video File Fixer. They can be switched off, but not edited or deleted — they
+        The checks and repairs listed here ship with Video File Fixer. They can be switched off, but not edited or deleted — they
         are part of the app rather than part of your settings, so there would be nowhere to keep a change to one.
       </p>
 
@@ -999,9 +1006,11 @@ function ServiceFields(props: {
 
   return (
     <>
-      <Field label={props.name} hint={props.hint}>
+      <Field label={props.name} hint={props.hint} htmlFor={`${props.urlSetting}-input`}>
         <input
           type="url"
+          id={`${props.urlSetting}-input`}
+          aria-label={`${props.name} address`}
           data-setting={props.urlSetting}
           value={props.url}
           placeholder={props.example}
@@ -1011,6 +1020,7 @@ function ServiceFields(props: {
         />
         <input
           type="password"
+          aria-label={`${props.name} API key`}
           data-setting={props.apiKeySetting}
           value={props.apiKey}
           placeholder="API key"
@@ -1055,10 +1065,10 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         That is a better answer than the one Video File Fixer gets by reading a title out of a file name, and it is
         why they are worth switching on under Actions, where you choose the order they are asked in. Bazarr is the same idea for subtitles: it already
         has your accounts, your languages and your scoring. Nothing here is required; without any of them,
-        titles come from themoviedb.org and subtitles from OpenSubtitles, as before.
+        titles come from themoviedb.org and subtitles from OpenSubtitles.
       </p>
 
-      <h4>Your library</h4>
+      <h4>Your library managers</h4>
       <ServiceFields
         name="Radarr"
         example="http://nas:7878"
@@ -1104,14 +1114,17 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         naming Radarr on one port does not let anything reach a different service on another.
       </p>
 
-      <h4>Looking titles and artwork up</h4>
+      <h4>Looking up titles and artwork</h4>
       <Field
         label="themoviedb.org"
+        htmlFor="tmdb-credential"
         setting="tmdbCredential"
         hint="Your own, not one shipped with Video File Fixer. TMDB gives these away for the asking and asks that they not be passed around — which rules out putting one inside a program anybody can open."
       >
         <input
           type="password"
+          id="tmdb-credential"
+          aria-label="TMDB API key or read access token"
           value={settings.tmdbCredential}
           placeholder="API Key, or API Read Access Token"
           autoComplete="off"
@@ -1135,11 +1148,13 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
 
       <Field
         label="TheTVDB API key"
+        htmlFor="tvdb-api-key"
         setting="tvdbApiKey"
         hint="Television, in depth: the episode’s own title, air date and summary, which is what a number read out of a file name usually gets wrong. Yours rather than one shipped inside this program, for the same reason as the key above — TheTVDB licenses by the revenue of whoever uses the key."
       >
         <input
           type="password"
+          id="tvdb-api-key"
           value={settings.tvdbApiKey}
           placeholder="API Key"
           autoComplete="off"
@@ -1150,11 +1165,13 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
 
       <Field
         label="TheTVDB subscriber PIN"
+        htmlFor="tvdb-pin"
         setting="tvdbPin"
         hint="Only for a user-supported key, which is the kind that comes with a TheTVDB subscription. Leave it empty otherwise: an empty PIN is not the same as a blank one, and TheTVDB’s own instruction is to leave the field out of the sign-in entirely when there is none."
       >
         <input
           type="password"
+          id="tvdb-pin"
           value={settings.tvdbPin}
           placeholder="Leave empty unless your key is user-supported"
           autoComplete="off"
@@ -1187,11 +1204,13 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
       ) : null}
       <Field
         label="OpenSubtitles API key"
+        htmlFor="opensubtitles-key"
         setting="openSubtitlesKey"
         hint="Your own, like the TMDB one and for the same reason: they give these away for the asking and ask that they not be passed around, which rules out shipping one inside a program anybody can open."
       >
         <input
           type="password"
+          id="opensubtitles-key"
           value={settings.openSubtitlesKey}
           placeholder="Api-Key from your consumer settings"
           autoComplete="off"
@@ -1200,21 +1219,24 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         />
       </Field>
       <Field
-        label="Username"
+        label="OpenSubtitles username"
+        htmlFor="opensubtitles-username"
         setting="openSubtitlesUsername"
         hint="Searching needs only the key. Downloading spends one of a daily allowance that belongs to an account, so it needs the account."
       >
         <input
           type="text"
+          id="opensubtitles-username"
           value={settings.openSubtitlesUsername}
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => set({ openSubtitlesUsername: event.target.value })}
         />
       </Field>
-      <Field label="Password" setting="openSubtitlesPassword">
+      <Field label="OpenSubtitles password" htmlFor="opensubtitles-password" setting="openSubtitlesPassword">
         <input
           type="password"
+          id="opensubtitles-password"
           value={settings.openSubtitlesPassword}
           autoComplete="off"
           onChange={(event) => set({ openSubtitlesPassword: event.target.value })}
@@ -1234,12 +1256,14 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           : speech?.summary}
       </p>
       <Field
-        label="API token"
+        label="Speech-to-text API token"
+        htmlFor="transcription-token"
         setting="subtitleTranscriptionCredential"
         hint={local ? 'The engine chosen under Actions needs none.' : undefined}
       >
         <input
           type="password"
+          id="transcription-token"
           value={settings.subtitleTranscriptionCredential}
           autoComplete="off"
           spellCheck={false}
@@ -1248,12 +1272,14 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
       </Field>
       {speech ? (
         <Field
-          label="Endpoint"
+          label="Speech-to-text endpoint"
+          htmlFor="transcription-endpoint"
           setting="subtitleTranscriptionEndpoint"
           hint={`Blank uses ${speech.defaultEndpoint}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
         >
           <input
             type="text"
+            id="transcription-endpoint"
             value={settings.subtitleTranscriptionEndpoint}
             placeholder={speech.defaultEndpoint}
             spellCheck={false}
@@ -1261,22 +1287,18 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           />
         </Field>
       ) : null}
-      {speech ? (
-        <p className="section-hint">
-          A hosted endpoint has to be sent the audio, so this needs the film on this machine. With a remote host
-          switched on, use a local Whisper instead.
-        </p>
-      ) : null}
 
       <h4>Translating subtitles</h4>
       <p className="section-hint">{engine?.summary}</p>
       <Field
-        label="API token"
+        label="Translation API token"
+        htmlFor="translation-token"
         setting="subtitleTranslationCredential"
         hint={engine?.needsKey ? undefined : 'The engine chosen under Actions needs none.'}
       >
         <input
           type="password"
+          id="translation-token"
           value={settings.subtitleTranslationCredential}
           autoComplete="off"
           spellCheck={false}
@@ -1285,12 +1307,14 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
       </Field>
       {engine ? (
         <Field
-          label="Endpoint"
+          label="Translation endpoint"
+          htmlFor="translation-endpoint"
           setting="subtitleTranslationEndpoint"
           hint={`Blank uses ${engine.defaultEndpoint}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
         >
           <input
             type="text"
+            id="translation-endpoint"
             value={settings.subtitleTranslationEndpoint}
             placeholder={engine.defaultEndpoint}
             spellCheck={false}
@@ -1476,7 +1500,7 @@ export function ActionsSection(props: SettingsPanelProps): React.JSX.Element {
         <p className="section-hint">
           This is Whisper’s job, not a language model’s. Chat endpoints take text, and Ollama has no speech-to-text
           endpoint at all — so “local” here means a Whisper build on your own disk, and the hosted option is a speech
-          endpoint, which is a different address from the chat endpoint below even at the same vendor.
+          endpoint, which is a different address from the chat endpoint translation uses, even at the same vendor.
         </p>
         <Field label="Transcribe with" setting="transcriptionEngine">
           <select
@@ -2161,10 +2185,11 @@ export function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
     <section>
       <h3>Places</h3>
       <p className="section-hint">
-        What a repaired file is called, where it and the original go, and the temporary copy a slow share is
-        written through.
+        Where a repaired file goes, what becomes of the original, and the temporary copy a slow share is
+        written through. What a file is called is set by the naming rules under <strong>Rules</strong>.
       </p>
 
+      <h4>Where repaired files go</h4>
       <Field label="Write repaired files" setting="outputPlacement">
         <select
           value={settings.outputPlacement}
@@ -2212,6 +2237,7 @@ export function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
+      <h4>Originals and backups</h4>
       <Field
         label="Originals"
         setting="keepBackups"
@@ -2248,6 +2274,7 @@ export function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
+      <h4>Clearing up</h4>
       <Field label="Backups on disk" hint="Every backup folder under the scanned library, including old ones.">
         <button
           className="danger"
@@ -2505,6 +2532,7 @@ export function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
   return (
     <section>
       <h3>Advanced</h3>
+      <h4>Programs on this machine</h4>
       <p className="section-hint">
         {environment?.ready
           ? environment.ffmpegVersion ?? 'Found and working.'
@@ -2577,7 +2605,7 @@ export function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
         </p>
         <Field
           label="Build"
-          hint="whisper.cpp itself. Video File Fixer will download and unpack one into its own folder — nothing is installed system-wide."
+          hint="whisper.cpp itself, downloaded and unpacked into Video File Fixer’s own folder."
         >
           <WhisperBuild binaryPath={settings.whisperPath} onChoose={(path) => set({ whisperPath: path })} />
         </Field>

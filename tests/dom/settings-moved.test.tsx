@@ -168,3 +168,28 @@ describe('every setting is reachable in the section it is homed in', () => {
     expect(shown('subtitleTranscriptionEndpoint')).toBe(true)
   })
 })
+
+describe('the seven read as seven', () => {
+  it.each(SETTINGS_SECTIONS)('$label draws at least one control', async (section) => {
+    await open(section.id, {})
+    expect(document.querySelectorAll('.settings-pane [data-setting]').length).toBeGreaterThan(0)
+    // The heading on the right is the entry on the left, so a section never
+    // opens under the name of one that was dissolved.
+    expect(document.querySelector('.settings-pane h3')?.textContent).toBe(section.label)
+    cleanup()
+  })
+
+  it('Connections names its four duplicated fields apart, and each label reaches its own box', async () => {
+    await open('connections', { transcriptionEngine: 'groq', translationEngine: 'openai' })
+    for (const [text, setting] of [
+      ['Speech-to-text API token', 'subtitleTranscriptionCredential'],
+      ['Speech-to-text endpoint', 'subtitleTranscriptionEndpoint'],
+      ['Translation API token', 'subtitleTranslationCredential'],
+      ['Translation endpoint', 'subtitleTranslationEndpoint']
+    ] as const) {
+      const box = screen.getByLabelText(new RegExp(text))
+      expect(box.closest('[data-setting]')?.getAttribute('data-setting')).toBe(setting)
+    }
+    expect(screen.queryAllByLabelText(/^API token$|^Endpoint$/)).toHaveLength(0)
+  })
+})

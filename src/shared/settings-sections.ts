@@ -1,12 +1,32 @@
 /**
- * The sections Settings is split into.
+ * The seven sections Settings is split into, and why these seven.
  *
- * Settings used to be one long scroll: every section stacked, with the remote
- * host somewhere in the middle. Anything that changed how tall that column was
- * — toggling the remote host, which adds and removes fields — moved everything
- * under it, and the page could end up scrolled past its own content. One
- * section on screen at a time removes the problem rather than papering over it,
- * and it means the fields on screen are the ones the chosen section is about.
+ * Settings used to be one long scroll, and then twelve sections that had grown
+ * by accretion: a control lived wherever it was added. Seven is what is left
+ * when a section is named for the question somebody arrives with rather than
+ * for the feature that happened to need a setting:
+ *
+ * - Rules — what makes a file correct. The checks and repairs, the languages
+ *   they read, the naming patterns, and the dial each rule uses on its own card.
+ * - Actions — what you can ask for on a file (find, time, write, translate,
+ *   look up), and what each does by default.
+ * - Repair modes — what a repair may do, per folder and file.
+ * - Places — where repaired files, originals and temporary copies go.
+ * - Connections — every key, address and account, and the remote host.
+ * - Watch folders — the one part that acts unattended.
+ * - Advanced — binaries, extensions, and how hard this machine works.
+ *
+ * The line that keeps them apart: a rule says what is right, an action does
+ * something about one file, and a connection is only the means of asking. A
+ * key is therefore never on an action's card, and the engine an action uses is
+ * never on a connection. `settings-homes.ts` names the section every setting
+ * lives in; a test fails if a control is missing from it.
+ *
+ * One section shows at a time. Anything that changed how tall the column was —
+ * toggling the remote host, which adds and removes fields — used to move
+ * everything under it, and the page could end up scrolled past its own content.
+ * One section on screen removes the problem rather than papering over it, and
+ * the fields on screen are the ones the chosen section is about.
  *
  * The list lives here, away from the component, so the remembered choice can be
  * checked against it: an id from an older build, or from a storage value that

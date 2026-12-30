@@ -13,7 +13,7 @@ export const containerMkv: CheckModule = {
     'it is usually untouched by the problem — but browsers, Chromecast, several smart TVs and older Apple TVs ' +
     'cannot read it, so Plex repackages the file for them every single time it is played.',
   howItWorks:
-    'Raised only when the target container has come out as MP4, which means "Remux MKV to MP4" is on and ' +
+    'Raised only when the target container has come out as MP4, which means "MKV files" is ticked in the settings on this card and ' +
     'nothing inside the file blocks the move. Repackaging copies the streams; the video and audio are not ' +
     're-encoded.',
   ifDisabled:
