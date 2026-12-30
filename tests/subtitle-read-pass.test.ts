@@ -21,9 +21,9 @@
  * the extraction be made to fail for one track and succeed for the others.
  */
 
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
@@ -97,6 +97,45 @@ function srt(count: number, marked = 0): string {
   )
 }
 
+/**
+ * Speech with irregular gaps in it, so that a correlation against it has one
+ * clear winner. Evenly spaced dialogue agrees with itself one gap over, and
+ * the measurement rightly refuses to call that an offset.
+ */
+function speechBlocks(count: number): { startMs: number; endMs: number }[] {
+  const blocks: { startMs: number; endMs: number }[] = []
+  let at = 4_000
+  for (let i = 0; i < count; i++) {
+    const length = 2_000 + ((i * 1_307) % 4_000)
+    blocks.push({ startMs: at, endMs: at + length })
+    at += length + 1_500 + ((i * 911) % 5_000)
+  }
+  return blocks
+}
+
+/** What `silencedetect` prints for the quiet between those blocks. */
+function silenceLines(speech: readonly { startMs: number; endMs: number }[]): string {
+  const lines: string[] = []
+  let cursor = 0
+  for (const block of speech) {
+    lines.push(`[silencedetect @ 0x1] silence_start: ${(cursor / 1000).toFixed(3)}`)
+    lines.push(`[silencedetect @ 0x1] silence_end: ${(block.startMs / 1000).toFixed(3)} | silence_duration: 1`)
+    cursor = block.endMs
+  }
+  return lines.join('\n')
+}
+
+/** A subtitle track that runs `offsetMs` ahead of that speech. */
+function cuesRunningEarly(speech: readonly { startMs: number; endMs: number }[], offsetMs: number): string {
+  return formatSrt(
+    speech.map((block, i) => ({
+      startMs: block.startMs - offsetMs,
+      endMs: block.endMs - offsetMs,
+      text: `Line number ${i}.`
+    }))
+  )
+}
+
 /** Every ffmpeg the pass started, in order. */
 interface Started {
   args: string[]
@@ -111,8 +150,15 @@ interface Started {
  * get read and what is made of what comes back. A track named in `texts` is
  * written out; a track that is not gets the empty file ffmpeg leaves when it
  * maps a stream it then cannot decode.
+ *
+ * `silence` is what the listening run prints on stderr, for the one test
+ * that needs a retime actually to happen. Left out, the audio comes back as
+ * one unbroken stretch of speech and nothing is ever moved.
  */
-function hostWriting(texts: ReadonlyMap<number, string>): { host: RepairHost; started: Started[] } {
+function hostWriting(
+  texts: ReadonlyMap<number, string>,
+  silence?: string
+): { host: RepairHost; started: Started[] } {
   const started: Started[] = []
   const host = {
     ...localHost(),
@@ -130,10 +176,19 @@ function hostWriting(texts: ReadonlyMap<number, string>): { host: RepairHost; st
         writes.push(localHost().writeFile(arg, bytes))
         mapped = undefined
       })
+      const listening = args.some((arg) => arg.includes('silencedetect'))
+      let stderr: ((chunk: string) => void) | undefined
       return {
         onStdout: () => undefined,
-        onStderr: () => undefined,
-        closed: Promise.all(writes).then(() => ({ code: 0 })),
+        // Kept rather than ignored, and called after the first await below,
+        // by which time the caller has registered it.
+        onStderr: (listener) => {
+          stderr = listener
+        },
+        closed: Promise.all(writes).then(() => {
+          if (listening && silence != null) stderr?.(silence)
+          return { code: 0 }
+        }),
         terminate: () => undefined
       }
     }
@@ -254,6 +309,22 @@ describe('the retiming gives up and the read does not', () => {
     ])
   })
 
+  it('does not open the film at all when the words were never wanted', async () => {
+    // The other half of the same rule. A plan that asked only for a retime
+    // it cannot have should cost what it cost before any of this existed,
+    // which is nothing: no scratch folder, no extraction, no pass over a
+    // film to answer a question nobody asked.
+    const { host, started } = hostWriting(new Map([[2, srt(600, 120)]]))
+    const result = asking(withoutAudio(), { resyncSubtitles: [2] })
+    const pass = passOver(host)
+
+    expect(await pass.run(result)).toEqual([])
+    expect(started, 'ffmpeg was never started').toEqual([])
+    expect(await readdir(dir), 'and nothing was written beside the film').toEqual([])
+    expect(identitiesOf(result), 'nothing was read, so nothing was worked out').toEqual([undefined])
+    expect(pass.log().map((entry) => entry.text)).toEqual(['Subtitle timing was not checked'])
+  })
+
   it('says nothing about timing nobody asked to check', async () => {
     const { host } = hostWriting(new Map([[2, srt(600, 120)]]))
     const result = asking(withoutAudio(), { readSubtitleText: [2] })
@@ -276,6 +347,72 @@ describe('the retiming gives up and the read does not', () => {
   })
 })
 
+describe('one track retimed and the rest read only for their words', () => {
+  it('keeps the track the mux needs and sweeps up the ones nothing will read again', async () => {
+    // The shape this becomes once a rule starts asking for the words: one
+    // track to move, several to look at. The retimed file is an input to the
+    // mux and has to survive; the others are spent the moment they have been
+    // read, and leaving them puts a folder of SRTs beside every film the app
+    // ever looks at.
+    const speech = speechBlocks(60)
+    const durationSeconds = Math.ceil((speech[speech.length - 1]!.endMs + 10_000) / 1_000)
+    const file = {
+      ...film(
+        [
+          video(),
+          mainAudio({ index: 1 }),
+          subtitle({ index: 2, language: 'eng', cueCount: 60 }),
+          subtitle({ index: 3, language: 'fre', cueCount: 600 }),
+          subtitle({ index: 4, language: 'eng', cueCount: 900 })
+        ],
+        join(dir, 'Example.mkv')
+      ),
+      durationSeconds
+    }
+    const early = cuesRunningEarly(speech, 3_000)
+    const { host } = hostWriting(
+      new Map([
+        [2, early],
+        [3, srt(600)],
+        [4, srt(900)]
+      ]),
+      silenceLines(speech)
+    )
+    const result = asking(file, { resyncSubtitles: [2], readSubtitleText: [3, 4] })
+
+    const retimed = await passOver(host).run(result)
+
+    expect(retimed.map((track) => track.streamIndex), 'the track that was out of step was moved').toEqual([2])
+    const scratch = dirname(retimed[0]!.path)
+    expect((await readdir(scratch)).sort(), 'and it is the only working file left').toEqual(['track-2.srt'])
+    expect(await readFile(retimed[0]!.path, 'utf8'), 'rewritten, not the text that went in').not.toEqual(early)
+  })
+})
+
+describe('a film too short for the measurement to mean anything', () => {
+  it('is left alone, which is only true while the measurement is told the right units', async () => {
+    // Under two minutes a handful of lines align convincingly with almost
+    // anything, so `analyseSync` declines outright. The floor is worked out
+    // from the duration it is handed — pass it milliseconds and a 100-second
+    // film reads as a 28-hour one, the floor never bites, and a repair moves
+    // subtitles on evidence the measurement itself says is worthless.
+    const speech = speechBlocks(8)
+    const file = {
+      ...film(
+        [video(), mainAudio({ index: 1 }), subtitle({ index: 2, language: 'eng', cueCount: 8 })],
+        join(dir, 'Example.mkv')
+      ),
+      durationSeconds: 100
+    }
+    const { host } = hostWriting(new Map([[2, cuesRunningEarly(speech, 3_000)]]), silenceLines(speech))
+    const result = asking(file, { resyncSubtitles: [2] })
+    const pass = passOver(host)
+
+    expect(await pass.run(result), 'nothing was moved').toEqual([])
+    expect(pass.log().map((entry) => entry.text)).toContain('Subtitle track 2 was left as it is')
+  })
+})
+
 describe('a track read only for its words', () => {
   it('is not measured against the audio, whatever else the pass is doing', async () => {
     // The track in `resyncSubtitles` is the only one the plan asked to move.
@@ -283,9 +420,11 @@ describe('a track read only for its words', () => {
     // because the pass's output is the list of files the mux writes back
     // into the film.
     //
-    // A film short enough that the sync measurement declines to run, so what
-    // is under test is which tracks it is asked about rather than what it
-    // makes of them.
+    // A film short enough that the sync measurement declines to answer —
+    // the audio is still listened to, and under two minutes there is not
+    // enough dialogue for a correlation to mean anything — so what is under
+    // test is which tracks it is asked about rather than what it makes of
+    // them.
     const file = {
       ...film(
         [

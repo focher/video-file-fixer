@@ -3335,18 +3335,25 @@ export class RepairRunner {
     const duration = result.file.durationSeconds ?? 0
     const audio = result.file.streams.find((stream) => stream.kind === 'audio')
     const canRetime = audio != null && duration > 0
-    // Said only where a retime was actually asked for: a pass reading the
-    // words of a file with no audio has had nothing taken away from it, and
-    // announcing a check nobody wanted is how a log stops being read.
-    if (!canRetime && wanted.length > 0) {
-      this.log(
-        jobId,
-        'info',
-        'Subtitle timing was not checked',
-        !audio
-          ? 'There is no audio track to compare the lines against.'
-          : 'The file does not report a duration, and the comparison needs one.'
-      )
+    if (!canRetime) {
+      // Said only where a retime was actually asked for: a pass reading the
+      // words of a file with no audio has had nothing taken away from it, and
+      // announcing a check nobody wanted is how a log stops being read.
+      if (wanted.length > 0) {
+        this.log(
+          jobId,
+          'info',
+          'Subtitle timing was not checked',
+          !audio
+            ? 'There is no audio track to compare the lines against.'
+            : 'The file does not report a duration, and the comparison needs one.'
+        )
+      }
+      // And with no words wanted there is nothing else for this pass to do.
+      // Reading the tracks out would still classify them, but a plan that
+      // asked only for a retime it cannot have should cost what it used to,
+      // which is a pass over the film that never starts.
+      if (result.plan.readSubtitleText.length === 0) return []
     }
 
     this.setStage(jobId, 'subtitles')
@@ -3400,7 +3407,16 @@ export class RepairRunner {
         const cues = cuesIn(texts.get(target.streamIndex))
         if (cues.length === 0) continue
 
-        const report = analyseSync(cues, speech, duration * 1000, {
+        // Seconds, which is what the parameter is and what the Subtitles
+        // panel's own call passes. This read `duration * 1000`, so every
+        // measurement a repair ever made was taken against a timeline a
+        // thousand times too long: the buckets it paints are sized from it,
+        // so a two-hour film allocated hundreds of megabytes per pass and
+        // spent minutes correlating emptiness, the "too short to measure"
+        // floor could never bite, and the share of the film with speech in
+        // it — which is reported to the user — came out a thousandth of what
+        // it is.
+        const report = analyseSync(cues, speech, duration, {
           toleranceMs: settings.subtitleSyncToleranceMs
         })
         // `mismatched` is the subtitle for another cut of the film, and
@@ -3450,10 +3466,22 @@ export class RepairRunner {
       // runs. Everything else here is spent the moment it has been read, and
       // a pass that read a film's words to find out what its tracks are would
       // otherwise leave a folder of them beside every film it ever looked at.
-      if (retimed.length === 0) {
-        for (const target of targets) await this.host.remove(target.outputPath).catch(() => {})
-        await this.host.removeEmptyDirectory(scratch).catch(() => {})
+      // So the kept set is the retimed tracks and never the whole pass: a
+      // film with one track retimed and four read is the common shape once a
+      // rule starts asking for the words.
+      const keep = new Set(retimed.map((track) => track.streamIndex))
+      for (const target of targets) {
+        if (keep.has(target.streamIndex)) continue
+        // Traced rather than swallowed: a failure here is a file left beside
+        // somebody's film, which is invisible until there are a thousand of
+        // them, and it is not worth a line in the job log.
+        await this.host.remove(target.outputPath).catch((error: unknown) => {
+          trace('job', `could not remove ${target.outputPath}: ${String(error)}`, { ref: jobId })
+        })
       }
+      // Silently, because the expected failure is the folder still holding a
+      // retimed track somebody is about to mux.
+      await this.host.removeEmptyDirectory(scratch).catch(() => undefined)
     }
 
     return retimed
