@@ -163,10 +163,22 @@ export interface SubtitleStream extends BaseStream {
    */
   identity?: SubtitleTrackKind
   /**
-   * Whether that classification was reached from the cue count alone or from
-   * the cue text. The two are different claims, and a rule that drops a track
-   * has to be able to tell them apart: a count alone may never cost somebody
-   * a track. Always present when `identity` is, and absent when it is not.
+   * Whether the words were read anywhere in reaching that classification, or
+   * whether cue counts alone settled it. The two are different claims, and a
+   * rule that drops a track has to be able to tell them apart: a count alone
+   * may never cost somebody a track. Always present when `identity` is, and
+   * absent when it is not.
+   *
+   * Read the boundary carefully, because it is not quite where the names
+   * suggest. `read` does **not** promise that this track's own cues were
+   * read. A track can be classified `forced` on its container's frame count
+   * and still be marked `read`, because the yardstick it came in under was
+   * raised by cues parsed out of a *sibling* track — the answer leaned on
+   * words, just not on this track's. For the one thing this field exists to
+   * guarantee that is exactly right, since `duplicate` and `sdh` are only
+   * ever reachable by reading the track itself. A rule asking "may I drop
+   * this?" is answered correctly. A rule asking "did we look at this track?"
+   * is not, and must not use this field to ask it.
    */
   identityConfidence?: SubtitleKindConfidence
 }

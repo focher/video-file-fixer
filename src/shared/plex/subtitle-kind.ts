@@ -95,6 +95,21 @@ export interface SubtitleIdentityVerdict {
  *   and the floor catches it on a short one, where 15% of a modest full track
  *   would fall below a legitimate forced track's own size.
  *
+ * - `DUPLICATE_READ_SHARE` has no measurement behind it at all and is
+ *   reasoned rather than observed, which is worth saying plainly because the
+ *   other three at least come from somewhere. It asks how much of a track a
+ *   read has to recover before the result may be treated as that track, and
+ *   it is set low rather than high for one specific reason: ffprobe's
+ *   `nb_frames` and a count of parsed cues are not always the same number on
+ *   a legitimate file. An MP4 text track interleaves empty samples between
+ *   the real ones, so the frame count can be around twice the cues, and a
+ *   threshold at a half would call those perfectly good reads failures. A
+ *   quarter sits clear of that and still catches the case it is for, which is
+ *   an extraction that died partway and came back with the opening of the
+ *   film. The direction of error is free: this figure can only ever stop a
+ *   track being dropped, never cause one to be, so it is set where a
+ *   false alarm costs nothing but a duplicate nobody noticed.
+ *
  * Treat a figure that misclassifies a real file as evidence, not as a rule
  * being broken.
  */
@@ -106,7 +121,9 @@ export const SUBTITLE_KIND_THRESHOLDS = {
   /** A forced track sits below this share of the file's largest subtitle track. */
   FORCED_SHARE: 0.15,
   /** Above this share of marked-up cues, a track is SDH rather than full. */
-  SDH_BRACKET_SHARE: 0.03
+  SDH_BRACKET_SHARE: 0.03,
+  /** Below this share of the cues the container promised, a read did not come back whole. */
+  DUPLICATE_READ_SHARE: 0.25
 } as const
 
 /**
@@ -164,6 +181,18 @@ export function largestSubtitleCueCount(streams: readonly SubtitleStream[]): num
 }
 
 /**
+ * Whether a track of this many cues holds no usable subtitles.
+ *
+ * A one-line test given its own name for the same reason `forcedCeiling` has
+ * one: it is asked in two places, by the count-only pass and by the ladder,
+ * and the two must not be able to drift apart. This is the threshold that
+ * drops a track, so of the two it is the one that matters more.
+ */
+function isJunkSize(count: number): boolean {
+  return count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST
+}
+
+/**
  * The size a track has to come in under to be forced, given the file's largest
  * subtitle track.
  *
@@ -209,9 +238,7 @@ export function classifyByCueCount(
   const count = believableCueCount(stream)
   if (count == null) return undefined
 
-  if (count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST) {
-    return { identity: 'junk', identityConfidence: 'counted' }
-  }
+  if (isJunkSize(count)) return { identity: 'junk', identityConfidence: 'counted' }
 
   if (count < forcedCeiling(largestSubtitleCueCount(fileSubtitles) ?? 0)) {
     return { identity: 'forced', identityConfidence: 'counted' }
@@ -315,9 +342,10 @@ const SPEAKER_LABEL = /^[-\u2013\u2014]?\s*\p{Lu}[\p{Lu}\p{N} .'\u2019#&_-]{0,23
  * The two tests are deliberately generous about what counts, and the
  * threshold rather than the test is what keeps a full track from being called
  * SDH. Generous in both directions, to be plain about it: `A: Yes.` reads as
- * a speaker label, and any parenthesised span at all reads as an aside. A full track with one bracketed `[in Russian]` aside and two thousand
- * other cues is at 0.05% and nowhere near 3%; a full track where a twentieth
- * of the cues are bracketed is doing something an SDH track does. Tightening
+ * a speaker label, and any parenthesised span at all reads as an aside. A
+ * full track with one bracketed `[in Russian]` aside and two thousand other
+ * cues is at 0.05% and nowhere near 3%; a full track where a twentieth of the
+ * cues are bracketed is doing something an SDH track does. Tightening
  * the test instead would mean guessing which SDH conventions this library
  * uses, and the measurement is cheap enough to let the distribution answer.
  */
@@ -560,6 +588,55 @@ function largestTrackSize(sizes: readonly (TrackSize | undefined)[]): TrackSize 
 }
 
 /**
+ * Whether a parse came back with enough of the track to be treated as that
+ * track.
+ *
+ * This is the guard that stops a failed extraction answering any of the
+ * questions only the words can answer, and it exists because an earlier
+ * version of it asked the wrong thing. That one keyed on *where the count
+ * came from* — a parsed count was not allowed to drop a track, a container
+ * count was — and the hole in it is that the container's count is exactly
+ * what a damaged track still has. Two real tracks of two thousand cues whose
+ * extractions both collapsed to the same two cues matched each other
+ * perfectly, and the second was removed. The question that actually matters
+ * is not where the number came from, it is **how small the read was**.
+ *
+ * Two tests, and the first is absolute. A parse of five cues or fewer is not
+ * evidence of anything, whatever the container said, so it is never signed
+ * and never named. Five is `JUNK_AT_MOST` because this is the same judgement
+ * that threshold makes — below it there is no track here to speak about —
+ * and giving the two separate numbers would mean maintaining the claim that
+ * they could sensibly differ.
+ *
+ * The second uses the container's own count as the thing the read is measured
+ * against, which is a stronger test than the first and catches what the first
+ * cannot. A read that collapses to two cues is obvious; a read that died a
+ * fifth of the way through a film and came back with four hundred good cues
+ * is not, and it is the more dangerous of the two, because two copies of one
+ * track extracted by the same ffmpeg will fail at the same place and come
+ * back with the *same* four hundred cues. That is the most likely way a false
+ * duplicate ever gets made, and the simple test is blind to it. So a parse
+ * that recovered less than `DUPLICATE_READ_SHARE` of what the container
+ * promised is a failed read however many cues it holds.
+ *
+ * Where the container promised nothing there is nothing to measure against
+ * and only the first test applies, which is the honest limit of this: a
+ * truncated read of a track with no frame count looks exactly like a complete
+ * read of a short track, and nothing in a pure function can separate them.
+ *
+ * Note which way this fails. Refusing a read can only ever leave a track in
+ * place — unsigned, unnamed, undecided — so a wrong refusal costs a duplicate
+ * nobody noticed and a line in the panel. There is no input for which this
+ * function being too strict removes somebody's subtitles.
+ */
+function readLooksComplete(stream: SubtitleStream, parsed: ParsedCues): boolean {
+  if (isJunkSize(parsed.cues.length)) return false
+  const promised = believableCueCount(stream)
+  if (promised == null) return true
+  return parsed.cues.length >= SUBTITLE_KIND_THRESHOLDS.DUPLICATE_READ_SHARE * promised
+}
+
+/**
  * Classify every subtitle track of one file, counts and text together.
  *
  * This is the whole ladder in one place, and it is one function rather than
@@ -589,16 +666,22 @@ function largestTrackSize(sizes: readonly (TrackSize | undefined)[]): TrackSize 
  * the file. A caller that reorders them would change which of a pair is
  * dropped, so they arrive in file order and the first copy is the keeper.
  *
- * A junk track's cues are never entered into the comparison, so a later track
- * cannot be a duplicate of something that is about to be thrown away; the
- * same goes for a track whose text would not parse, and for one too short to
- * place. All three are the conservative direction, and all three mean a track
- * that survives this is only ever measured against another track that also
- * survived it.
+ * Four kinds of track never enter the duplicate comparison: a junk track, so
+ * a later track cannot be a duplicate of something about to be thrown away;
+ * one whose text would not parse; one too short to place; and one whose read
+ * did not come back whole, which `readLooksComplete` decides. All four are
+ * the conservative direction, and all four mean a track that survives this is
+ * only ever measured against another track that also survived it.
  *
- * Tracks with no text are classified on their container count alone, exactly
- * as an ordinary scan classifies them, which is the state an image track
- * stays in permanently.
+ * A track with no text — an image track, or one ffmpeg would not decode — is
+ * placed on its own container count, but *not* on the answer an ordinary scan
+ * would give it, and the difference is a real one rather than a matter of
+ * confidence. The yardstick it is measured against may have been raised by
+ * cues read out of a sibling, so a PGS track of 500 cues beside a track that
+ * parsed to 4,000 comes out `forced` here where a scan, having no number for
+ * the sibling, could only say nothing. That is the intended gain — the words
+ * read for one track inform the sizes of all of them — and it is why such a
+ * verdict is reported as `read`.
  *
  * Two things are asked of the caller, and neither can be checked from in
  * here:
@@ -621,35 +704,44 @@ export function classifySubtitleIdentities(
   const parses = tracks.map((track) => readTrackCues(track.text))
   const sizes = tracks.map((track, index) => trackSize(track.stream, parses[index]))
   const yardstick = largestTrackSize(sizes)
+  // Taken apart here so the forced test below needs no unreachable null check:
+  // a track that has a size is itself a candidate, so the yardstick exists
+  // whenever the test can run, and the zero only stands in where it cannot.
+  const yardstickCount = yardstick?.count ?? 0
+  const yardstickFromText = yardstick?.fromText ?? false
   const seen = new Set<string>()
 
   return tracks.map((track, index) => {
     const size = sizes[index]
     const parsed = parses[index]
 
-    if (size != null && size.count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST) {
+    if (size != null && isJunkSize(size.count)) {
       // A count we read ourselves may not drop a track, so the ladder stops
       // here rather than falling through to the words: see `trackSize`.
       return size.fromText ? undefined : { identity: 'junk', identityConfidence: 'counted' }
     }
 
-    if (parsed != null) {
-      const signature = `${languageKey(track.stream)}\u0000${cueSignature(parsed)}`
+    // Everything below that answers from the words answers from this, and a
+    // read that did not come back whole answers nothing at all.
+    const read = parsed != null && readLooksComplete(track.stream, parsed) ? parsed : undefined
+
+    if (read != null) {
+      const signature = `${languageKey(track.stream)}\u0000${cueSignature(read)}`
       if (seen.has(signature)) return { identity: 'duplicate', identityConfidence: 'read' }
       seen.add(signature)
     }
 
-    if (size != null && yardstick != null && size.count < forcedCeiling(yardstick.count)) {
+    if (size != null && size.count < forcedCeiling(yardstickCount)) {
       // `read` when either number behind this answer came from the words, and
       // the yardstick is one of those numbers: a track called forced because a
       // sibling's parsed cues raised the bar was not placed by the container
       // alone, and a caller weighing how much to trust this has to be able to
       // see that.
-      const fromText = size.fromText || yardstick.fromText
+      const fromText = size.fromText || yardstickFromText
       return { identity: 'forced', identityConfidence: fromText ? 'read' : 'counted' }
     }
 
-    if (parsed == null) return undefined
-    return sdhOrFull(parsed.cues)
+    if (read == null) return undefined
+    return sdhOrFull(read.cues)
   })
 }

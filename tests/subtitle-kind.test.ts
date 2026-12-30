@@ -140,7 +140,8 @@ describe('the thresholds', () => {
       JUNK_AT_MOST: 5,
       FORCED_FLOOR: 150,
       FORCED_SHARE: 0.15,
-      SDH_BRACKET_SHARE: 0.03
+      SDH_BRACKET_SHARE: 0.03,
+      DUPLICATE_READ_SHARE: 0.25
     })
   })
 

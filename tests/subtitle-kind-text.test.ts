@@ -32,15 +32,42 @@ function srt(texts: readonly string[], shiftMs = 0): string {
 }
 
 /** `marked` cues of sound description, padded out to `total` plain ones. */
-function mixture(marked: number, total: number, markedCue = '[DOOR CREAKS]'): string {
+function mixtureCues(marked: number, total: number, markedCue = '[DOOR CREAKS]'): string[] {
   const texts: string[] = []
   for (let i = 0; i < total; i++) texts.push(i < marked ? markedCue : `Line number ${i}.`)
-  return srt(texts)
+  return texts
+}
+
+/** The same, as an SRT file. */
+function mixture(marked: number, total: number, markedCue = '[DOOR CREAKS]'): string {
+  return srt(mixtureCues(marked, total, markedCue))
 }
 
 /** A text subtitle track, indexed so a file can hold several. */
 function track(overrides: Partial<SubtitleStream> = {}): SubtitleStream {
   return subtitle({ cueCount: 2_000, ...overrides })
+}
+
+/**
+ * A track and the text read out of it, agreeing by construction about how
+ * many cues the track holds.
+ *
+ * Which is what a real pair does, and what most of the fixtures in here did
+ * not do until a container count of two thousand against a three-cue text
+ * turned out to be the shape of a collapsed extraction — the one input the
+ * classifier must refuse to draw conclusions from. Building the pair together
+ * means a test that wants that shape has to ask for it in so many words.
+ */
+function readOf(cues: readonly string[], overrides: Partial<SubtitleStream> = {}): SubtitleTrackCues {
+  return { stream: track({ cueCount: cues.length, ...overrides }), text: srt(cues) }
+}
+
+/**
+ * A full track's worth of distinct cues: more than the junk threshold, and
+ * long enough that the forced floor does not catch it.
+ */
+function fullTrackCues(): string[] {
+  return mixtureCues(0, 200)
 }
 
 /** The identities of a whole file's tracks, in file order. */
@@ -147,23 +174,18 @@ describe('text that is not a subtitle, which leaves the track undecided', () => 
 })
 
 describe('duplicate, the only classification that removes a track', () => {
-  const words = srt(['Hello there.', 'General Kenobi.', 'You are a bold one.'])
+  const words = fullTrackCues()
 
   it('calls the second of two identical same-language tracks a duplicate', () => {
-    const first = track({ index: 2, language: 'eng' })
-    const second = track({ index: 3, language: 'eng' })
     expect(
-      identitiesOf([
-        { stream: first, text: words },
-        { stream: second, text: words }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: 'eng' }), readOf(words, { index: 3, language: 'eng' })])
     ).toEqual(['full', 'duplicate'])
   })
 
   it('says it read the words before dropping anything', () => {
     const file: SubtitleTrackCues[] = [
-      { stream: track({ index: 2, language: 'eng' }), text: words },
-      { stream: track({ index: 3, language: 'eng' }), text: words }
+      readOf(words, { index: 2, language: 'eng' }),
+      readOf(words, { index: 3, language: 'eng' })
     ]
     expect(classifySubtitleIdentities(file)[1]).toEqual({
       identity: 'duplicate',
@@ -172,21 +194,13 @@ describe('duplicate, the only classification that removes a track', () => {
   })
 
   it('does not call two tracks in different languages duplicates', () => {
-    const english = track({ index: 2, language: 'eng' })
-    const spanish = track({ index: 3, language: 'spa' })
     expect(
-      identitiesOf([
-        { stream: english, text: words },
-        { stream: spanish, text: words }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: 'eng' }), readOf(words, { index: 3, language: 'spa' })])
     ).toEqual(['full', 'full'])
   })
 
   it('drops a third copy too, and keeps the first', () => {
-    const file = [2, 3, 4].map((index) => ({
-      stream: track({ index, language: 'eng' }),
-      text: words
-    }))
+    const file = [2, 3, 4].map((index) => readOf(words, { index, language: 'eng' }))
     expect(identitiesOf(file)).toEqual(['full', 'duplicate', 'duplicate'])
   })
 
@@ -195,24 +209,17 @@ describe('duplicate, the only classification that removes a track', () => {
     // cut of the film and the other does not, and nothing here has asked
     // which — dropping the later one is as likely as not to drop the fixed
     // one.
-    const original = track({ index: 2, language: 'eng' })
-    const resynced = track({ index: 3, language: 'eng' })
-    expect(
-      identitiesOf([
-        { stream: original, text: words },
-        { stream: resynced, text: srt(['Hello there.', 'General Kenobi.', 'You are a bold one.'], 2_000) }
-      ])
-    ).toEqual(['full', 'full'])
+    const resynced: SubtitleTrackCues = {
+      stream: track({ index: 3, language: 'eng', cueCount: words.length }),
+      text: srt(words, 2_000)
+    }
+    expect(identitiesOf([readOf(words, { index: 2, language: 'eng' }), resynced])).toEqual(['full', 'full'])
   })
 
   it('does not call a track with one different word a duplicate', () => {
-    const first = track({ index: 2, language: 'eng' })
-    const second = track({ index: 3, language: 'eng' })
+    const altered = [...words.slice(0, -1), 'You are a brave one.']
     expect(
-      identitiesOf([
-        { stream: first, text: words },
-        { stream: second, text: srt(['Hello there.', 'General Kenobi.', 'You are a brave one.']) }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: 'eng' }), readOf(altered, { index: 3, language: 'eng' })])
     ).toEqual(['full', 'full'])
   })
 
@@ -235,24 +242,17 @@ describe('duplicate, the only classification that removes a track', () => {
     // drops and reports rather than raising over. What is left is cue for cue
     // identical to the first track, and it is still not the same track: the
     // part that would not parse is exactly the part nothing here can compare.
-    const first = track({ index: 2, language: 'eng' })
-    const damaged = track({ index: 3, language: 'eng' })
-    expect(
-      identitiesOf([
-        { stream: first, text: words },
-        { stream: damaged, text: `${words}\n99\nnot a timecode, and not a cue\n` }
-      ])
-    ).toEqual(['full', 'full'])
+    const damaged: SubtitleTrackCues = {
+      stream: track({ index: 3, language: 'eng', cueCount: words.length }),
+      text: `${srt(words)}\n99\nnot a timecode, and not a cue\n`
+    }
+    expect(identitiesOf([readOf(words, { index: 2, language: 'eng' }), damaged])).toEqual(['full', 'full'])
   })
 
   it('ignores a wrapping difference, which is not a difference in the words', () => {
-    const first = track({ index: 2, language: 'eng' })
-    const second = track({ index: 3, language: 'eng' })
+    const wrapped = words.map((line) => line.replace(' ', '\n'))
     expect(
-      identitiesOf([
-        { stream: first, text: srt(['You are a bold one.']) },
-        { stream: second, text: srt(['You are\na bold one.']) }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: 'eng' }), readOf(wrapped, { index: 3, language: 'eng' })])
     ).toEqual(['full', 'duplicate'])
   })
 
@@ -261,24 +261,14 @@ describe('duplicate, the only classification that removes a track', () => {
     // tag and comparing it would make them two languages and silently miss
     // the duplicate, which is why the comparison goes through the codebase's
     // own normaliser rather than a second answer spelled out here.
-    const t = track({ index: 2, language: 'fra' })
-    const b = track({ index: 3, language: 'fre' })
     expect(
-      identitiesOf([
-        { stream: t, text: words },
-        { stream: b, text: words }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: 'fra' }), readOf(words, { index: 3, language: 'fre' })])
     ).toEqual(['full', 'duplicate'])
   })
 
   it('treats two untagged tracks as sharing a language', () => {
-    const first = track({ index: 2, language: undefined })
-    const second = track({ index: 3, language: 'und' })
     expect(
-      identitiesOf([
-        { stream: first, text: words },
-        { stream: second, text: words }
-      ])
+      identitiesOf([readOf(words, { index: 2, language: undefined }), readOf(words, { index: 3, language: 'und' })])
     ).toEqual(['full', 'duplicate'])
   })
 })
@@ -404,43 +394,126 @@ describe('what a count we read ourselves is not allowed to do', () => {
   })
 })
 
-describe('the order of the ladder, where a track satisfies more than one test', () => {
-  const words = srt(['Allez-y.', 'Vite!'])
-
-  it('calls a duplicate of a forced track a duplicate, not forced', () => {
-    const first = track({ index: 2, language: 'fra', cueCount: 80 })
-    const second = track({ index: 3, language: 'fra', cueCount: 80 })
-    const full = track({ index: 4, language: 'eng', cueCount: 3_000 })
+describe('a read that did not come back whole, which may not drop anything', () => {
+  it('does not drop a real track whose extraction collapsed to a couple of cues', () => {
+    // The measured failure. Two genuine tracks of two thousand cues, both of
+    // whose extractions came back with the same two cues — identical, so the
+    // second was removed. The earlier guard missed it because it asked where
+    // the *count* came from, and the count came from the container, which is
+    // exactly what a damaged track still has. The question is how small the
+    // read was.
+    const rubble = srt(['Hello there.', 'General Kenobi.'])
     expect(
       identitiesOf([
-        { stream: first, text: words },
-        { stream: second, text: words },
-        { stream: full, text: mixture(0, 50) }
+        { stream: track({ index: 2, language: 'eng', cueCount: 2_000 }), text: rubble },
+        { stream: track({ index: 3, language: 'eng', cueCount: 2_100 }), text: rubble }
+      ])
+    ).toEqual([undefined, undefined])
+  })
+
+  it('does not drop two tracks that died at the same point a fifth of the way in', () => {
+    // The case the five-cue test cannot see, and the likelier one: two copies
+    // of a track extracted by the same ffmpeg fail at the same place and come
+    // back with the same four hundred good cues. Nothing about four hundred
+    // cues looks broken on its own; it looks broken beside a container that
+    // promised two thousand.
+    const truncated = srt(mixtureCues(0, 400))
+    expect(
+      identitiesOf([
+        { stream: track({ index: 2, language: 'eng', cueCount: 2_000 }), text: truncated },
+        { stream: track({ index: 3, language: 'eng', cueCount: 2_100 }), text: truncated }
+      ])
+    ).toEqual([undefined, undefined])
+  })
+
+  it('still finds the duplicate when both reads came back whole', () => {
+    // The control, and the reason the guard is a share and not a refusal to
+    // compare anything. A complete read of a complete track is still signed.
+    const whole = mixtureCues(0, 1_800)
+    expect(
+      identitiesOf([readOf(whole, { index: 2, language: 'eng' }), readOf(whole, { index: 3, language: 'eng' })])
+    ).toEqual(['full', 'duplicate'])
+  })
+
+  it('tolerates a container that counts more frames than the track has cues', () => {
+    // An MP4 text track interleaves empty samples with the real ones, so
+    // `nb_frames` can come in at about twice the cues on a perfectly good
+    // file. The share has to sit clear of that or the format this app writes
+    // most often would never have a duplicate found in it.
+    const whole = mixtureCues(0, 1_000)
+    expect(
+      identitiesOf([
+        { stream: track({ index: 2, language: 'eng', cueCount: 2_000 }), text: srt(whole) },
+        { stream: track({ index: 3, language: 'eng', cueCount: 2_000 }), text: srt(whole) }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+
+  it('refuses a two-cue read even where a quarter of the promised cues is two', () => {
+    // The share cannot carry this on its own. A container promising eight
+    // cues and a read returning two clears a quarter easily, and two cues are
+    // still not a track: two eight-cue forced tracks whose extractions both
+    // came back with the same pair would have the second dropped. The
+    // five-cue floor is what stops it, and it is why there are two tests in
+    // `readLooksComplete` rather than the one that looks sufficient.
+    const rubble = srt(['Allez-y.', 'Vite!'])
+    expect(
+      identitiesOf([
+        { stream: track({ index: 2, language: 'fre', cueCount: 8 }), text: rubble },
+        { stream: track({ index: 3, language: 'fre', cueCount: 8 }), text: rubble }
+      ])
+    ).toEqual(['forced', 'forced'])
+  })
+
+  it('counts exactly a quarter of the promised cues as a whole read', () => {
+    // The boundary is inclusive: the share is the floor of what counts as
+    // having read the track, not a bar to clear. Pinned because `>` and `>=`
+    // are indistinguishable everywhere else in this file.
+    const quarter = mixtureCues(0, 500)
+    expect(
+      identitiesOf([
+        { stream: track({ index: 2, language: 'eng', cueCount: 2_000 }), text: srt(quarter) },
+        { stream: track({ index: 3, language: 'eng', cueCount: 2_000 }), text: srt(quarter) }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+
+  it('does not name a track sdh or full off a read that lost most of it', () => {
+    // Not a dropped track, but the same evidence question: a bracketed share
+    // taken over a fifth of a track is not a measurement of that track, and
+    // `full` outranks a title under the rules. Undecided is the honest answer.
+    const fragment = srt(mixtureCues(200, 400))
+    expect(identitiesOf([{ stream: track({ index: 2, cueCount: 2_000 }), text: fragment }])).toEqual([undefined])
+  })
+})
+
+describe('the order of the ladder, where a track satisfies more than one test', () => {
+  const signs = mixtureCues(0, 80)
+
+  it('calls a duplicate of a forced track a duplicate, not forced', () => {
+    expect(
+      identitiesOf([
+        readOf(signs, { index: 2, language: 'fra' }),
+        readOf(signs, { index: 3, language: 'fra' }),
+        readOf(mixtureCues(0, 3_000), { index: 4, language: 'eng' })
       ])
     ).toEqual(['forced', 'duplicate', 'full'])
   })
 
   it('calls a junk track junk however its words read, and never compares them', () => {
-    // Five cues is five cues. And a junk track's text is kept out of the
-    // comparison, so a real track later in the file cannot be dropped as a
-    // duplicate of something that is itself about to go.
-    const junk = track({ index: 2, language: 'eng', cueCount: 3 })
-    const real = track({ index: 3, language: 'eng', cueCount: 2_000 })
-    expect(
-      identitiesOf([
-        { stream: junk, text: mixture(7, 50) },
-        { stream: real, text: mixture(7, 50) }
-      ])
-    ).toEqual(['junk', 'sdh'])
+    // Five cues is five cues, and the container said five. The junk track's
+    // text is the real track's text exactly, so if a junk track were ever
+    // signed the real track behind it would be dropped as its duplicate.
+    const shared = mixtureCues(14, 200)
+    const junk = { stream: track({ index: 2, language: 'eng', cueCount: 3 }), text: srt(shared) }
+    expect(identitiesOf([junk, readOf(shared, { index: 3, language: 'eng' })])).toEqual(['junk', 'sdh'])
   })
 
   it('lets the text decide full against sdh where the count had given up', () => {
-    const plain = track({ index: 2, language: 'eng', cueCount: 2_000 })
-    const sdh = track({ index: 3, language: 'eng', cueCount: 2_100 })
     expect(
       identitiesOf([
-        { stream: plain, text: mixture(0, 200) },
-        { stream: sdh, text: mixture(28, 200) }
+        readOf(mixtureCues(0, 200), { index: 2, language: 'eng' }),
+        readOf(mixtureCues(28, 200), { index: 3, language: 'eng' })
       ])
     ).toEqual(['full', 'sdh'])
   })
@@ -460,6 +533,6 @@ describe('the order of the ladder, where a track satisfies more than one test', 
 
   it('classifies an empty file, and a lone track, without complaint', () => {
     expect(classifySubtitleIdentities([])).toEqual([])
-    expect(identitiesOf([{ stream: track({ cueCount: 2_000 }), text: mixture(0, 50) }])).toEqual(['full'])
+    expect(identitiesOf([readOf(fullTrackCues())])).toEqual(['full'])
   })
 })
