@@ -2183,6 +2183,7 @@ export default function App(): React.JSX.Element {
             onChooseMatch={(id, matchId) => void window.videofilefixer.intake.chooseMatch(id, matchId)}
             onProcess={(id) => void window.videofilefixer.intake.process(id)}
             onOpenSettings={() => {
+              // 'watch' is load-bearing: it is one of the seven ids in settings-sections.ts.
               setSettingsSection('watch')
               setTab('settings')
             }}

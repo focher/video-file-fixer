@@ -11,6 +11,21 @@ describe('settings sections', () => {
     }
   })
 
+  it('is the seven the restructure settled on', () => {
+    expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
+      'rules', 'actions', 'modes', 'places', 'connections', 'watch', 'advanced'
+    ])
+  })
+
+  it.each([
+    ['languages', 'rules'], ['compatibility', 'rules'], ['modules', 'rules'], ['transcoding', 'rules'],
+    ['metadata', 'actions'], ['subtitles', 'actions'],
+    ['output', 'places'], ['services', 'connections'], ['remote', 'connections'],
+    ['ffmpeg', 'advanced'], ['modes', 'modes'], ['watch', 'watch']
+  ])('a remembered %s from 0.8.13 opens %s', (stored, expected) => {
+    expect(sectionFrom(stored)).toBe(expected)
+  })
+
   it('opens on a section that exists', () => {
     expect(SETTINGS_SECTIONS.some((section) => section.id === DEFAULT_SETTINGS_SECTION)).toBe(true)
   })
@@ -29,10 +44,11 @@ describe('settings sections', () => {
 
   it('falls back on a section that no longer exists, rather than showing an empty pane', () => {
     // A build that drops or renames a section leaves this behind in storage.
-    // Not `subtitles`, which this test used to use and which is now a real
-    // section — the fallback has to be checked against an id that will not
-    // quietly become valid one release later.
+    // Not an id from 0.8.13 or earlier: those now map to a section. The
+    // fallback has to be checked against an id that will not quietly become
+    // valid one release later.
     expect(sectionFrom('a-section-that-will-never-exist')).toBe(DEFAULT_SETTINGS_SECTION)
+    expect(sectionFrom('toString')).toBe(DEFAULT_SETTINGS_SECTION)
     expect(sectionFrom('LANGUAGES')).toBe(DEFAULT_SETTINGS_SECTION)
   })
 })

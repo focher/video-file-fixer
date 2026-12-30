@@ -14,18 +14,13 @@
  */
 
 export type SettingsSectionId =
-  | 'languages'
+  | 'rules'
+  | 'actions'
   | 'modes'
-  | 'compatibility'
-  | 'modules'
-  | 'metadata'
-  | 'services'
-  | 'subtitles'
-  | 'output'
+  | 'places'
+  | 'connections'
   | 'watch'
-  | 'transcoding'
-  | 'remote'
-  | 'ffmpeg'
+  | 'advanced'
 
 export interface SettingsSection {
   id: SettingsSectionId
@@ -36,24 +31,42 @@ export interface SettingsSection {
 }
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
-  { id: 'languages', label: 'Languages', hint: 'Which audio and subtitle tracks are default' },
+  { id: 'rules', label: 'Rules', hint: 'What makes a file correct, and the dials each rule uses' },
+  { id: 'actions', label: 'Actions', hint: 'What you can ask for on a file, and what it does by default' },
   { id: 'modes', label: 'Repair modes', hint: 'What a repair may do, per folder and file' },
-  { id: 'compatibility', label: 'Compatibility', hint: 'What counts as good enough to direct play' },
-  { id: 'modules', label: 'Checks & repairs', hint: 'Every rule, what it does, and whether it runs' },
-  { id: 'metadata', label: 'Metadata', hint: 'Where titles and episodes are looked up' },
-  { id: 'services', label: 'Services', hint: 'Radarr, Sonarr and Bazarr, if you run them' },
-  { id: 'subtitles', label: 'Subtitles', hint: 'Finding them, timing them, writing them from the audio' },
-  { id: 'output', label: 'Output', hint: 'Where repaired files go, and backups' },
+  { id: 'places', label: 'Places', hint: 'Where repaired files, originals and temporary copies go' },
+  { id: 'connections', label: 'Connections', hint: 'Services, keys and the remote host' },
   { id: 'watch', label: 'Watch folders', hint: 'Take new downloads, convert them, and file them away' },
-  { id: 'transcoding', label: 'Transcoding', hint: 'Encoder and quality, when a re-encode is needed' },
-  { id: 'remote', label: 'Remote host', hint: 'Run the work where the files are' },
-  { id: 'ffmpeg', label: 'FFmpeg', hint: 'The binaries, and which extensions are scanned' }
+  { id: 'advanced', label: 'Advanced', hint: 'Binaries, extensions, and how hard this machine works' }
 ]
 
 export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = SETTINGS_SECTIONS[0].id
 
-/** The remembered section, or the first one when it names nothing that exists. */
+/**
+ * Where each of the twelve sections a build up to 0.8.13 could remember now
+ * lives. `modes` and `watch` survive unchanged, so the exact-id check finds
+ * them and they are not listed here.
+ */
+const MOVED: Record<string, SettingsSectionId> = {
+  languages: 'rules',
+  compatibility: 'rules',
+  modules: 'rules',
+  transcoding: 'rules',
+  metadata: 'actions',
+  subtitles: 'actions',
+  output: 'places',
+  services: 'connections',
+  remote: 'connections',
+  ffmpeg: 'advanced'
+}
+
+/**
+ * The remembered section: the id itself, or where an older build's section
+ * went, or the first section when it names nothing that exists.
+ */
 export function sectionFrom(stored: string | null | undefined): SettingsSectionId {
   const match = SETTINGS_SECTIONS.find((section) => section.id === stored)
-  return match ? match.id : DEFAULT_SETTINGS_SECTION
+  if (match) return match.id
+  if (stored != null && Object.prototype.hasOwnProperty.call(MOVED, stored)) return MOVED[stored]
+  return DEFAULT_SETTINGS_SECTION
 }
