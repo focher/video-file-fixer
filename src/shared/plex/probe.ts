@@ -29,6 +29,7 @@ import { normalizeLanguage } from '../languages.js'
 import { parseH264Config, parseHexDump, type H264Config } from './h264-sps.js'
 import { bitDepthFromPixFmt, chromaFromPixFmt, isImageSubtitle } from './rules.js'
 import { classifyByCueCount } from './subtitle-kind.js'
+import { applyRememberedIdentities } from './subtitle-identity-cache.js'
 
 /* ------------------------------------------------------------------ *
  * Raw ffprobe shapes (only the fields we read)
@@ -329,16 +330,24 @@ function mapStream(raw: RawStream): MediaStream {
  * assigned either way, `undefined` included, since nothing a fresh probe
  * produces has an older answer worth keeping.
  *
+ * And then whatever a read has already settled, which outranks all of it.
+ * Every route that builds a plan probes the file first, so without that
+ * second step a verdict the words produced would last exactly as long as the
+ * `AnalysisResult` holding it: the repair after this one would re-probe, see
+ * nothing, and ask for the words again. See `subtitle-identity-cache.ts`,
+ * which also says why the entries are keyed on the track and not the file.
+ *
  * The streams are mutated rather than rebuilt because they were made four
  * lines ago and nobody else has a reference to them yet.
  */
-function classifyFromCueCounts(streams: readonly MediaStream[]): void {
+function classifySubtitleStreams(filePath: string, streams: readonly MediaStream[]): void {
   const subtitles = streams.filter((stream): stream is SubtitleStream => stream.kind === 'subtitle')
   for (const stream of subtitles) {
     const verdict = classifyByCueCount(stream, subtitles)
     stream.identity = verdict?.identity
     stream.identityConfidence = verdict?.identityConfidence
   }
+  applyRememberedIdentities(filePath, subtitles)
 }
 
 /* ------------------------------------------------------------------ *
@@ -471,7 +480,7 @@ export async function probeFile(filePath: string, options: ProbeOptions): Promis
   const sizeBytes = toNumber(raw.format?.size) ?? info?.sizeBytes ?? 0
 
   const streams = await withH264Config(raw.streams.map(mapStream), filePath, options, host)
-  classifyFromCueCounts(streams)
+  classifySubtitleStreams(filePath, streams)
 
   return {
     path: filePath,

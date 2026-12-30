@@ -57,6 +57,7 @@ import {
 } from './command.js'
 import { listenForSpeech } from '../subtitles/audio.js'
 import { classifySubtitleIdentities } from './subtitle-kind.js'
+import { rememberSubtitleIdentity } from './subtitle-identity-cache.js'
 import { trackChangePhrases } from './track-changes.js'
 import { decodeSubtitleBytes, formatSrt, parseCues, type Cue } from '../subtitles/cues.js'
 import { analyseSync, applySync } from '../subtitles/sync.js'
@@ -3586,11 +3587,17 @@ export class RepairRunner {
    * other, which is why a track ffmpeg refused to decode comes out of this
    * with the answer a scan would have given it rather than with nothing.
    *
-   * The answers are written onto the streams in place, and that is how they
-   * travel: this `MediaFile` is the one the row in the library is holding, so
-   * the panel can say what a track is as soon as the words have been read,
-   * and the next scan of the file plans from it. Nothing is written into the
-   * film — Task 7's rule does that, from a plan built before this ran.
+   * The answers are written onto the streams in place and also written down
+   * on the shelf in `subtitle-identity-cache.ts`, and it is the shelf that
+   * makes them travel. The streams belong to this job's own `AnalysisResult`
+   * — the row in the library is holding the scan's probe, which is a
+   * different object, and mutating one in place would not re-render React
+   * even if it were the same one. Every route that builds a plan re-probes
+   * first, so without the shelf these verdicts would last until this method
+   * returned and the next repair would ask for the words all over again.
+   *
+   * Nothing is written into the film — Task 7's rule does that, from a plan
+   * built before this ran.
    */
   private classifySubtitles(jobId: string, file: MediaFile, texts: ReadonlyMap<number, string>): number {
     const subtitles = file.streams.filter((stream): stream is SubtitleStream => stream.kind === 'subtitle')
@@ -3622,13 +3629,27 @@ export class RepairRunner {
        * words, and a sibling cannot overrule what this track itself said.
        */
       const keepOlder = stream.identityConfidence === 'read' && !texts.has(stream.index)
-      if (keepOlder) return
+      if (!keepOlder) {
+        // Assigned either way, so that a pass which has just looked and
+        // cannot say overwrites an older answer rather than leaving it
+        // standing.
+        stream.identity = verdict?.identity
+        stream.identityConfidence = verdict?.identityConfidence
+      }
 
-      // Assigned either way, so that a pass which has just looked and cannot
-      // say overwrites an older answer rather than leaving it standing.
-      stream.identity = verdict?.identity
-      stream.identityConfidence = verdict?.identityConfidence
-      if (!verdict) return
+      /*
+       * Written down after the assignment and for every track, settled or
+       * not, because the shelf has to agree with the stream in both
+       * directions: a verdict the words produced is kept so the next probe
+       * of this file finds it, and a track this pass has just looked at and
+       * cannot place has its old entry removed, so an answer the classifier
+       * has withdrawn cannot come back off the shelf. A track whose earlier
+       * read was kept is written down again, which costs nothing and keeps
+       * it from being the first thing evicted.
+       */
+      rememberSubtitleIdentity(file.path, stream)
+
+      if (keepOlder || !verdict) return
       said.push(
         `track ${stream.index}  ${languageName(stream.language)}  ${verdict.identity} (${verdict.identityConfidence})`
       )
