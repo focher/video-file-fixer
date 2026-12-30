@@ -224,6 +224,8 @@ describe('saying where artwork comes from', () => {
    * theirs.
    */
   it('does not describe an order in them either', () => {
+    // Or the regex stopped matching and this loop runs over nothing.
+    expect(notes()).toHaveLength(3)
     for (const note of notes()) {
       expect(note, note).not.toMatch(/neighbours|next door|then online|when nobody is in/i)
     }
@@ -238,6 +240,8 @@ describe('saying where artwork comes from', () => {
    * original.
    */
   it('leaves what a write costs to the line that works it out', () => {
+    // Same: an empty list passes every assertion in here.
+    expect(notes()).toHaveLength(3)
     for (const note of notes()) {
       expect(note, note).not.toMatch(/copying the film|nothing is copied|copies the file/i)
     }
