@@ -34,6 +34,65 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.13',
+    headline:
+      'Give artwork no longer copies a film to put a picture on it \u2014 and where it cannot, it says so instead of quietly doing the slow thing.',
+    changes: [
+      {
+        title: 'A bulk artwork run stops copying films it was never meant to copy',
+        body:
+          'Bulk \u2192 Give artwork was supposed to write a picture into the header and leave the film alone. ' +
+          'For a file on a remote host, or with repairs set to be written somewhere other than in place, it ' +
+          'could not \u2014 and instead of saying so it fell through to an ordinary repair and copied the whole ' +
+          'film. Over a large selection on a library like that, hours of copying nobody asked for. Those files ' +
+          'are now skipped, and the run says how many of each and why, with what to change to make them work.'
+      },
+      {
+        title: 'A run tells you which files it could not look at',
+        body:
+          'A file whose folder would not open, or whose header would not read, used to be a number. Each one ' +
+          'is now named with its own reason, in a list beside the run, so a run over four hundred files that ' +
+          'could not read three tells you which three. Nothing found and nothing to put it in are not ' +
+          'failures and are not in that list.'
+      },
+      {
+        title: 'Radarr and Sonarr can give a file its picture',
+        body:
+          'They already hold the artwork for the exact release in your library, which makes them the best ' +
+          'answer for a title with no neighbour that Apple has never heard of. Both are off until you tick ' +
+          'them under Settings \u2192 Metadata, where they take their place in the same list as everything else; ' +
+          'each needs its address and key, and says so until it has them. Radarr answers about films, Sonarr ' +
+          'about series, and neither is asked about the other.'
+      },
+      {
+        title: 'When a repair fails over a picture, it stops blaming a healthy track',
+        body:
+          'If the muxer refused a file\u2019s artwork, the advice named whichever track happened to sit at that ' +
+          'position \u2014 usually a perfectly good one \u2014 and told you to transcode it. It now names the picture ' +
+          'itself, and the compatibility audio track a repair adds, and where it cannot be sure which stream ' +
+          'was meant it says nothing rather than something wrong.'
+      },
+      {
+        title: 'The feature is written down, and Apple is credited',
+        body:
+          'Artwork was the one thing this app did that its own documentation never mentioned. The README now ' +
+          'covers where pictures come from, that the list is both the order and the switch, what a bulk run ' +
+          'does and what it skips, and the two rules that make it safe to use \u2014 it never remuxes a film for a ' +
+          'picture, and it never appends to a header that has no room. Apple\u2019s catalogue service is credited ' +
+          'beside the list that offers its pictures, as themoviedb.org and TheTVDB already were.'
+      },
+      {
+        title: 'A season\u2019s worth of smaller corrections',
+        body:
+          'Folders named S01 and S02 are read as seasons. An extras reel no longer donates its frame grab to ' +
+          'the film it sits beside. A folder standing where a poster should be is refused instead of failing ' +
+          'the whole repair. A held arrival lets go of the picture it was carrying. And the screens that ' +
+          'describe all of this say what the app does rather than what it was meant to do \u2014 several of them ' +
+          'had drifted.'
+      }
+    ]
+  },
+  {
     version: '0.8.12',
     headline: 'Your subtitle tracks say what they are, worked out from the subtitles themselves rather than a name nobody wrote.',
     changes: [
