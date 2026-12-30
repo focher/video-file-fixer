@@ -134,8 +134,18 @@ export default function ArtworkRunBanner({
             library laid out by folder — two shows have an `S01E02.m4v` —
             while the name is what somebody recognises, so the name is shown
             and the path is there to settle it.
+
+            And reachable by keyboard, which a scrolling box is not on its
+            own: without a tab stop the only way past the first hundred and
+            eighty pixels of it is a pointer, and the hundredth file is the
+            one this list exists for. `tabIndex` makes it focusable and the
+            arrow keys then scroll it; the label is what a screen reader
+            announces when focus lands there, since a scrolling box with no
+            name announces nothing. No `role`, so it stays a list: calling
+            it a group instead would take the item count away from whatever
+            is reading it out.
           */}
-          <ul className="artwork-problems">
+          <ul className="artwork-problems" tabIndex={0} aria-label="Files that could not be looked at">
             {problems.map((row) => (
               <li key={row.path} title={row.path}>
                 <span className="artwork-problems-name">{row.fileName}</span>

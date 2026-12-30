@@ -219,6 +219,22 @@ describe('the banner a finished artwork run leaves behind', () => {
     expect(item.getAttribute('title')).toBe('/library/S01E02.m4v')
   })
 
+  /*
+   * The list scrolls at a hundred and eighty pixels, and a scrolling box is
+   * not reachable by keyboard on its own. A mount that drops mid-run fails
+   * files in the hundreds and the one somebody needs is as likely to be the
+   * hundredth as the first, so a pointer cannot be the only way to the rest
+   * of it.
+   */
+  it('can be scrolled by somebody who has no pointer', () => {
+    show(ran([row('Dune (2021).m4v', 'could-not-look', 'Permission denied')]))
+    const list = screen.getByRole('list')
+    expect(list.getAttribute('tabindex'), 'a tab stop of its own').toBe('0')
+    // And named, because a scrolling box with no name announces nothing
+    // when focus lands on it.
+    expect(list.getAttribute('aria-label')).toBe('Files that could not be looked at')
+  })
+
   /** A row that reached the list with nothing to say still says that, rather than trailing off. */
   it('says so when a failure recorded no reason', () => {
     show(ran([row('Dune (2021).m4v', 'could-not-look')]))
