@@ -4,6 +4,7 @@
 
 import type { RepairModule } from '../framework.js'
 import { languageName } from '../../../languages.js'
+import { tallyTrackChanges } from '../../track-changes.js'
 
 export const fixTrackMetadata: RepairModule = {
   id: 'repair.fix-track-metadata',
@@ -30,22 +31,28 @@ export const fixTrackMetadata: RepairModule = {
     'default-subtitle-unwanted',
     'default-subtitle-language-mismatch',
     'subtitle-image-default',
-    'forced-subtitle-not-flagged'
+    'forced-subtitle-not-flagged',
+    'subtitle-tracks-unnamed'
   ],
 
   run({ primary, state, trackChanges }) {
     // The live list, not `state.trackChanges`. The subtitle-default repair
     // withdraws itself on MP4, and counting the check's original list meant a
-    // file with nothing left to do still listed "Fix 1 default/forced flag" in
-    // its plan and was then skipped as already Plex-ready.
+    // file with nothing left to do still listed a flag fix in its plan and was
+    // then skipped as already Plex-ready.
     const changes = trackChanges
     if (changes.length === 0) return {}
 
-    const languageFixes = changes.filter((c) => c.setLanguage).length
-    const flagFixes = changes.filter((c) => c.setDefault != null || c.setForced != null).length
+    // Counted from the one enumeration of what a change can carry, so that a
+    // flag or a name added to the type cannot go unmentioned here. It has
+    // happened twice: the comment above records the first, and the
+    // hearing-impaired flag was the second — a change carrying only that one
+    // listed no action at all, which is the same bug wearing a newer field.
+    const { languages, names, flags } = tallyTrackChanges(changes)
     const parts: string[] = []
-    if (languageFixes > 0) parts.push(`${languageFixes} language tag${languageFixes === 1 ? '' : 's'}`)
-    if (flagFixes > 0) parts.push(`${flagFixes} default/forced flag${flagFixes === 1 ? '' : 's'}`)
+    if (languages > 0) parts.push(`${languages} language tag${languages === 1 ? '' : 's'}`)
+    if (flags > 0) parts.push(`${flags} track flag${flags === 1 ? '' : 's'}`)
+    if (names > 0) parts.push(`${names} track name${names === 1 ? '' : 's'}`)
     // Changes that only drop a track are another module's line to write, and
     // "Fix " on its own is not a sentence.
     if (parts.length === 0) return {}

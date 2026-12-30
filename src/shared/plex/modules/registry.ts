@@ -43,6 +43,7 @@ import { trackAudioMissing } from './checks/track-audio-missing.js'
 import { trackDefaultAudio } from './checks/track-default-audio.js'
 import { trackDefaultSubtitle } from './checks/track-default-subtitle.js'
 import { trackForcedSubtitle } from './checks/track-forced-subtitle.js'
+import { subtitleTrackNames } from './checks/subtitle-track-names.js'
 import { trackOrder } from './checks/track-order.js'
 import { namingMismatch } from './checks/naming-mismatch.js'
 import { metadataMissing } from './checks/metadata-missing.js'
@@ -110,6 +111,10 @@ export const CHECK_MODULES: readonly CheckModule[] = [
   trackDefaultAudio,
   trackDefaultSubtitle,
   trackForcedSubtitle,
+  // After the flags and the languages, because a name is written in the
+  // language the track is about to be given and must agree with the flags
+  // the checks above have just decided on.
+  subtitleTrackNames,
   // After both default checks: which track should be written first is decided
   // by which one should play, and that is what they settle.
   trackOrder,

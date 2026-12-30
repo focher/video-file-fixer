@@ -111,8 +111,12 @@ function runChecks(media: MediaContext): { findings: Finding[]; state: ScanState
  *
  * Exported for that reason and no other: the merge can then be asked what
  * two fragments add up to, without a module in the registry that produces
- * them. `readSubtitleText` is exactly that case today — the rule that fills
- * it is a later task's, and the merge should not go untested until then.
+ * them. `readSubtitleText` was exactly that case until the rule that names
+ * subtitle tracks arrived — and that rule turned out to be a check, which
+ * speaks in signals rather than fragments, so no repair fills this field
+ * even now. The path is kept because a repair is the obvious place for the
+ * next caller to put one, and an untested merge is how a module comes to
+ * ask for something that silently never happens.
  */
 export function applyPlanFragment(plan: RepairPlan, fragment: PlanFragment | undefined): void {
   if (fragment?.videoTranscode) plan.videoTranscode = fragment.videoTranscode
@@ -164,7 +168,13 @@ export function analyzeWithModules(
     actions,
     trackChanges: [],
     resyncSubtitles: [],
-    readSubtitleText: [],
+    // Carried over from the checks rather than contributed by a repair, and
+    // the only field on the plan that is. What a subtitle track is for is a
+    // question about the file, so the rule that asks for the words is a
+    // check — and a check speaks in signals, which stop at the state. The
+    // copy happens here, after every check has run and before the first
+    // repair sees the plan.
+    readSubtitleText: [...state.readSubtitleText],
     faststart: state.targetContainer === 'mp4',
     unresolved: [],
     requiresTranscode: false,

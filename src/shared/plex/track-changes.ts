@@ -97,7 +97,14 @@ const FIELD_PHRASE: Record<TrackChangeField, (change: TrackPlanChange) => string
   resync: (change) => (change.resync ? 'retimed against the audio' : undefined)
 }
 
-/** The instructions this change actually carries. */
+/**
+ * The instructions this change actually carries.
+ *
+ * Decided by asking each field's phrase whether it has anything to say,
+ * rather than by a second set of presence tests: `setTitle: ''` and
+ * `setForced: false` are instructions and `drop: false` is not, and two
+ * copies of that distinction would eventually disagree.
+ */
 export function writingFieldsOf(change: TrackPlanChange): TrackChangeField[] {
   return WRITING_FIELDS.filter((field) => FIELD_PHRASE[field](change) !== undefined)
 }

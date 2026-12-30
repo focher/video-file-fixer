@@ -176,6 +176,18 @@ export interface ScanState {
    * they are measured whether or not the setting asking for it is on.
    */
   resyncSubtitles: SubtitleStream[]
+  /**
+   * Subtitle streams whose words a check wants read, so that what each track
+   * is for can be worked out from them.
+   *
+   * A check rather than a repair asks for this, which is why it travels on
+   * the state at all: what a track is for is a question about the file, and
+   * the repairs are the half of the pipeline that acts on answers. The
+   * engine copies it onto the plan once the checks have finished. See
+   * `RepairPlan.readSubtitleText` for what it costs, which is nothing on a
+   * file already being read and a whole pass on one that is not.
+   */
+  readSubtitleText: number[]
 
   /** What rules the user wrote have asked for. */
   userRequests: UserRequest[]
@@ -248,6 +260,7 @@ export interface ScanSignals {
   needsAudioReplacement?: boolean
   dropStreams?: number[]
   resyncSubtitles?: SubtitleStream[]
+  readSubtitleText?: number[]
   trackChanges?: TrackPlanChange[]
   userRequests?: UserRequest[]
   defaultAudioIndex?: number
@@ -452,6 +465,7 @@ export function initialState(settings: AppSettings): ScanState {
     needsAudioReplacement: false,
     dropStreams: [],
     resyncSubtitles: [],
+    readSubtitleText: [],
     userRequests: [],
     trackChanges: []
   }
@@ -501,6 +515,7 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
   if (signals.incompatibleAudio?.length) next.incompatibleAudio = [...state.incompatibleAudio, ...signals.incompatibleAudio]
   if (signals.dropStreams?.length) next.dropStreams = [...state.dropStreams, ...signals.dropStreams]
   if (signals.resyncSubtitles?.length) next.resyncSubtitles = [...state.resyncSubtitles, ...signals.resyncSubtitles]
+  if (signals.readSubtitleText?.length) next.readSubtitleText = [...state.readSubtitleText, ...signals.readSubtitleText]
   if (signals.trackChanges?.length) next.trackChanges = [...state.trackChanges, ...signals.trackChanges]
   if (signals.userRequests?.length) next.userRequests = [...state.userRequests, ...signals.userRequests]
 

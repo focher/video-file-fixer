@@ -276,6 +276,8 @@ export type FindingCode =
   | 'default-subtitle-unwanted'
   | 'default-subtitle-language-mismatch'
   | 'forced-subtitle-not-flagged'
+  /** The subtitle tracks carry no name saying what each one is for. */
+  | 'subtitle-tracks-unnamed'
   | 'preferred-audio-language-absent'
   | 'video-language-missing'
   | 'audio-order-first-wrong'
@@ -329,9 +331,20 @@ export interface TrackPlanChange {
   /**
    * Track name to write.
    *
-   * Only ever set by hand: nothing in the rules has an opinion about what a
-   * track should be called. Unlike a language or a flag it is not a
-   * fixed-width field, so writing one means rewriting the file.
+   * Set by hand on the metadata screen, and — since the rule that names
+   * subtitle tracks arrived — by one rule as well, which is the first thing
+   * in this app with an opinion about what a track should be called.
+   *
+   * That rule ships switched off, and the reason is this field rather than
+   * any doubt about the rule. Unlike a language or a flag, a name is not a
+   * fixed-width field: there is no room in the header to grow one, so
+   * writing a name means writing the whole file again. Switched on against a
+   * library whose files carry no track names — which is most libraries — it
+   * would ask to rewrite every one of them at once.
+   *
+   * An empty string is a real instruction and not an absent one: it clears a
+   * name somebody wants gone. Everything that reads this field tests for it
+   * being present rather than for it being truthy.
    */
   setTitle?: string
   setDefault?: boolean
