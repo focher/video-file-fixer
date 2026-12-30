@@ -982,5 +982,76 @@ describe('artwork on the command line', () => {
     expect(valueAfter(args, '-c:v:1')).toBe('copy')
     expect(valueAfter(args, '-disposition:v:1')).toBe('attached_pic')
     expect(args).not.toContain('-c:v')
+    // And the filter graph stays on the film: deinterlacing a poster is the
+    // same mistake as encoding it.
+    expect(valueAfter(args, '-filter:v:0')).toContain('yadif')
+    expect(args).not.toContain('-filter:v:1')
+    expect(args).not.toContain('-vf')
+  })
+
+  /*
+   * A video transcode over a file with no video track. Nothing the analysis
+   * produces asks for this — the transcode work is keyed to a video stream —
+   * but every `:v` option would then be written bare, and with no real video
+   * track the poster is the only video output left for them to land on. The
+   * file's own `-c:v:0 copy` would survive that, `-profile:v high` over a
+   * copied MJPEG would not: it is one of the two ways a still image has
+   * already made the MP4 muxer refuse a header outright.
+   */
+  it('aims nothing at the poster when there is no video track to transcode', () => {
+    const base = analyzeFile(
+      mp4([mainAudio({ index: 0, codec: 'aac', language: 'eng' }), audio({ index: 1, codec: 'aac', language: 'fre' })]),
+      settings
+    )
+    const result = {
+      ...base,
+      plan: {
+        ...base.plan,
+        targetContainer: 'mp4' as const,
+        videoTranscode: { sourceStreamIndex: 0, codec: 'h264' as const, deinterlace: true, forceYuv420p: true, quality: 20 }
+      }
+    }
+    const { args, encoderLabel } = buildRepairCommand({ result, settings, outputPath: OUT, artwork: { path: POSTER } })
+
+    // The poster took video ordinal 0, which is what makes a bare option
+    // dangerous rather than merely useless.
+    expect(valueAfter(args, '-disposition:v:0')).toBe('attached_pic')
+    for (const flag of ['-vf', '-profile:v', '-level:v', '-filter:v:0']) {
+      expect(args).not.toContain(flag)
+    }
+    expect(valueAfter(args, '-c:v')).toBe('copy')
+    expect(valueAfter(args, '-c:v:0')).toBe('copy')
+    expect(encoderLabel).toBeUndefined()
+  })
+
+  /*
+   * The same hazard with the file's own artwork in place of a staged poster.
+   * Cover art is mapped as a video stream, so on a file whose only video
+   * stream is a picture it is video output 0 — and "the first video output"
+   * would have found it. The real track is identified by not being artwork,
+   * not by being first, so there is nothing here for a transcode to be about.
+   */
+  it('aims nothing at the file’s own artwork when that is all the video there is', () => {
+    const base = analyzeFile(
+      mp4([mainAudio({ index: 0, codec: 'aac', language: 'eng' }), coverArt({ index: 1 })]),
+      settings
+    )
+    const result = {
+      ...base,
+      plan: {
+        ...base.plan,
+        targetContainer: 'mp4' as const,
+        videoTranscode: { sourceStreamIndex: 1, codec: 'h264' as const, deinterlace: true, forceYuv420p: true, quality: 20 }
+      }
+    }
+    const { args, encoderLabel } = buildRepairCommand({ result, settings, outputPath: OUT })
+
+    expect(maps(args)).toContain('0:1')
+    expect(valueAfter(args, '-disposition:v:0')).toBe('attached_pic')
+    for (const flag of ['-vf', '-profile:v', '-level:v', '-filter:v:0']) {
+      expect(args).not.toContain(flag)
+    }
+    expect(valueAfter(args, '-c:v:0')).toBe('copy')
+    expect(encoderLabel).toBeUndefined()
   })
 })

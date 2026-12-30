@@ -383,9 +383,30 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
 
   /* --- 2. Codecs ------------------------------------------------------- */
 
+  /**
+   * The real video track, as an output stream — the one the plan reasoned
+   * about, and the one every `:v` option below is scoped to.
+   *
+   * Artwork is excluded twice over: the poster is not in `mapped` at all, and
+   * cover art the file arrived with is skipped by name rather than by its
+   * position in the list, so this cannot quietly become a picture on a file
+   * whose only video streams are pictures. A bare `:v` option reaches every
+   * video output stream, artwork included, and `-profile:v high` over a
+   * copied MJPEG is enough on its own to make the MP4 muxer refuse the file.
+   */
+  const primary = mapped.find((entry) => entry.specifier === 'v' && !isCoverArt(entry.source))
+
   let encoderLabel: string | undefined
 
-  if (plan.videoTranscode) {
+  // A transcode is something done to the video track, so with no video track
+  // there is nothing for it to be done to. Running it anyway would emit
+  // `-c:v`, `-profile:v` and `-vf` with no ordinal to scope them to, and with
+  // the real track gone the poster is the only video output left for them to
+  // land on. Nothing the analysis produces asks for this — encoders and
+  // filters come from the video-transcode work, which is keyed to a video
+  // stream — and a straight copy is the reading of a plan that does not add
+  // up which cannot ruin the picture.
+  if (plan.videoTranscode && primary) {
     const spec = plan.videoTranscode
     const choice = chooseVideoEncoder(spec.codec, spec.quality, settings, caps)
     encoderLabel = choice.label
@@ -414,9 +435,8 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
 
     // Every encoder option is scoped to the track being re-encoded, so none of
     // them lands on cover art, which stays a stream copy.
-    const primary = mapped.find((entry) => entry.specifier === 'v')
-    const scoped = (flag: string): string => scopeToVideo(flag, primary?.ordinal)
-    args.push(scoped('-c:v'), choice.encoder, ...scopeOptionsToVideo(choice.rateControl, primary?.ordinal))
+    const scoped = (flag: string): string => scopeToVideo(flag, primary.ordinal)
+    args.push(scoped('-c:v'), choice.encoder, ...scopeOptionsToVideo(choice.rateControl, primary.ordinal))
 
     if (spec.forceYuv420p) {
       // Hardware encoders reject 10-bit input for H.264 outright, so the
@@ -426,7 +446,7 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     if (filters.length > 0) {
       // `-vf` is every video stream; artwork must not be deinterlaced or
       // scaled, so the graph is scoped to the stream being re-encoded.
-      args.push(primary ? `-filter:v:${primary.ordinal}` : '-vf', filters.join(','))
+      args.push(`-filter:v:${primary.ordinal}`, filters.join(','))
     }
 
     if (spec.codec === 'h264') {
@@ -631,17 +651,13 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   // Scoped to the one video stream the plan reasoned about. A bare `-tag:v`
   // applies to every video output stream, which is how a stray still-image
   // track used to poison the whole mux.
-  if (plan.videoCodecTag) {
-    const primary = mapped.find((entry) => entry.specifier === 'v')
-    if (primary) args.push(`-tag:v:${primary.ordinal}`, plan.videoCodecTag)
-  }
+  if (plan.videoCodecTag && primary) args.push(`-tag:v:${primary.ordinal}`, plan.videoCodecTag)
 
   // Rewrite the level in the stream's SPS — what players and Plex read — not
   // just the copy in the MP4 header; the muxer rebuilds `avcC` from the SPS.
   // Scoped to the real video track, like the tag, so artwork is untouched.
-  if (plan.videoLevel != null && !plan.videoTranscode) {
-    const primary = mapped.find((entry) => entry.specifier === 'v')
-    if (primary) args.push(`-bsf:v:${primary.ordinal}`, `h264_metadata=level=${h264LevelLabel(plan.videoLevel)}`)
+  if (plan.videoLevel != null && !plan.videoTranscode && primary) {
+    args.push(`-bsf:v:${primary.ordinal}`, `h264_metadata=level=${h264LevelLabel(plan.videoLevel)}`)
   }
 
   if (toMp4) {
