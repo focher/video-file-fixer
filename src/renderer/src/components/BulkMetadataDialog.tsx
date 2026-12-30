@@ -455,6 +455,24 @@ export default function BulkMetadataDialog({
           </p>
         ) : null}
 
+        {/*
+          Why there are no pictures, said once above the list.
+
+          The rows are the only thing that would otherwise answer this, and
+          what they say is false: a column of rows with no thumbnail in it
+          reads as "none of these files has artwork", which for a library
+          of this size is the opposite of the truth. Nothing was read at
+          all. The slot is deliberately absent rather than empty — see
+          `BulkRow` — so there is nowhere in a row to put this, and it is
+          one sentence for the screen instead.
+        */}
+        {phase.state === 'reviewing' && proposals.length > ARTWORK_ROWS ? (
+          <p className="block-note">
+            Over {ARTWORK_ROWS} files, so no row shows the picture its file carries — reading that many
+            headers would hold this screen up. Nothing here says whether these files have one.
+          </p>
+        ) : null}
+
         {phase.state === 'reviewing' ? (
           <div className="bulk-metadata-rows">
             {proposals.map((row) => (
