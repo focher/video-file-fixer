@@ -338,10 +338,11 @@ several places you choose and order, and over a selection it writes it in
 without copying the film.
 
 It is on or off with **Give files artwork** under Settings → Metadata, and it
-ships on. With it off nothing is read and nothing is asked. Two kinds of
-file are not given one: a file on its way to Matroska, which has nowhere to
-hold a picture, and a file that already carries one. Whoever put that picture there knew something Video File Fixer
-does not, so replacing it is something you ask for by hand, for the one file
+ships on. With it off nothing is read and nothing is asked. Some
+files are not given one: a file on its way to Matroska, which has nowhere to
+hold a picture; a file that already carries one; and any file in Report only
+mode, because a hidden picture left beside a film is a thing written. Whoever
+put an existing picture there knew something Video File Fixer does not, so replacing it is something you ask for by hand, for the one file
 you are looking at, with **Replace the artwork this file already has** on its
 metadata screen. That screen also shows the picture a file carries, lets you
 copy it out of a file that has one, and takes one pasted in, which is then the
@@ -353,7 +354,7 @@ place, lists five sources:
 | | |
 | --- | --- |
 | **Files next door** | The picture another file in the same folder already carries. For a film, another copy or edition of that film, matched by name. For an episode, another episode of the same series where the series is known, the nearest season first. A folder looking alike is why it is first by default. |
-| **Apple TV** | The catalogue at tv.apple.com. Needs no key and no account. |
+| **Apple TV** | Apple's catalogue. Needs no key and no account. |
 | **Radarr** | The picture Radarr already holds for the film, fetched from Radarr itself. Films only. Needs its address and key under Services. |
 | **Sonarr** | The picture Sonarr already holds for the series, fetched from Sonarr itself; every episode gets the series' own. Series only. Needs its address and key under Services. |
 | **themoviedb.org** | A poster or backdrop for almost anything. Needs the key from Settings → Metadata. |
@@ -375,9 +376,8 @@ behalf. Neighbours and Apple need nothing, so they are never in that state.
 Radarr and Sonarr ship unticked, for a machine that already has settings as
 well as for a new one, so neither is asked about anything until you tick it.
 Out of the box the order is files next door, then Apple, then themoviedb.org.
-Ticking Radarr or Sonarr puts it ahead of the next source after it in the list
-Settings keeps (Radarr, then Sonarr, then themoviedb.org, after Apple), which
-from the default is before themoviedb.org, and you can move it from there.
+Ticking Radarr or Sonarr puts it just before themoviedb.org if that is in your
+list, and you can move it from there.
 
 **Who the file is.** Every source but the folder is asked about a particular
 film or series, so something has to say which it is. That is the same naming
@@ -390,7 +390,7 @@ about and nothing else about the file.
 
 **Giving a whole selection artwork.** In the Library, select the files and
 choose **Bulk → Give artwork**. It goes through them one file at a time, and
-**Stop** ends it within the file it is on; what it never reached is left as it
+**Stop** ends it after the file it is on, which is finished first; what it never reached is left as it
 was. It does not write into the films itself: it finds each picture, puts it
 beside the film, and queues one repair per file that was given one, which
 writes it into the header and shows on the Jobs tab. Each of those repairs
@@ -402,12 +402,12 @@ When it finishes, the banner counts what became of every file, in these words:
 
 | | |
 | --- | --- |
-| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header turns out to have no room the repair says *no room beside the header for a picture* and the file is unchanged. |
+| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header has no room the repair says *no room beside the header for a picture* and the file is unchanged, and if the picture is gone by the time it runs, or is not an image, the repair is reported as blocked. |
 | **already had one** | The file already carries one, and nothing was asked. |
 | **already waiting on one** | A picture is already waiting beside it — one you pasted and have not saved, or one staged for a repair that has not run. Left alone, because it is your choice. |
 | **nothing found** | The sources had no picture for it, or could not be asked. The file is untouched. |
 | **cannot carry one** | Not an MP4, judged by what is inside as well as by the name; there is nowhere to put a picture. |
-| **on another machine** | The film is on the machine Settings → Remote host points at. Skipped. |
+| **on another machine** | The film is on another machine, with Settings → Remote host switched on. Skipped. |
 | **would have had to be copied** | Repairs are set to be written somewhere other than over the original. Skipped. |
 | **could not be looked at** | The one failure. Listed by name with the reason, and the rest of the run carries on. |
 
@@ -425,12 +425,14 @@ anywhere but over the original. A run over four hundred files would otherwise
 be four hundred copies of a library this app is only supposed to read. The one
 file whose metadata screen you opened is different, and is treated as such: you
 chose it and can watch it finish, so under those same two conditions it takes
-the ordinary repair, which does copy the film.
+the ordinary repair, which does copy the film. And a queued repair reads your
+settings when it runs, so switching either of those two on while it waits can
+make it copy the film after all.
 
 **It never appends a header.** A picture written into a header that is not
 being rewritten goes only where there is room already: the header's own space
-and the padding directly behind it, which `+faststart` often leaves a few
-megabytes of, against a poster's hundred-odd kilobytes. Where it does not fit
+and the padding box directly behind it, if there is one with something after it,
+which `+faststart` often leaves. Where it does not fit
 it is not written, and the job log says why. Making room would mean putting the
 header after the film, which is the fault this app exists to fix, and a poster
 is not worth that. The rule is the same in Arrivals and for a picture you
@@ -438,14 +440,13 @@ pasted. When a file is being rewritten anyway the picture goes in with the
 rewrite.
 
 **Arrivals** gives a file coming through a watch folder a picture from the same
-list, skipping the same two kinds of file, on the file it makes — the one in the
+list, skipping a file on its way to Matroska and one that already carries a picture, on the file it makes — the one in the
 watch folder is not written to.
 
-Pictures from Apple TV are fetched from tv.apple.com through the addresses its
-own web player uses, which are not a published API: there is no key to give and
-no agreement behind them, so Apple could change them without notice, and when
-that happens the source simply stops answering and the next is tried. Video
-File Fixer is not endorsed by or affiliated with Apple.
+Pictures from Apple TV come from Apple's catalogue service. No key or account
+is involved, and nothing Apple has published promises that those addresses will
+keep working; when they stop answering, the source is simply skipped and the
+next is tried. Video File Fixer is not endorsed by or affiliated with Apple.
 
 ### Subtitles
 

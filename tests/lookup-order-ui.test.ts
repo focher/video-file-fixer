@@ -7,6 +7,7 @@ import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metad
 import { TVDB_CREDIT_LINE, creditsTvdb } from '@shared/metadata/credit.js'
 import { askable, howToSetUpNaming, nothingCanLookUp } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
+import { ARTWORK_RUN_WORDS } from '@shared/plex/library-artwork.js'
 
 const read = (name: string): string =>
   readFileSync(fileURLToPath(new URL(`../src/renderer/src/components/${name}`, import.meta.url)), 'utf8').replace(
@@ -808,5 +809,21 @@ describe('what the screens say about who is asked and what leaves', () => {
     expect(bulkDialog).toContain('never by the episode’s title')
     expect(bulkDialog).toContain('asked by title and year')
     expect(bulkDialog).not.toContain('Then themoviedb.org, by what the name says.')
+  })
+})
+
+describe('the README on artwork', () => {
+  const readme = readFrom('README.md')
+
+  it('says every outcome of a bulk run in the words the screen prints', () => {
+    for (const [outcome, words] of Object.entries(ARTWORK_RUN_WORDS)) {
+      expect(readme, `README does not say "${words}" (${outcome})`).toContain(`**${words}**`)
+    }
+  })
+
+  it('carries the Apple notice in the README and in Settings', () => {
+    const notice = 'Video File Fixer is not endorsed by or affiliated with Apple.'
+    expect(readme).toContain(notice)
+    expect(readFrom('src/renderer/src/components/SettingsPanel.tsx')).toContain(notice)
   })
 })
