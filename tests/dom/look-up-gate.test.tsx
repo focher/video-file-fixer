@@ -50,9 +50,18 @@ const EPISODE = analysed('/library/TV/Dark/Dark - S01E03.mkv', {
   episode_sort: '3'
 })
 
-/** The row button, found the way the screen reader finds it. */
-const lookUp = (result: AnalysisResult): HTMLButtonElement =>
-  screen.getByRole('button', { name: `Look up ${result.file.fileName}` }) as HTMLButtonElement
+/**
+ * The row's Look up item, found by opening that row's Actions menu.
+ *
+ * Opening a second row's menu closes the first, so one is open at a time.
+ */
+async function lookUp(
+  user: ReturnType<typeof userEvent.setup>,
+  result: AnalysisResult
+): Promise<HTMLButtonElement> {
+  await user.click(screen.getByTitle(`Actions for ${result.file.fileName}`))
+  return (await screen.findByRole('menuitem', { name: /^Look up metadata/ })) as HTMLButtonElement
+}
 
 function table(settings: AppSettings): ReturnType<typeof vi.fn> {
   const onLookUp = vi.fn()
@@ -83,26 +92,27 @@ function table(settings: AppSettings): ReturnType<typeof vi.fn> {
   return onLookUp
 }
 
-describe('the Look-up button on a row, when only one kind can be looked up', () => {
+describe('the Look up item in a row\u2019s menu, when only one kind can be looked up', () => {
   it('offers the episode and refuses the film, rather than both or neither', async () => {
     const user = userEvent.setup()
     const onLookUp = table(TVDB_ONLY)
 
-    expect(lookUp(EPISODE).disabled).toBe(false)
-    expect(lookUp(FILM).disabled).toBe(true)
+    expect((await lookUp(user, EPISODE)).disabled).toBe(false)
+    expect((await lookUp(user, FILM)).disabled).toBe(true)
 
-    // Pressed, because a button is only really offered if it does something
+    // Pressed, because an item is only really offered if it does something
     // and only really refused if it does not.
-    await user.click(lookUp(EPISODE))
+    await user.click(await lookUp(user, EPISODE))
     expect(onLookUp.mock.calls).toEqual([[EPISODE.file.path]])
-    await user.click(lookUp(FILM))
+    await user.click(await lookUp(user, FILM))
     expect(onLookUp).toHaveBeenCalledTimes(1)
   })
 
-  it('says on the film row why it cannot, and what would change it', () => {
+  it('says on the film row why it cannot, and what would change it', async () => {
+    const user = userEvent.setup()
     table(TVDB_ONLY)
 
-    const hint = lookUp(FILM).title
+    const hint = (await lookUp(user, FILM)).textContent ?? ''
     expect(hint).toContain('Nothing is set up to look films up.')
     // The remedy for films, which is Radarr and not the service that keeps
     // the series this person can look up.
@@ -110,29 +120,35 @@ describe('the Look-up button on a row, when only one kind can be looked up', () 
     expect(hint).not.toContain('Sonarr')
   })
 
-  it('does not tell a working row it is searching one named service', () => {
+  it('does not tell a working row it is searching one named service', async () => {
+    const user = userEvent.setup()
     table(TVDB_ONLY)
 
     // Which services are asked, and in what order, is a setting; this row's
     // lookup will not touch themoviedb.org at all.
-    expect(lookUp(EPISODE).title).toContain('which film or episode this is')
-    expect(lookUp(EPISODE).title).not.toContain('themoviedb.org')
+    const hint = (await lookUp(user, EPISODE)).textContent ?? ''
+    expect(hint).toContain('Look up the metadata')
+    expect(hint).not.toContain('themoviedb.org')
   })
 
-  it('offers both rows where both kinds can be looked up', () => {
+  it('offers both rows where both kinds can be looked up', async () => {
+    const user = userEvent.setup()
     table({ ...DEFAULT_SETTINGS, tmdbCredential: 'a-key' })
 
-    expect(lookUp(FILM).disabled).toBe(false)
-    expect(lookUp(EPISODE).disabled).toBe(false)
-    expect(lookUp(FILM).title).not.toContain('Nothing is set up')
+    const film = await lookUp(user, FILM)
+    expect(film.disabled).toBe(false)
+    expect(film.textContent).not.toContain('Nothing is set up')
+    expect((await lookUp(user, EPISODE)).disabled).toBe(false)
   })
 
-  it('refuses both rows where nothing is set up at all', () => {
+  it('refuses both rows where nothing is set up at all', async () => {
+    const user = userEvent.setup()
     table({ ...DEFAULT_SETTINGS, tmdbCredential: '' })
 
-    expect(lookUp(FILM).disabled).toBe(true)
-    expect(lookUp(EPISODE).disabled).toBe(true)
-    expect(lookUp(EPISODE).title).toContain('Nothing is set up to look episodes up.')
+    expect((await lookUp(user, FILM)).disabled).toBe(true)
+    const episode = await lookUp(user, EPISODE)
+    expect(episode.disabled).toBe(true)
+    expect(episode.textContent).toContain('Nothing is set up to look episodes up.')
   })
 })
 

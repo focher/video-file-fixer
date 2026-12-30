@@ -15,15 +15,15 @@ import type { SortKey, SortState } from '@shared/sort.js'
 import SortHeader from './SortHeader.js'
 import { formatAudioCodec, formatBytes, formatVideoCodec, parentDirectory } from '../format.js'
 import { defaultAudioStream, videoStreams } from '@shared/plex/tracks.js'
-import { BoltIcon, CheckIcon, CopyIcon, InfoIcon, RefreshIcon, TagIcon, WrenchIcon } from './icons.js'
+import { InfoIcon, RefreshIcon, WrenchIcon } from './icons.js'
 import { mediaKindLabel, mediaTitle } from '@shared/plex/title.js'
 import { kindOf } from '@shared/plex/auto-metadata.js'
 import type { TmdbKind } from '@shared/tmdb.js'
 import { useColumns } from '../columns.js'
-import { buildFileReport } from '@shared/report.js'
+import { actionsFor, type ActionId } from '@shared/actions.js'
+import { libraryActionItems, fileReportText } from '../library-actions.js'
+import MenuButton from './MenuButton.js'
 import { blockingFindings } from '@shared/plex/blocked.js'
-import { useState } from 'react'
-import { thisPlatform } from '../platform.js'
 import { shiftHeld } from '../shift.js'
 
 /** How an overridden mode shows in the row. */
@@ -65,8 +65,11 @@ export interface ResultsTableProps {
   /** `extend` is shift held: take every row between the last one clicked and this. */
   onToggleSelect: (path: string, extend: boolean) => void
   onToggleAll: () => void
-  /** Leave `mode` out to repair in the file's own mode. */
-  onRepair: (paths: string[], mode?: RepairMode) => void
+  /**
+   * Leave `mode` out to repair in the file's own mode. `ask` opens the repair
+   * screen even when nothing would be re-encoded, so its options can be chosen.
+   */
+  onRepair: (paths: string[], mode?: RepairMode, ask?: boolean) => void
   /**
    * Queue a repair that writes metadata somebody set by hand.
    *
@@ -74,8 +77,6 @@ export interface ResultsTableProps {
    * a flag is a few bytes written where the file lies.
    */
   onApplyMetadata?: (path: string, edit: MetadataEdit, onlyThis: boolean) => void
-  /** A subtitle landed beside a film, so that row needs re-reading. */
-  onSubtitleWritten?: (path: string) => void
   /** The row whose details are open in the panel beside the list. */
   activePath?: string
   /** Clicking a row opens it there rather than unfolding it here. */
@@ -97,7 +98,7 @@ export interface ResultsTableProps {
   /**
    * Look one file up in the services that are set up for it.
    *
-   * Per row as well as in the Bulk menu, because looking one film up is the
+   * Per row as well as in the Actions menu, because looking one film up is the
    * commoner thing by far — a new rip lands, its tags are whatever the ripper
    * wrote, and selecting it to reach a menu is three clicks to do what the
    * row is already offering two of.
@@ -113,6 +114,13 @@ export interface ResultsTableProps {
    * whose Search could never be pressed.
    */
   lookUpDisabledHint?: (kind: TmdbKind) => string | undefined
+  /**
+   * Any other action in the row's menu, by id: each opens the same screen the
+   * toolbar's does, so the table is not told what each one is.
+   */
+  onAction?: (id: ActionId, path: string) => void
+  /** Why an action cannot be used on this file right now, when it cannot. */
+  actionBlocked?: (id: ActionId, path: string) => string | undefined
   /** Paths with a refresh in flight. */
   refreshing: Set<string>
   /** Which column the table is ordered by. */
@@ -177,67 +185,6 @@ function countedReasons(changes: readonly { reason: string }[]): { reason: strin
   for (const change of changes) counts.set(change.reason, (counts.get(change.reason) ?? 0) + 1)
   return [...counts].map(([reason, times]) => ({ reason, times }))
 }
-
-/**
- * The button that puts this row's whole story on the clipboard.
- *
- * Not just the issues: the streams, the tags, the settings that decided the
- * verdict, what the plan would write, why anything unfixable is unfixable, and
- * what the queue made of it if it has been through. The question that reaches
- * a maintainer is never "what does this row say" — it is "why does it say
- * that", and every answer to that is in here.
- */
-function CopyReportButton({
-  result,
-  job,
-  settings,
-  environment,
-  appVersion,
-  mode
-}: {
-  result: AnalysisResult
-  job?: Job
-  settings?: AppSettings
-  environment?: EnvironmentInfo
-  appVersion?: string
-  mode: { mode: RepairMode; source: string; from?: string }
-}): React.JSX.Element {
-  const [copied, setCopied] = useState(false)
-
-  return (
-    <button
-      className="icon-button"
-      aria-label={`Copy a diagnostic report for ${result.file.fileName}`}
-      title={
-        copied
-          ? 'Copied'
-          : 'Copy a full report for this file — streams, findings, plan, settings and queue history'
-      }
-      onClick={() => {
-        const text = buildFileReport({
-          result,
-          job,
-          settings,
-          environment,
-          appVersion,
-          mode: mode.mode,
-          modeSource: mode.source === 'default' ? 'the default' : `set on ${mode.from}`,
-          platform: thisPlatform()
-        })
-        void navigator.clipboard.writeText(text).then(
-          () => {
-            setCopied(true)
-            setTimeout(() => setCopied(false), 1800)
-          },
-          () => setCopied(false)
-        )
-      }}
-    >
-      {copied ? <CheckIcon /> : <CopyIcon />}
-    </button>
-  )
-}
-
 export default function ResultsTable(props: ResultsTableProps): React.JSX.Element {
   const allSelected = props.results.length > 0 && props.results.every((r) => props.selected.has(r.file.path))
   const { style, Grip } = useColumns('videofilefixer.columns.library', 7)
@@ -426,14 +373,6 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
                 ) : null}
               </span>
               <span className="actions">
-                <CopyReportButton
-                  result={result}
-                  job={job}
-                  settings={props.settings}
-                  environment={props.environment}
-                  appVersion={props.appVersion}
-                  mode={mode}
-                />
                 <button
                   className="icon-button"
                   onClick={() => props.onRefresh(path)}
@@ -442,22 +381,6 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
                   title="Re-scan this file"
                 >
                   <RefreshIcon className={isRefreshing ? 'spin' : undefined} />
-                </button>
-                <button
-                  className="icon-button"
-                  onClick={() => props.onLookUp?.(path)}
-                  disabled={!props.onLookUp || lookUpHint !== undefined}
-                  aria-label={`Look up ${result.file.fileName}`}
-                  title={
-                    lookUpHint ??
-                    // Not the name of one service: which services are asked,
-                    // and in which order, is a setting now, and naming the
-                    // database here was wrong for anybody whose list does
-                    // not hold it.
-                    'Metadata lookup — work out which film or episode this is, and review the answer before writing'
-                  }
-                >
-                  <TagIcon />
                 </button>
                 {jobActive && job ? (
                   <span
@@ -471,41 +394,69 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
                     {job.state === 'running' ? `${Math.round(job.progress.fraction * 100)}%` : job.state}
                   </span>
                 ) : (
-                  <>
-                    <button
-                      className="icon-button"
-                      onClick={() => props.onRepair([path], 'safe-remux')}
-                      disabled={nothingToDo || result.plan.requiresTranscode || reportOnly}
-                      aria-label={`Safe remux ${result.file.fileName}`}
-                      title={
-                        nothingToDo
-                          ? idleHint
-                          : reportOnly
-                            ? 'This file is in report-only mode — change it in the details'
-                            : result.plan.requiresTranscode
-                              ? 'Needs a re-encode — use Force transcode'
-                              : 'Safe remux — apply the lossless fixes'
-                      }
-                    >
-                      <WrenchIcon />
-                    </button>
-                    <button
-                      className="icon-button"
-                      onClick={() => props.onRepair([path], 'force-transcode')}
-                      disabled={nothingToDo || reportOnly}
-                      aria-label={`Force transcode ${result.file.fileName}`}
-                      title={
-                        nothingToDo
-                          ? idleHint
-                          : reportOnly
-                            ? 'This file is in report-only mode — change it in the details'
-                            : 'Force transcode — fix everything, re-encoding video if needed'
-                      }
-                    >
-                      <BoltIcon />
-                    </button>
-                  </>
+                  <button
+                    className="icon-button"
+                    onClick={() => props.onRepair([path])}
+                    disabled={nothingToDo || reportOnly}
+                    aria-label={`Repair ${result.file.fileName}`}
+                    title={
+                      nothingToDo
+                        ? idleHint
+                        : reportOnly
+                          ? 'This file is in report-only mode — change it in the details'
+                          : `Repair in this file's own mode (${MODE_LABEL[mode.mode]}). Use Actions → Repair to choose how.`
+                    }
+                  >
+                    <WrenchIcon />
+                  </button>
                 )}
+                <MenuButton
+                  label="Actions"
+                  title={`Actions for ${result.file.fileName}`}
+                  items={libraryActionItems('file', {
+                    run: {
+                      ...Object.fromEntries(
+                        actionsFor('file').map((action) => [action.id, () => props.onAction?.(action.id, path)])
+                      ),
+                      repair: () => props.onRepair([path], undefined, true),
+                      'look-up': () => props.onLookUp?.(path),
+                      'copy-report': () => {
+                        void navigator.clipboard
+                          .writeText(
+                            fileReportText({
+                              result,
+                              job,
+                              settings: props.settings,
+                              environment: props.environment,
+                              appVersion: props.appVersion,
+                              overrides: props.overrides,
+                              defaultMode: props.defaultMode
+                            })
+                          )
+                          .catch(() => undefined)
+                      },
+                      'show-in-folder': () => props.onReveal(path)
+                    },
+                    blocked: {
+                      ...Object.fromEntries(
+                        actionsFor('file').map((action) => [
+                          action.id,
+                          props.onAction ? props.actionBlocked?.(action.id, path) : 'Not available here'
+                        ])
+                      ),
+                      repair: jobActive
+                        ? 'A repair of this file is already queued or running'
+                        : nothingToDo
+                          ? idleHint
+                          : reportOnly
+                            ? 'This file is in report-only mode — change it in the details'
+                            : undefined,
+                      'look-up': !props.onLookUp ? 'Not available here' : lookUpHint,
+                      'copy-report': undefined,
+                      'show-in-folder': undefined
+                    }
+                  })}
+                />
               </span>
             </div>
           </div>

@@ -23,7 +23,8 @@ import { DEFAULT_SORT, nextSort, sortResults, type SortState } from '@shared/sor
 import ResultsTable from './components/ResultsTable.js'
 import FileDetail from './components/FileDetail.js'
 import type { Artwork } from '@shared/plex/itunes-atoms.js'
-import { FilterMenu, HidePassed, SearchBox } from './components/LibraryControls.js'
+import { FilterMenu, HidePassed, RescanSelected, SearchBox } from './components/LibraryControls.js'
+import { fileReportText, libraryActionItems, REPORT_SEPARATOR } from './library-actions.js'
 import MenuButton from './components/MenuButton.js'
 import BulkMetadataDialog from './components/BulkMetadataDialog.js'
 import MetadataDialog from './components/MetadataDialog.js'
@@ -35,7 +36,7 @@ import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
 import { DEFAULT_INTAKE_SORT, nextIntakeSort, sortArrivals } from '@shared/intake/sort.js'
 import type { SettingsSectionId } from '@shared/settings-sections.js'
 import RepairDialog from './components/RepairDialog.js'
-import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
+import { summarizeRepair } from '@shared/bulk.js'
 import { looksLikeEpisode } from '@shared/plex/naming.js'
 import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
@@ -239,9 +240,11 @@ export default function App(): React.JSX.Element {
   const [outputOverrides, setOutputOverrides] = useState<Record<string, OutputOverride>>(() => readOutputOverrides())
   const outputOverridesRef = useRef(outputOverrides)
   outputOverridesRef.current = outputOverrides
-  // The paths a bulk metadata lookup is open for; undefined when it is not.
+  // The paths a metadata lookup over several files is open for; undefined when it is not.
   const [lookingUp, setLookingUp] = useState<string[] | undefined>()
-  /** Paths the bulk track editor is open over, if it is open. */
+  /** Paths the track editor is open over, if it is open. */
+  /** The file the metadata editor is open on, opened from a row's Actions menu. */
+  const [editingMetadata, setEditingMetadata] = useState<string>()
   const [editingTracks, setEditingTracks] = useState<string[] | undefined>()
   /** What the watch folders have picked up, newest first. */
   const [intake, setIntake] = useState<IntakeItem[]>([])
@@ -274,7 +277,7 @@ export default function App(): React.JSX.Element {
   const [artworkProblem, setArtworkProblem] = useState<string>()
   /** The arrival whose file is being read, before its metadata screen opens. */
   const [identifyingArrival, setIdentifyingArrival] = useState<string>()
-  /** Which arrivals are ticked, for Bulk to act on. */
+  /** Which arrivals are ticked, for the Actions menu to act on. */
   const [selectedArrivals, setSelectedArrivals] = useState<Set<string>>(new Set())
   /** The arrivals list's own anchor, for the same reason as the library's. */
   const [arrivalAnchor, setArrivalAnchor] = useState<string>()
@@ -301,7 +304,9 @@ export default function App(): React.JSX.Element {
    */
   const [confirming, setConfirming] = useState<{
     requests: RepairRequest[]
-    summary: RepairSummary
+    /** What was probed for those requests, which the dialog summarises again as its choice changes. */
+    analysed: AnalysisResult[]
+    /** The way to run it to begin with; undefined is each file's own mode. */
     mode?: RepairMode
     mayRename: boolean
     /** A destination already set on the file, which the dialog starts from. */
@@ -320,7 +325,7 @@ export default function App(): React.JSX.Element {
   // Read inside `refreshFile`, which must not re-create itself on every job
   // update or every row would lose its handler mid-repair.
   const jobsByPathRef = useRef<Map<string, Job>>(new Map())
-  // Read inside `repair`, created once, to say what a bulk repair will do.
+  // Read inside `repair`, created once, to say what a repair will do.
   const resultsByPathRef = useRef<Map<string, AnalysisResult>>(new Map())
 
   /*
@@ -859,6 +864,23 @@ export default function App(): React.JSX.Element {
     [refreshFile]
   )
 
+  /**
+   * Read the file, then open the metadata editor on what it actually says.
+   * A failed re-read is not a reason to refuse: the editor still works against
+   * the row it has.
+   */
+  const openMetadataFor = useCallback(
+    async (path: string) => {
+      try {
+        await refreshFile(path)
+      } catch {
+        // Reported by the refresh itself, into the row's own errors.
+      }
+      setEditingMetadata(path)
+    },
+    [refreshFile]
+  )
+
   /** Re-scan every folder in the library. */
   const refreshAll = useCallback(async () => {
     await startScan(refreshRoots(libraryRef.current.values()), true)
@@ -924,10 +946,12 @@ export default function App(): React.JSX.Element {
    *
    * A batch that would re-encode video asks first, saying how many files are
    * re-encoded and how many only remuxed: a re-encode takes hours across a
-   * library and is not undone by a click.
+   * library and is not undone by a click. `ask` asks regardless, so Repair's
+   * options (each file's own mode, lossless only, allow a re-encode) can be
+   * chosen.
    */
   const repair = useCallback(
-    async (paths: string[], mode?: RepairMode) => {
+    async (paths: string[], mode?: RepairMode, ask = false) => {
       const requests = paths.flatMap((path) => {
         const entry = libraryRef.current.get(path)
         return entry ? [{ file: entry.file, scanRoot: entry.scanRoot }] : []
@@ -957,8 +981,10 @@ export default function App(): React.JSX.Element {
       // one would be worse than ignoring them all.
       const output = requests.length === 1 ? outputOverridesRef.current[requests[0].file.path] : undefined
 
-      if (summary.reencode > 0) {
-        setConfirming({ requests, summary, mode, mayRename, output })
+      // `ask` is the Actions menu's Repair, which opens the dialog on purpose
+      // because that is where Repair's options are chosen.
+      if (summary.reencode > 0 || ask) {
+        setConfirming({ requests, analysed, mode, mayRename, output })
         return
       }
       await startRepair(requests, mode, output)
@@ -1425,7 +1451,7 @@ export default function App(): React.JSX.Element {
     )
   }
 
-  // What a bulk action gets: the ticks that are on screen, in the order they
+  // What an action over a selection gets: the ticks that are on screen, in the order they
   // are on screen. See `actionableSelection` for why the hidden ones are
   // counted rather than acted on.
   const { paths: selectedPaths, hidden: hiddenSelected } = actionableSelection(
@@ -1433,6 +1459,57 @@ export default function App(): React.JSX.Element {
     visibleResults.map((entry) => entry.file.path),
     (path) => library.has(path)
   )
+  // Why Give artwork cannot be used, when it cannot. Gated on the one setting
+  // that decides whether this app looks for pictures at all, and on nothing
+  // else: which sources are asked is the list under Settings → Actions, and two
+  // of them need nothing set up.
+  const artworkBlocked =
+    artworkRun !== undefined
+      ? 'One run at a time \u2014 stop the one going before starting another'
+      : !settings || !settings.artwork
+        ? 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Actions first'
+        : undefined
+
+  // Why a lookup cannot be asked for, when it cannot. Never silent: it is
+  // disabled before the settings arrive too, and a disabled control with
+  // nothing to say is a dead one.
+  const lookUpBlocked = !settings
+    ? 'Still reading your settings'
+    : anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')
+      ? undefined
+      : `Nothing is set up to work out which film or episode a file is. ${howToSetUpNaming(settings, 'either')}`
+
+  /** Give artwork to these files; a failure that is not one file's goes in the banner the run reports through. */
+  const runGivePicture = (paths: string[]): void => {
+    void giveArtwork(paths).catch((error: unknown) => {
+      setArtworkRun(undefined)
+      setArtworkProblem(error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  /** Put a full report for each of these files on the clipboard, one after the next. */
+  const copyReports = (paths: string[]): void => {
+    const text = paths
+      .flatMap((path) => {
+        const result = resultsByPath.get(path)
+        return result
+          ? [
+              fileReportText({
+                result,
+                job: jobsByPath.get(path),
+                settings,
+                environment,
+                appVersion: about?.version,
+                overrides,
+                defaultMode: settings?.defaultMode ?? 'safe-remux'
+              })
+            ]
+          : []
+      })
+      .join(REPORT_SEPARATOR)
+    if (text) void navigator.clipboard.writeText(text).catch(() => undefined)
+  }
+
   const chipFiltersActive = facets.size > 0 || codecFilterActive(codecs)
 
   return (
@@ -1509,10 +1586,10 @@ export default function App(): React.JSX.Element {
                   className="muted nowrap selection-count"
                   title={
                     hiddenSelected > 0
-                      ? `${selectedPaths.length} ticked in the list below, which is what Bulk acts on. ` +
+                      ? `${selectedPaths.length} ticked in the list below, which is what the Actions menu acts on. ` +
                         `${hiddenSelected} more ${hiddenSelected === 1 ? 'is' : 'are'} still ticked but hidden by the ` +
                         'search, the tiles or the filters — widen the list to reach them, or Clear selection to drop them.'
-                      : 'What Bulk acts on'
+                      : 'What the Actions menu acts on'
                   }
                 >
                   {selectedPaths.length} selected
@@ -1528,129 +1605,29 @@ export default function App(): React.JSX.Element {
                 >
                   Clear selection
                 </button>
+                <RescanSelected
+                  count={selectedPaths.length}
+                  busy={scanning || refreshing.size > 0}
+                  onRescan={() => void refreshSelected(selectedPaths)}
+                />
                 <MenuButton
-                  label="Bulk"
+                  label="Actions"
                   title="Actions for the selected files"
                   disabledTitle="Select files to act on them"
                   disabled={selectedPaths.length === 0}
-                  items={[
-                    {
-                      key: 'rescan',
-                      label: refreshing.size > 0 ? 'Rescanning…' : 'Rescan',
-                      hint: 'Re-scan only the selected files',
-                      disabled: scanning || refreshing.size > 0,
-                      onSelect: () => void refreshSelected(selectedPaths)
+                  items={libraryActionItems('selection', {
+                    run: {
+                      repair: () => void repair(selectedPaths, undefined, true),
+                      'look-up': () => setLookingUp(selectedPaths),
+                      'give-artwork': () => runGivePicture(selectedPaths),
+                      'edit-tracks': () => setEditingTracks(selectedPaths),
+                      'copy-report': () => copyReports(selectedPaths)
                     },
-                    {
-                      key: 'repair',
-                      label: 'Repair',
-                      hint: "Each file in its own mode — its override, its folder's, or the default",
-                      onSelect: () => void repair(selectedPaths)
-                    },
-                    {
-                      key: 'remux',
-                      label: 'Force lossless remux',
-                      hint: 'Only the lossless fixes; files that need a re-encode are skipped',
-                      onSelect: () => void repair(selectedPaths, 'safe-remux')
-                    },
-                    {
-                      key: 'transcode',
-                      label: 'Force transcode',
-                      hint: 'Fix everything, re-encoding video only where a remux cannot',
-                      onSelect: () => void repair(selectedPaths, 'force-transcode')
-                    },
-                    {
-                      key: 'tracks',
-                      label: 'Edit tracks…',
-                      hint: 'Set one thing — the video track\u2019s language — across every selected file, after seeing which of them it changes',
-                      onSelect: () => setEditingTracks(selectedPaths)
-                    },
-                    {
-                      key: 'artwork',
-                      label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
-                      // What it will not do, as well as what it will.
-                      //
-                      // The three named here are the three the run refuses,
-                      // exactly — not "any file that would need copying",
-                      // which was the first attempt at this sentence and
-                      // was false twice over: it covered a file the writer
-                      // finds no room in, which is not skipped but queued
-                      // and reported, and it covered a file whose name the
-                      // naming pattern changes, which is not copied either
-                      // because a rename is not a copy.
-                      //
-                      // And the rename itself, which is the last sentence
-                      // and is here for a reason that is about speed rather
-                      // than novelty. Every repair renames — that is what
-                      // the trailing clause says, so this does not read as
-                      // a power this button alone has. What changed is that
-                      // the rename used to be gated behind a full remux,
-                      // slow enough that somebody watching the Jobs tab had
-                      // time to press Stop. It is instant now, so a press
-                      // over nineteen hundred files renames all of them
-                      // before anybody can react, and this hint is the last
-                      // place they find that out beforehand.
-                      //
-                      // And "how many of each and why", not "which and
-                      // why". `artworkRunProblems` filters to
-                      // `could-not-look` alone, so the only outcome the
-                      // banner names file by file is the one that is not
-                      // in this sentence's list. What the other three get
-                      // is a count each from `describeArtworkRun`; then a
-                      // sentence of its own per refusal, since
-                      // `ARTWORK_REFUSAL_WORDS` has an entry for each of
-                      // the two; and for "not an MP4" a sentence it shares
-                      // with "nothing found", not with the refusals. One
-                      // sentence per reason rather than one per file is
-                      // deliberate — four hundred copies of one reason is
-                      // a wall of text — but none of it is "which".
-                      //
-                      // It says which files are renamed, and that is the
-                      // correction this sentence needed. It read "every file it does
-                      // not skip", whose own list of skips is the three
-                      // refusals above — so a file the sources had no
-                      // picture for was not skipped by that reckoning and
-                      // was renamed by it, when in fact nothing is queued
-                      // for one. A repair is queued per file a picture was
-                      // found for (`artworkRunQueued`), and the rename is
-                      // that repair's, so the sentence is about those files
-                      // and says what becomes of the rest.
-                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Actions says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says how many of each and why. A file a picture is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
-                      // Gated on the one setting that decides whether this
-                      // app looks for pictures at all, and on nothing else.
-                      // In particular not on a themoviedb.org key: which
-                      // sources are asked, and in what order, is the list
-                      // under Settings \u2192 Actions, and two of the five
-                      // in `ARTWORK_SOURCES` \u2014 the files next door and
-                      // Apple TV, the two whose `needs` is `nothing` \u2014
-                      // need nothing set up.
-                      disabled: !settings || !settings.artwork || artworkRun !== undefined,
-                      disabledHint: artworkRun
-                        ? 'One run at a time \u2014 stop the one going before starting another'
-                        : 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Actions first',
-                      onSelect: () =>
-                        void giveArtwork(selectedPaths).catch((error: unknown) => {
-                          // The one failure mode that is not one file's: no
-                          // FFmpeg, no host, settings that will not read. It
-                          // belongs in the banner the run reports through,
-                          // not in an unhandled rejection nobody sees.
-                          setArtworkRun(undefined)
-                          setArtworkProblem(error instanceof Error ? error.message : String(error))
-                        })
-                    },
-                    {
-                      key: 'metadata',
-                      label: 'Metadata lookup',
-                      hint: 'Look the files up in the order set under Settings → Actions, and review the answers before writing',
-                      disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')),
-                      // Disabled and silent was the one thing this must not
-                      // be: it is disabled before the settings arrive too.
-                      disabledHint: settings
-                        ? `Nothing is set up to work out which film or episode a file is. ${howToSetUpNaming(settings, 'either')}`
-                        : 'Still reading your settings',
-                      onSelect: () => setLookingUp(selectedPaths)
+                    blocked: {
+                      'give-artwork': artworkBlocked,
+                      'look-up': lookUpBlocked
                     }
-                  ]}
+                  })}
                 />
               </>
             ) : null}
@@ -1706,7 +1683,7 @@ export default function App(): React.JSX.Element {
 
       {/*
         Every tab that is a list scrolls its list and nothing else, so the
-        buttons that act on the list — Clear selection, Bulk, Check now,
+        buttons that act on the list — Clear selection, Actions, Check now,
         Clear finished — are always where they were. The library keeps its
         tiles, search box and filter chips up there too. Settings is a page and
         still scrolls as one.
@@ -1964,20 +1941,28 @@ export default function App(): React.JSX.Element {
                     settings={settings}
                     environment={environment}
                     onSetMode={(path, mode) => void setMode(path, mode)}
-                    onRepair={(paths, mode) => void repair(paths, mode)}
+                    onRepair={(paths, mode, ask) => void repair(paths, mode, ask)}
                     onApplyMetadata={(path, edits, onlyThis) => void applyMetadata(path, edits, onlyThis)}
-                    onSubtitleWritten={(path) => {
-                      // The track list is part of the probe, so the row is
-                      // re-read rather than patched: the new file is beside the
-                      // film and the row should say so.
-                      const film = path.replace(/\.[^.]*\.srt$/, '')
-                      const row = results.find((entry) => entry.file.path.startsWith(film))
-                      if (row) void refreshFile(row.file.path)
-                    }}
                     onReveal={(path) => void window.videofilefixer.shell.reveal(path)}
                     onContextMenu={(path) => void window.videofilefixer.shell.fileMenu(path)}
                     onRefresh={(path) => void refreshFile(path)}
                     onLookUp={(path) => setLookingUp([path])}
+                    onAction={(id, path) => {
+                      if (id === 'edit-metadata') void openMetadataFor(path)
+                      else if (id === 'edit-tracks') setEditingTracks([path])
+                      else if (id === 'give-artwork') runGivePicture([path])
+                      else if (id === 'subtitles') {
+                        const row = resultsByPath.get(path)
+                        if (!row) return
+                        setSubtitleWork(row)
+                        setSubtitlesAside(false)
+                      }
+                    }}
+                    actionBlocked={(id) => {
+                      if (id === 'give-artwork') return artworkBlocked
+                      if (id === 'edit-metadata' && !settings) return 'Still reading your settings'
+                      return undefined
+                    }}
                     /*
                       Asked per row, because a provider can answer about one
                       kind and not the other. The disjunction this used to be
@@ -2466,16 +2451,18 @@ export default function App(): React.JSX.Element {
 
       {confirming && settings ? (
         <RepairDialog
-          summary={confirming.summary}
+          summarize={(way) =>
+            summarizeRepair(confirming.analysed, overrides, settings.defaultMode, way)
+          }
           total={confirming.requests.length}
-          mode={confirming.mode}
+          initialMode={confirming.mode}
           settings={settings}
           mayRename={confirming.mayRename}
           onClose={() => setConfirming(undefined)}
-          onConfirm={(output) => {
+          onConfirm={(output, way) => {
             const started = confirming
             setConfirming(undefined)
-            void startRepair(started.requests, started.mode, output)
+            void startRepair(started.requests, way, output)
           }}
         />
       ) : null}
@@ -2519,6 +2506,20 @@ export default function App(): React.JSX.Element {
           onApply={(edits) => {
             setLookingUp(undefined)
             void applyMetadataMany(edits)
+          }}
+        />
+      ) : null}
+
+      {editingMetadata && settings && resultsByPath.get(editingMetadata) ? (
+        <MetadataDialog
+          result={resultsByPath.get(editingMetadata)!}
+          settings={settings}
+          capabilities={environment?.capabilities}
+          onClose={() => setEditingMetadata(undefined)}
+          onApply={(edit, onlyThis) => {
+            const path = editingMetadata
+            setEditingMetadata(undefined)
+            void applyMetadata(path, edit, onlyThis)
           }}
         />
       ) : null}

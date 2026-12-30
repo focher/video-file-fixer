@@ -11,7 +11,7 @@
  *
  * It is built as the library list is built, down to the same grid, the same
  * draggable column edges, the same select-all box, the same sortable headings
- * and the same Bulk menu, because it is the same kind of thing: a list of
+ * and the same Actions menu, because it is the same kind of thing: a list of
  * files with something to be done to each. Two lists that behave differently
  * for no reason are two lists to learn.
  */
@@ -137,7 +137,7 @@ export default function IntakePanel({
   enabled: boolean
   /** The folders being watched, for the line at the top. */
   watching: readonly string[]
-  /** The ids ticked, which Bulk acts on. */
+  /** The ids ticked, which the Actions menu acts on. */
   selected: ReadonlySet<string>
   /** How many arrivals have been dismissed, shown on the filter. */
   dismissedCount: number
@@ -209,7 +209,7 @@ export default function IntakePanel({
   const allSelected = items.length > 0 && items.every((item) => selected.has(item.id))
 
   /*
-   * What Bulk can do to a selection, worked out once.
+   * What the Actions menu can do to a selection, worked out once.
    *
    * Every item in the menu counts its own, because a menu line that is there
    * but does nothing to half of what is ticked is worse than one that says
@@ -280,7 +280,7 @@ export default function IntakePanel({
         ) : null}
 
         <MenuButton
-          label="Bulk"
+          label="Actions"
           title="Actions for the ticked arrivals"
           disabledTitle="Tick some arrivals to act on them"
           disabled={chosen.length === 0}

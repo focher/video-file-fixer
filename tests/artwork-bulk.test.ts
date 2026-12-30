@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { LIBRARY_ACTIONS } from '@shared/actions.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
 import { HELD_PICTURES, heldPictures } from '@shared/plex/artwork-source.js'
@@ -671,9 +672,9 @@ describe('giving a whole selection its artwork', () => {
      * key, which the ladder has not needed since Apple went in ahead of it.
      */
     const source = await readFile(app, 'utf8')
-    const item = source.slice(source.indexOf("key: 'artwork'"), source.indexOf("key: 'metadata'"))
-    expect(item, 'the Bulk menu has an artwork item').toContain("key: 'artwork'")
-    expect(item).toContain('disabled: !settings || !settings.artwork')
+    const item = source.slice(source.indexOf('const artworkBlocked'), source.indexOf('/** Give artwork to these files'))
+    expect(item, 'the menus take their gate from one place').toContain('const artworkBlocked')
+    expect(item).toContain('!settings.artwork')
     expect(item, 'never gated on a key the ladder does not use').not.toContain('tmdbCredential')
   })
 
@@ -1605,77 +1606,15 @@ describe('giving a whole selection its artwork', () => {
    * keeps coming back in, so both halves are held here: the promise stays,
    * and beside it the sentence that makes it true.
    */
-  it('says on the button what the run will not do', async () => {
+  it('takes what the button says from the one list of actions', async () => {
     const source = await readFile(app, 'utf8')
-    const item = source.slice(source.indexOf("key: 'artwork'"), source.indexOf("key: 'metadata'"))
-    // The hint itself, not the comment above it: a comment explaining the
-    // promise is not the promise, and a test that reads one passes while the
-    // sentence on the screen says something else.
-    const hint = /hint: '([^']*)'/.exec(item)?.[1]
-    expect(hint, 'the artwork item has a hint').toBeDefined()
-    expect(hint, 'the promise is still made, because it is now kept').toContain('without copying the film')
-    expect(hint, 'and the hint says what is given up to keep it').toContain('is skipped rather than copied')
-    /*
-     * And how much the run then tells them, which the sentence used to
-     * overstate as "which and why". `artworkRunProblems` filters to
-     * `could-not-look`, so the only outcome named file by file is the one
-     * this sentence does not list. The three it does list get a count
-     * each, and then a sentence per refusal rather than per file. That the
-     * banner does exactly this is pinned on the rendered banner, in
-     * `tests/dom/artwork-run-banner.test.tsx`.
-     */
-    expect(hint, 'the run says how many, not which').not.toContain('says which and why')
-    expect(hint).toContain('how many of each and why')
-    /*
-     * The three it names are the three the run actually refuses. The first
-     * version of this sentence said "any file that could only take one by
-     * being copied", which was false for a file the writer finds no room in
-     * — queued and reported, not skipped — and false for a misnamed file,
-     * which is renamed rather than copied.
-     */
-    for (const refusal of ['on another machine', 'not an MP4', 'written somewhere else']) {
-      expect(hint, `the hint names ${refusal}`).toContain(refusal)
-    }
-    expect(hint, 'and claims nothing about the rest').not.toContain('Any file')
-    /*
-     * And the rename, which the hint is the last chance to mention.
-     *
-     * Not a new behaviour — the ordinary remux renamed these files too —
-     * but until the picture path learned to rename, it was gated behind a
-     * full copy per file, which is slow enough to watch and stop. Instant,
-     * it renames a whole library before anybody can react, and the trailing
-     * clause is what keeps it from reading as a power this button alone has.
-     */
-    /*
-     * And which files those are, which is where the sentence was wrong.
-     *
-     * It read "every file it does not skip", whose own list of skips is
-     * the three refusals above it — so a file the sources had no picture
-     * for was not skipped by that reckoning, and was promised a rename it
-     * never gets. `artworkRunQueued` filters to `given`, so a repair, and
-     * with it the rename, exists only for the files a picture was found
-     * for. The hint has to say that and say what becomes of the rest.
-     */
-    expect(hint, 'the rename is scoped to the files a picture was found for').not.toContain(
-      'Every file it does not skip'
-    )
-    expect(hint, 'and the hint says what happens to the others').toContain(
-      'nothing is found for is left exactly as it was'
-    )
-    expect(hint, 'the hint says the files are renamed').toContain('renamed to your naming pattern')
-    expect(hint, 'and that this is what every repair does').toContain('as any repair does')
-    // Not of a file whose name the pattern already agrees with, and not at
-    // all for somebody who has cleared the pattern — for whom "leave names
-    // alone" is a real answer and nothing is renamed.
-    expect(hint, 'and only where it changes the name').toContain('where that changes the name')
-    /*
-     * The banner's half of this moved out of `App.tsx` and into
-     * `ArtworkRunBanner`, and with it out of a source-text assertion: that
-     * each refusal is named by itself — so the one somebody can undo is not
-     * counted in with the one they cannot — is now pressed on the rendered
-     * banner in `tests/dom/artwork-run-banner.test.tsx`, which can tell a
-     * sentence on the screen from a sentence in the file.
-     */
+    // Written once, in `src/shared/actions.ts`, for the toolbar and for the
+    // row: an item written out here again is how the two come to disagree.
+    expect(source).not.toContain("key: 'artwork'")
+    expect(source).not.toContain('without copying the film')
+    const hint = LIBRARY_ACTIONS.find((action) => action.id === 'give-artwork')!.hint
+    expect(hint, 'it still says a file that has a picture is left alone').toContain('left alone')
+    expect(hint, 'and makes no promise about copying, which this run refuses to do').not.toContain('copy')
   })
 
   /*

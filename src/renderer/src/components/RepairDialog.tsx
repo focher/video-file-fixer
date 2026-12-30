@@ -10,17 +10,31 @@
  * Asking months earlier in Settings is the wrong moment; this is the right
  * one, and the choice lasts exactly as long as this run.
  *
- * A single file asks too. The row's Force transcode button used to start
- * hours of work with no question at all, and the destination it would have
- * used was whatever Settings happened to say.
+ * A single file asks too: a re-encode used to start from one click with no
+ * question at all, and the destination it would have used was whatever
+ * Settings happened to say.
+ *
+ * It is also where Repair's own options live. Repair runs each file in its
+ * own mode; here it can instead be held to the lossless fixes, or allowed to
+ * re-encode. Opened on purpose from Actions → Repair, and on its own whenever
+ * the run would re-encode something.
  */
 
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, OutputOverride, RepairMode } from '@shared/types.js'
-import { MODE_LABEL } from '@shared/mode.js'
 import { repairOutcomes, type RepairSummary } from '@shared/bulk.js'
 import { describeDestination, destinationProblem, withOutput } from '@shared/plex/destination.js'
 import { shortenPath } from '../format.js'
+
+/**
+ * How to run the repair, in the order it is offered. `undefined` is each
+ * file's own mode; the other two are the two ways to override it for this run.
+ */
+const WAYS: readonly { mode: RepairMode | undefined; label: string; hint: string }[] = [
+  { mode: undefined, label: "Each file's own mode", hint: "Its override, its folder's, or the default in Settings." },
+  { mode: 'safe-remux', label: 'Lossless fixes only', hint: 'A file that needs a re-encode is skipped, not re-encoded.' },
+  { mode: 'force-transcode', label: 'Allow a re-encode', hint: 'Re-encode video only where a remux cannot fix the file.' }
+]
 
 /** What the picker offers, in the order it offers it. */
 type Choice = 'settings' | 'in-place' | 'sibling' | 'folder'
@@ -43,24 +57,27 @@ function settingsLabel(settings: AppSettings): string {
 }
 
 export default function RepairDialog({
-  summary,
+  summarize,
   total,
-  mode,
+  initialMode,
   settings,
   mayRename,
   onClose,
   onConfirm
 }: {
-  summary: RepairSummary
+  /** What the run would do to each file, if it were run in `mode`. Asked again whenever the choice changes. */
+  summarize: (mode?: RepairMode) => RepairSummary
   total: number
-  mode?: RepairMode
+  /** The way to run it to begin with; `undefined` is each file's own mode. */
+  initialMode?: RepairMode
   settings: AppSettings
   /** Whether a naming pattern is set, which changes what "nothing to do" means. */
   mayRename: boolean
   onClose: () => void
   /** `undefined` means "whatever Settings says", unchanged. */
-  onConfirm: (output?: OutputOverride) => void
+  onConfirm: (output: OutputOverride | undefined, mode: RepairMode | undefined) => void
 }): React.JSX.Element {
+  const [way, setWay] = useState<RepairMode | undefined>(initialMode)
   const [choice, setChoice] = useState<Choice>('settings')
   const [folder, setFolder] = useState('')
   const start = useRef<HTMLButtonElement>(null)
@@ -89,6 +106,9 @@ export default function RepairDialog({
     }
   }
 
+  // Worked out again for the way chosen, so the sentences below always
+  // describe the run that Start will begin and not the one before.
+  const summary = summarize(way)
   const lines = repairOutcomes(summary, mayRename)
 
   return (
@@ -101,8 +121,25 @@ export default function RepairDialog({
         onMouseDown={(event) => event.stopPropagation()}
       >
         <h2>
-          {mode ? MODE_LABEL[mode] : 'Repair'} {plural(total, 'file', 'files')}?
+          Repair {plural(total, 'file', 'files')}?
         </h2>
+
+        <h4 className="block-heading">How to repair</h4>
+        <div className="repair-way">
+          {WAYS.map((option) => (
+            <label key={option.mode ?? 'own'}>
+              <input
+                type="radio"
+                name="repair-way"
+                checked={way === option.mode}
+                onChange={() => setWay(option.mode)}
+              />
+              <span>
+                {option.label} — <span className="muted">{option.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
 
         <ul className="repair-outcomes">
           {lines.map((line) => (
@@ -173,7 +210,10 @@ export default function RepairDialog({
             which is the slow, lossy, hard-to-undo repair. Orange is what the
             rest of the app uses for exactly that: not a refusal, a warning.
           */}
-          <button className="primary caution" disabled={problem != null} onClick={() => onConfirm(override)}>
+          <button
+            className={`primary${summary.reencode > 0 ? ' caution' : ''}`}
+            disabled={problem != null} onClick={() => onConfirm(override, way)}
+          >
             Start
           </button>
         </div>

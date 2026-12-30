@@ -8,7 +8,7 @@
  * modifier silently turns every shift-click into an ordinary one and nothing
  * about it looks broken.
  *
- * **The buttons that act on the list stay on screen.** Clear selection, Bulk,
+ * **The buttons that act on the list stay on screen.** Clear selection, Actions,
  * Check now, Clear finished: scrolling them off the top to reach the four
  * hundredth row means scrolling back up to press any of them. The library and
  * the queue already pinned theirs; the arrivals list did not, and it has the

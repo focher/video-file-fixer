@@ -234,3 +234,33 @@ export function FilterMenu(props: FilterMenuProps): React.JSX.Element {
 export function filtersActive(active: Set<ResultFacet>, codecs: CodecFilter): boolean {
   return active.size > 0 || codecFilterActive(codecs)
 }
+
+/**
+ * Re-read the ticked files, from the disk.
+ *
+ * Rescanning is not something done to a file: it changes nothing about it, it
+ * only brings the list up to date with what is there. So it sits with the
+ * other controls over the list, not in the Actions menu.
+ */
+export function RescanSelected(props: {
+  count: number
+  /** A scan or another rescan is already reading files. */
+  busy: boolean
+  onRescan: () => void
+}): React.JSX.Element {
+  return (
+    <button
+      onClick={props.onRescan}
+      disabled={props.count === 0 || props.busy}
+      title={
+        props.count === 0
+          ? 'Select files to re-read them'
+          : props.busy
+            ? 'Files are already being read'
+            : 'Re-read only the selected files from disk'
+      }
+    >
+      Rescan
+    </button>
+  )
+}

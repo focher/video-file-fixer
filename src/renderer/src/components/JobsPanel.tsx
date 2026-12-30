@@ -362,7 +362,7 @@ export default function JobsPanel({
   /*
    * A repair cleared off the list takes its tick with it.
    *
-   * Otherwise “3 selected” outlives the three rows, and Bulk reports a
+   * Otherwise “3 selected” outlives the three rows, and Actions reports a
    * count over nothing. `actionableSelection` would stop it acting on them;
    * this stops it counting them.
    */
@@ -476,7 +476,7 @@ export default function JobsPanel({
   const visible = visibleJobs(jobs, hideCompleted).filter((job) => !focused || focused.matches(job))
 
   /*
-   * What Bulk acts on: the ticks that are on screen, in the order they are on
+   * What the Actions menu acts on: the ticks that are on screen, in the order they are on
    * screen, exactly as the library decides it. A tick on a row that "Hide
    * completed" or an outcome filter is covering is still a tick — widen the
    * list and it is there — but it is not something to act on while nobody
@@ -506,10 +506,10 @@ export default function JobsPanel({
           className="muted nowrap selection-count"
           title={
             hiddenTicks > 0
-              ? `${chosen.length} ticked in the list below, which is what Bulk acts on. ` +
+              ? `${chosen.length} ticked in the list below, which is what the Actions menu acts on. ` +
                 `${hiddenTicks} more ${hiddenTicks === 1 ? 'is' : 'are'} still ticked but covered by ` +
                 '\u201CHide completed\u201D or by the outcome you are looking at.'
-              : 'What Bulk acts on'
+              : 'What the Actions menu acts on'
           }
         >
           {chosen.length} selected
@@ -519,7 +519,7 @@ export default function JobsPanel({
           Clear selection
         </button>
         <MenuButton
-          label="Bulk"
+          label="Actions"
           title="Actions for the ticked repairs"
           disabledTitle="Tick some repairs to act on them"
           disabled={chosen.length === 0}

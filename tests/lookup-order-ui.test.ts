@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { LIBRARY_ACTIONS } from '@shared/actions.js'
 import { credentialFor, isSetUp } from '@shared/metadata/credentials.js'
 import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { TVDB_CREDIT_LINE, creditsTvdb } from '@shared/metadata/credit.js'
@@ -391,9 +392,13 @@ describe('copy that used to describe the old order', () => {
   })
 
   it('does not say Radarr and Sonarr lead in the Library action menu', () => {
-    const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
-    expect(entry).toContain('in the order set under Settings → Actions')
-    expect(entry).not.toContain('themoviedb.org otherwise')
+    // The hint is the shared action's, written once for the toolbar and the
+    // row, and it names no order at all — so it cannot name the wrong one.
+    const hint = LIBRARY_ACTIONS.find((action) => action.id === 'look-up')!.hint
+    expect(hint).not.toContain('themoviedb.org')
+    expect(hint).not.toContain('Radarr')
+    expect(hint).not.toContain('Sonarr')
+    expect(hint).not.toContain('asked first')
   })
 
   /*
@@ -405,10 +410,9 @@ describe('copy that used to describe the old order', () => {
   it('no longer states the artwork order anywhere it used to', () => {
     const types = readFrom('src/shared/types.ts')
     const ladder = readFrom('src/shared/plex/library-artwork.ts')
-    const item = app.slice(app.indexOf("key: 'artwork'"), app.indexOf("key: 'metadata'"))
+    const item = LIBRARY_ACTIONS.find((action) => action.id === 'give-artwork')!.hint
 
-    // Written with escapes in the source, as its siblings in that entry are.
-    expect(item).toContain('from wherever Settings \\u2192 Actions says to look')
+    // The hint is the shared action's now, and it names no order at all.
     expect(item).not.toContain('from the files beside it')
     expect(item).not.toContain('the ladder reaches Apple first')
     expect(types).not.toContain('the copy is tried first')
@@ -462,10 +466,10 @@ describe('copy that used to describe the old order', () => {
     // Both of these were constant strings before the remedy became a
     // function of the settings, and both are shown while the settings are
     // still being read. Disabled and silent is a loss against that.
-    const item = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
-    expect(item).toContain("disabledHint: settings ?")
-    expect(item).not.toContain(': undefined,')
+    const item = app.slice(app.indexOf('const lookUpBlocked'), app.indexOf('/** Give artwork to these files'))
     expect(item).toContain("'Still reading your settings'")
+    expect(item).toContain('Nothing is set up to work out which film or episode a file is.')
+    expect(item).toContain("howToSetUpNaming(settings, 'either')")
     const at = app.indexOf('lookUpHint={')
     const arrivals = app.slice(at, app.indexOf('onToggleSelect=', at))
     expect(arrivals).toContain("canLookUpArrivals ? 'Look up metadata'")
@@ -473,8 +477,8 @@ describe('copy that used to describe the old order', () => {
   })
 
   it('gates lookups on anything being askable, not on a themoviedb.org key', () => {
-    const entry = app.slice(app.indexOf("label: 'Metadata lookup'"), app.indexOf('onSelect: () => setLookingUp(selectedPaths)'))
-    expect(entry).toContain("disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv'))")
+    const entry = app.slice(app.indexOf('const lookUpBlocked'), app.indexOf('/** Give artwork to these files'))
+    expect(entry).toContain("anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')")
     const hint = app.slice(app.indexOf('lookUpDisabledHint={'), app.indexOf('refreshing={refreshing}'))
     // Per row and per kind: see the dead-button tests in tests/dom.
     expect(hint).toContain('anythingAskable(settings, kind) ? undefined : nothingCanLookUp(settings, kind)')

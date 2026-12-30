@@ -4,7 +4,7 @@
  * Only files whose library entry changed between `before` and `after` are
  * considered: a filter the user turns on does not throw away what they picked,
  * but a file that is re-scanned or repaired into a state the filters hide
- * leaves the selection, so a bulk action never reaches a row that is no
+ * leaves the selection, so an action over a selection never reaches a row that is no
  * longer on screen for a reason the user did not choose. A file that is new
  * to the library (a repair that moved it to a new path) counts as changed.
  *
@@ -29,12 +29,12 @@ export function pruneSelection<T>(
 }
 
 /**
- * The selection a bulk action is allowed to touch, and what it is leaving out.
+ * The selection an action is allowed to touch, and what it is leaving out.
  *
  * Ticks outlive a filter on purpose: pick three files, narrow the list to look
  * at something else, widen it again, and the three are still ticked. But a
  * selection the list is not showing is a selection nobody is looking at, and a
- * bulk action that reaches it acts on files the user cannot see and did not
+ * action that reaches it acts on files the user cannot see and did not
  * tick on this screen — "2 selected" over a list with nothing ticked in it,
  * and two other films repaired.
  *
