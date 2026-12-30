@@ -14,8 +14,10 @@ export const fixTrackMetadata: RepairModule = {
     'Carries out what the track checks decided: the language tags that were missing or written in a form no ' +
     'player matches, the default, forced and hearing-impaired flags that decide what plays and what comes up ' +
     'when nobody chooses, and the names saying what each track is where a check worked one out. The streams ' +
-    'themselves are copied untouched — writing a flag or a tag is a metadata rewrite, as fast as copying the ' +
-    'file, though a name is not a fixed-width field and means the file is written again in full.',
+    'themselves are copied untouched, so none of this re-encodes anything. What it costs depends on which of ' +
+    'them is being written: a language tag and a default flag are fixed-width fields that can be edited in ' +
+    'the file where it lies, while a track name, a forced flag and a hearing-impaired flag all need room the ' +
+    'header does not have, so any of those three means the file is written out again in full.',
   howItWorks:
     'Collects every change the language, default-audio, default-subtitle, forced-subtitle and subtitle-name ' +
     'checks produced and writes them in one pass. Each change carries its own reason, listed in the plan ' +
