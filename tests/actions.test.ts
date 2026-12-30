@@ -23,3 +23,16 @@ test('Rescan is not an action', () => {
 test('no label or hint says Bulk', () => {
   for (const a of LIBRARY_ACTIONS) expect(`${a.label} ${a.hint}`).not.toMatch(/bulk/i)
 })
+
+test('the table is pinned: ids, labels and scopes, in order', () => {
+  expect(LIBRARY_ACTIONS.map((a) => [a.id, a.label, [...a.scopes]])).toEqual([
+    ['repair', 'Repair', ['file', 'selection']],
+    ['look-up', 'Look up metadata', ['file', 'selection']],
+    ['edit-metadata', 'Edit metadata', ['file']],
+    ['give-artwork', 'Give artwork', ['file', 'selection']],
+    ['edit-tracks', 'Edit tracks', ['file', 'selection']],
+    ['subtitles', 'Subtitles', ['file']],
+    ['copy-report', 'Copy report', ['file', 'selection']],
+    ['show-in-folder', 'Show in folder', ['file']]
+  ])
+})
