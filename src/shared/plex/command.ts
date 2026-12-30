@@ -661,11 +661,54 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   // track used to poison the whole mux.
   if (plan.videoCodecTag && primary) args.push(`-tag:v:${primary.ordinal}`, plan.videoCodecTag)
 
+  /*
+   * Bitstream filters for the real video track, as one chain.
+   *
+   * A second `-bsf:v:0` would replace the first rather than join it, so the
+   * two reasons to have one are collected and comma-joined. They do not
+   * overlap today — one is H.264 and the other only runs for a converted
+   * Dolby Vision stream — but a silent replacement is not a thing to leave
+   * waiting for the day they do.
+   */
+  const videoFilters: string[] = []
+
   // Rewrite the level in the stream's SPS — what players and Plex read — not
   // just the copy in the MP4 header; the muxer rebuilds `avcC` from the SPS.
-  // Scoped to the real video track, like the tag, so artwork is untouched.
   if (plan.videoLevel != null && !plan.videoTranscode && primary) {
-    args.push(`-bsf:v:${primary.ordinal}`, `h264_metadata=level=${h264LevelLabel(plan.videoLevel)}`)
+    videoFilters.push(`h264_metadata=level=${h264LevelLabel(plan.videoLevel)}`)
+  }
+
+  /*
+   * Timestamps for a picture that arrived as a raw elementary stream.
+   *
+   * `dovi_tool` writes Annex B HEVC with no container, and a raw stream
+   * carries no timing: ffmpeg demuxes every packet of it with pts and dts
+   * unset. The Matroska muxer will not take a packet like that — "Can't
+   * write packet with unknown timestamp" — so **every** Dolby Vision
+   * profile 7 conversion whose output stayed MKV failed, always, and failed
+   * only after `dovi_tool` had spent its pass over the whole film. A real
+   * run spent 22 minutes and 38.53 GB to die 133 ms later.
+   *
+   * The `-r` above does not fix it and never did. It sets the rate the
+   * demuxer declares, which is why it is still there, but a declared rate is
+   * not a timestamp and ffmpeg generates none from it. Measured both ways on
+   * a file built for the purpose: with `-r` alone the mux fails; with this,
+   * the output carries 24000/1001 and the right duration.
+   *
+   * MP4 did not fail, because that muxer invents timestamps rather than
+   * refusing — from the stream's VUI, if it has one, and from 25 fps if it
+   * does not. That is the four-per-cent drift this was always meant to
+   * prevent, landing quietly instead of loudly. So the filter is not
+   * conditional on the container: it is what makes the rate ours on both.
+   */
+  if (converted?.frameRate && primary) {
+    videoFilters.push(`setts=ts=N/${converted.frameRate}/TB`)
+  }
+
+  // Scoped to the real video track, like the tag above: a bare `-bsf:v`
+  // reaches artwork too, and a still image is not a stream to retime.
+  if (videoFilters.length > 0 && primary) {
+    args.push(`-bsf:v:${primary.ordinal}`, videoFilters.join(','))
   }
 
   if (toMp4) {

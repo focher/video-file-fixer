@@ -109,6 +109,19 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           'and whether it was a network drive instead of leaving both blank.'
       },
       {
+        title: 'Dolby Vision profile 7 files that stay in MKV now finish',
+        body:
+          'Converting profile 7 to 8.1 rewrites the picture in a pass of its own and then puts it back ' +
+          'beside the original audio and subtitles. The rewritten picture comes back as a bare stream with ' +
+          'no timing of its own, and Matroska will not accept a frame that cannot say when it belongs \u2014 ' +
+          'so the repair failed on the first frame, every time, and only after the conversion had already ' +
+          'read the whole film. One run spent twenty-two minutes and 38 GB to fail in a tenth of a second, ' +
+          'and the picture was thrown away with it. That is most UHD remuxes: anything carrying ' +
+          'bitmap subtitles has to stay in MKV. The frame timing is now written as the repair carries the ' +
+          'picture across, at the film\u2019s own rate, which also settles the rate in MP4 rather than ' +
+          'leaving ffmpeg to assume 25 frames a second for a stream that does not say.'
+      },
+      {
         title: 'A failed mux no longer blames a track that was not at fault',
         body:
           'When ffmpeg refuses a packet the app says which track it meant, and offers to leave that track ' +
