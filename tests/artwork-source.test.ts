@@ -328,6 +328,30 @@ describe('the files next door', () => {
     expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
   })
 
+  /*
+   * And the flag that does the uncaching is one walk's own.
+   *
+   * It exists to say "this directory could not be read", so a single one
+   * shared across the finder would let a show nobody could list throw away
+   * the listing of every show walked after it — the memo quietly off for
+   * the rest of the run, which is the thing the memo was added to fix. The
+   * cost is round trips rather than wrong pictures, which is why it is
+   * pinned rather than argued about.
+   */
+  it('does not let one unreadable show throw away another show’s listing', async () => {
+    put('/lib/TV Shows/Landman/Landman S2E1 - Pilot.m4v', mp4With(undefined))
+    const real = host.list
+    host.list = async (directory: string) => {
+      if (directory === '/lib/TV Shows/Landman') throw new Error('Operation timed out')
+      return real(directory)
+    }
+    // First, so anything it sets is set before the show below is walked.
+    await finder.find({ directory: '/lib/TV Shows/Landman', stem: 'Landman S2E9 - New', isEpisode: true, season: 2 })
+    expect((await finder.find(episodeRequest({ season: 2 })))?.artwork.bytes).toEqual(seasonTwoArt)
+    expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
+    expect(listed.filter((directory) => directory === SHOW), 'the show it could read is still cached').toHaveLength(1)
+  })
+
   it('keeps each season’s picture apart when they share one flat folder', async () => {
     files.clear()
     put(`${SHOW}/Andor S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
