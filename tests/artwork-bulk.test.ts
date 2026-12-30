@@ -1437,13 +1437,13 @@ describe('giving a whole selection its artwork', () => {
      * And how much the run then tells them, which the sentence used to
      * overstate as "which and why". `artworkRunProblems` filters to
      * `could-not-look`, so the only outcome named file by file is the one
-     * this sentence does not list; the three it does list reach the banner
-     * as a count and a sentence shared between them. That the banner does
-     * exactly this is pinned on the rendered banner, in
+     * this sentence does not list. The three it does list get a count
+     * each, and then a sentence per refusal rather than per file. That the
+     * banner does exactly this is pinned on the rendered banner, in
      * `tests/dom/artwork-run-banner.test.tsx`.
      */
     expect(hint, 'the run says how many, not which').not.toContain('says which and why')
-    expect(hint).toContain('how many and why')
+    expect(hint).toContain('how many of each and why')
     /*
      * The three it names are the three the run actually refuses. The first
      * version of this sentence said "any file that could only take one by
