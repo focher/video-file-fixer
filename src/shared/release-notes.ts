@@ -39,24 +39,25 @@ export const RELEASE_NOTES: ReleaseNote[] = [
       'Settings is seven sections instead of twelve, and the toolbar menu is now called Actions \u2014 nothing you set has changed.',
     changes: [
       {
-        title: 'Settings is seven sections, and every rule carries its own dials',
+        title: 'Settings is seven sections, and a rule\u2019s dials are on its own card',
         body:
           'The twelve sections are now Rules, Actions, Repair modes, Places, Connections, Watch folders and ' +
           'Advanced. Nothing you had set has changed its value and nothing needs reconfiguring: the settings ' +
           'are stored exactly as before, and if Settings last opened on a section that has moved, it opens on ' +
-          'the section that holds it now. What moved is where a control lives. A rule\u2019s card now carries the ' +
-          'dials that rule reads, so the encoding a video check wants is on that check rather than in a section ' +
+          'the section that holds it now. What moved is where a control lives. A rule that has a setting now carries ' +
+          'it on its own card: the dials it reads are there, so the encoding a video check wants is on that check rather than in a section ' +
           'of its own. A dial more than one rule reads \u2014 the preferred encoding, the preferred subtitle ' +
-          'language, the audio bitrate, the naming patterns \u2014 appears on each of their cards, edits the same ' +
+          'language and the audio bitrate \u2014 appears on each of their cards, edits the same ' +
           'value, and says which other rules use it.'
       },
       {
         title: 'The toolbar menu is called Actions, in all three lists',
         body:
-          'The toolbar menu above the Library, Arrivals and the Queue is called Actions. A row has an Actions ' +
-          'menu of its own, and the toolbar\u2019s carries the same list of things, applied to what is ticked. ' +
-          'Rescan is no longer in it: it re-reads the list rather than doing anything to a file, so it sits ' +
-          'with the list controls.'
+          'The toolbar menu above the Library, Arrivals and the Queue is called Actions. In the Library a row ' +
+          'has an Actions menu of its own, and the toolbar\u2019s offers those of the same actions that make ' +
+          'sense over a selection. The Library\u2019s Rescan has left that menu: it re-reads the list rather ' +
+          'than doing anything to a file, so it sits with the list controls. Arrivals keeps its own Rescan, ' +
+          'which takes an arrival from the top again.'
       },
       {
         title: 'Repair carries its own options',

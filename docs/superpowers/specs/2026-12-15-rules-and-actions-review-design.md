@@ -279,12 +279,11 @@ already has, and the list above answers it.
 
 **Shared dials.** ~~Exactly two settings are read by more than one rule —
 `preferredSubtitleLanguage` and `aacBitratePerChannel`.~~ *The count was stale;
-building 0.8.14 found four: `preferredVideoEncoding` (3 rules),
-`preferredSubtitleLanguage` (2), `aacBitratePerChannel` (2), and the naming
-templates.* The rule below held and was applied to all four: they appear in
-every card that reads them, editing the same value, each noting the other rules
-that use it. No
-"shared settings" page: that would rebuild the problem being removed.
+building 0.8.14 found three: `preferredVideoEncoding` (3 rules),
+`preferredSubtitleLanguage` (2) and `aacBitratePerChannel` (2).* The rule below
+held and was applied to all three: they appear in every card that reads them,
+editing the same value, each noting the other rules that use it. No "shared
+settings" page: that would rebuild the problem being removed.
 
 ### 7.3 Identification
 
@@ -472,9 +471,11 @@ queued actions like every other, removing the second implementation and the
 orphaning defect.
 
 **One word: Actions.** The toolbar menu is renamed from *Bulk* to **Actions**
-and carries the same list a row's own Actions menu does, applied to the selection.
-~~There was no per-file menu to carry the same list as~~ — *0.8.14 created the
-one list (`LIBRARY_ACTIONS`) and both menus that render it.*
+and ~~carries the same list as the per-file menu, applied to the selection~~.
+*There was no per-file menu; 0.8.14 created the one list (`LIBRARY_ACTIONS`)
+and the two menus that render it. Only the Library's rows have a row menu, and
+the toolbar's offers those of the same actions that make sense over a selection
+— `actionsFor('file')` is eight, `actionsFor('selection')` five.*
 *Repair* is one item in it. The row keeps a direct *Repair* button.
 
 *Force lossless remux* and *Force transcode* stop being separate menu items and

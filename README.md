@@ -76,8 +76,8 @@ Video File Fixer can repair a file at all. **Clear list** empties the library â€
 Video File Fixer forgets what it has scanned, and the files themselves are untouched.
 
 Nothing is written until you ask, per file or for the selection. A row has an
-**Actions** menu, and the toolbar above each list has one that does the same
-things to whatever is ticked. **Repair** is one of them, and it carries its own
+**Actions** menu in the Library, and the toolbar above each list has one that
+offers those of the same actions that make sense over a selection. **Repair** is one of them, and it carries its own
 options for how this run goes:
 
 | Repair option | Behaviour |
@@ -90,7 +90,9 @@ The dialog re-counts what will happen as you change the option. The row also kee
 a direct **Repair** button, which uses the file's own mode and refuses a file that
 mode cannot fix, saying why.
 
-Rescan is not an action: it re-reads the list, and sits with the list controls.
+The Library's Rescan is not an action: it re-reads the list, and sits with the
+list controls. Arrivals keeps its own Rescan, which takes an arrival from the
+top again.
 
 ### Settings
 
