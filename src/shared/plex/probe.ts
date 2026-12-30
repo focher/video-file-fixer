@@ -28,6 +28,7 @@ import type {
 import { normalizeLanguage } from '../languages.js'
 import { parseH264Config, parseHexDump, type H264Config } from './h264-sps.js'
 import { bitDepthFromPixFmt, chromaFromPixFmt, isImageSubtitle } from './rules.js'
+import { classifyByCueCount } from './subtitle-kind.js'
 
 /* ------------------------------------------------------------------ *
  * Raw ffprobe shapes (only the fields we read)
@@ -307,6 +308,39 @@ function mapStream(raw: RawStream): MediaStream {
   return other
 }
 
+/**
+ * What each of a file's subtitle tracks is, as far as its cue count can say,
+ * written onto the streams before anybody else sees them.
+ *
+ * Here and not in the analyser, which is the whole of why a classification
+ * lives in the probe at all. The count pass is free — the numbers are in the
+ * JSON that has just been parsed, and `classifyByCueCount` does arithmetic
+ * and nothing else — and every consumer has to agree about what a track is.
+ * A scan, a repair, an Arrivals run and the preview panel all probe, and not
+ * all of them analyse, so classifying in the analyser would leave the
+ * `MediaFile` the library row is holding unclassified on any path that
+ * probed without analysing: the panel would say "not read yet" about a track
+ * whose count it was already holding, and the three subtitle rules would go
+ * on seeing nothing.
+ *
+ * Every subtitle track of the file goes in, because the question is about
+ * the file: the forced test measures each track against the largest, and
+ * handing it a subset would quietly lower the yardstick. The verdict is
+ * assigned either way, `undefined` included, since nothing a fresh probe
+ * produces has an older answer worth keeping.
+ *
+ * The streams are mutated rather than rebuilt because they were made four
+ * lines ago and nobody else has a reference to them yet.
+ */
+function classifyFromCueCounts(streams: readonly MediaStream[]): void {
+  const subtitles = streams.filter((stream): stream is SubtitleStream => stream.kind === 'subtitle')
+  for (const stream of subtitles) {
+    const verdict = classifyByCueCount(stream, subtitles)
+    stream.identity = verdict?.identity
+    stream.identityConfidence = verdict?.identityConfidence
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * Entry point
  * ------------------------------------------------------------------ */
@@ -436,6 +470,9 @@ export async function probeFile(filePath: string, options: ProbeOptions): Promis
   const info = await host.stat(filePath)
   const sizeBytes = toNumber(raw.format?.size) ?? info?.sizeBytes ?? 0
 
+  const streams = await withH264Config(raw.streams.map(mapStream), filePath, options, host)
+  classifyFromCueCounts(streams)
+
   return {
     path: filePath,
     fileName: host.paths.basename(filePath),
@@ -450,7 +487,7 @@ export async function probeFile(filePath: string, options: ProbeOptions): Promis
       container === 'mp4'
         ? await walkBoxes(sizeBytes, (offset, length) => host.readRange(filePath, offset, length))
         : undefined,
-    streams: await withH264Config(raw.streams.map(mapStream), filePath, options, host),
+    streams,
     /*
      * What ffprobe said, plus the three it cannot say.
      *

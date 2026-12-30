@@ -102,12 +102,14 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * `track-default-subtitle` and `track-forced-subtitle` — have never once
  * fired.
  *
- * `identity` is written by one thing only: the pass in the runner that
- * reads a film's subtitle tracks out as text, and it runs when a plan asked
- * for the words. So a track that has never been through a repair is still
- * undecided and still takes the path it took before this release — which is
- * most tracks, most of the time, and worth knowing before reading the rest
- * of this as a description of what the app does to any given file.
+ * `identity` is written in two places and read everywhere. The probe writes
+ * what a cue count can settle, on every file it opens, which is `junk` and
+ * `forced` and nothing else — a count cannot tell a full track from an SDH
+ * one. The runner's subtitle pass writes the rest, from the words, and only
+ * where a plan asked for them. So an ordinary scan already answers for the
+ * short tracks and the empty ones, and the large tracks stay undecided until
+ * a repair has read them: worth knowing before reading the rest of this as a
+ * description of what the app does to any given file.
  *
  * The flag going first reverses what this release's own design asked for,
  * and the reason is what a classification actually is. It is a measurement,
