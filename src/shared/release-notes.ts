@@ -214,8 +214,9 @@ export const RELEASE_NOTES: ReleaseNote[] = [
         body:
           'The metadata screen shows the picture the file carries, which is the only way to answer “is this ' +
           'the wrong picture” without opening the file somewhere else, and a pasted one appears beside it as ' +
-          'what would be written. An arrival’s own pane shows what it carries and what it is about to be ' +
-          'given, side by side. Copy puts it on the clipboard; Paste takes one off it — ⌘V works too — and a pasted ' +
+          'what would be written. An arrival’s own pane shows what it carries, and once there is a converted ' +
+          'copy to read, what that copy will be given, side by side. Copy puts it on the clipboard; Paste ' +
+          'takes one off it — ⌘V works too — and a pasted ' +
           'picture is written exactly like a found one. Anything that is not a JPEG or a PNG, is empty, or ' +
           'is over 8 MiB is refused, and says which.'
       },
@@ -225,8 +226,8 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           'Bulk → Give artwork walks the files you have selected and gives a picture to every one that has ' +
           'none. It reads a folder once for a whole season rather than once per episode, works through them ' +
           'one at a time so the window stays usable on a share, and stops when you ask it to. Every file is ' +
-          'accounted for afterwards: given one, already had one, nothing found, or cannot carry one — and neither of ' +
-          'the last two is a failure or marks the file as one.'
+          'accounted for afterwards: given one, already had one, already waiting on one, nothing found, cannot ' +
+          'carry one, or could not be looked at — and only that last is a failure.'
       },
       {
         title: 'An arrival is converted looking like the rest of its season',
