@@ -75,7 +75,9 @@ export const subtitleTrackNames: CheckModule = {
     'Gives each subtitle track a name saying what it is — English, English (SDH), English (Forced) — and ' +
     'sets the forced and hearing-impaired flags to match, so that a client picking a track has something to ' +
     'go on. It also leaves out the tracks that hold nothing: the handful of stray cues some encoders leave ' +
-    'behind, and a track that turns out to be a second copy of one already in the file. It is switched off ' +
+    'behind, where there is a real subtitle track in the same file to tell them apart from the one or two ' +
+    'signs a film sometimes carries on their own, and a track that turns out to be a second copy of one ' +
+    'already in the file. It is switched off ' +
     'to begin with, and should stay that way until you want it: almost no file carries a track name, so ' +
     'switching this on has an opinion about nearly every file in a library at once — and a name, unlike a ' +
     'language tag or a flag, is not a fixed-width field, so writing one means the whole file is written ' +
@@ -86,9 +88,11 @@ export const subtitleTrackNames: CheckModule = {
     'but not to tell an ordinary track from a hearing-impaired one — those are the same size — so a track ' +
     'that cannot be placed is not given a plain name on the chance that it is ordinary. Its words are read ' +
     'instead, during a repair the file is having anyway, and the name lands on the repair after that: the ' +
-    'full set of names can take two runs. A forced name is only written where the track was measured ' +
-    'against a larger subtitle track in the same file, because the alternative is flagging the only ' +
-    'subtitle track on a short episode as forced, which makes Plex hide it. A track the file has already ' +
+    'full set of names can take two runs. A forced name is only written where the track is far shorter ' +
+    'than the largest subtitle track in the same file, because the alternative is flagging the only ' +
+    'subtitle track on a short episode as forced, which makes Plex hide it. A track is left out for ' +
+    'holding nothing on the same condition and for the same reason: three cues beside two thousand are ' +
+    'stray cues, and three cues that are all the subtitles a file has are its signs. A track the file has already ' +
     'flagged is taken at its word. A track with no language tag of its own is named in whatever language ' +
     'the language rules are about to give it, so that the name and the tag agree — which on a file they ' +
     'have nothing to go on means neither, and the track is left alone.',
@@ -128,6 +132,27 @@ export const subtitleTrackNames: CheckModule = {
         // real signs track and an empty one look alike from here, and only
         // one of them is the file's own statement about itself.
         if (stream.disposition.forced || stream.disposition.hearingImpaired) continue
+        /*
+         * And a flag is not the only thing that tells them apart, which
+         * matters because the flag is the one signal this release exists
+         * because the library does not carry. A film with one or two
+         * foreign-language signs has a legitimate three-cue track and no
+         * flag on it, and dropping that is this app removing somebody's
+         * subtitles from a file it then reports as fixed.
+         *
+         * So a junk verdict is acted on under the same condition as a
+         * forced one, and through the same predicate: there has to be a
+         * subtitle track in the file this one is far shorter than. Three
+         * cues beside two thousand is the stray-cue track this branch was
+         * written for; three cues that are all the subtitles a file has are
+         * the signs of a film, and they stay.
+         *
+         * A `duplicate` needs no such test. It is only ever reached by
+         * matching another track of the same language cue for cue, so the
+         * sibling that justifies dropping it is the definition of the
+         * verdict, and that sibling stays in the file.
+         */
+        if (identity === 'junk' && !farShorterThanTheLargestTrack(stream, subtitles)) continue
         leftOut.push(stream.index)
         changes.push({
           streamIndex: stream.index,

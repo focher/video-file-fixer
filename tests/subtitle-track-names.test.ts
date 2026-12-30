@@ -305,6 +305,42 @@ describe('the tracks it leaves out', () => {
     expect(isDropped(result, 2)).toBe(false)
   })
 
+  it('keeps a junk track that is all the subtitles the file has', () => {
+    /*
+     * The case the flag test above cannot catch, because the flag is the
+     * one signal this release exists because the library does not carry.
+     * A film with one or two foreign-language signs has a legitimate
+     * three-cue track, unflagged and untitled, and dropping it takes
+     * somebody's subtitles out of a file this app then reports as fixed.
+     */
+    const result = analyse([subtitle({ index: 2, cueCount: 3, identity: 'junk', identityConfidence: 'counted' })])
+    expect(isDropped(result, 2)).toBe(false)
+    // Not named either: `junk` is not a kind of subtitle track to announce.
+    expect(nameOf(result, 2)).toBeUndefined()
+  })
+
+  it('keeps a junk track whose only sibling is no bigger than it is', () => {
+    // Two three-cue tracks are not a real track and a stray one; they are
+    // two short tracks, and nothing here can say which to keep.
+    const result = analyse([
+      subtitle({ index: 2, cueCount: 3, identity: 'junk', identityConfidence: 'counted' }),
+      subtitle({ index: 3, cueCount: 5, language: 'fra', identity: 'junk', identityConfidence: 'counted' })
+    ])
+    expect(isDropped(result, 2)).toBe(false)
+    expect(isDropped(result, 3)).toBe(false)
+  })
+
+  it('drops a duplicate even where nothing in the file is larger than it', () => {
+    // The sibling test is for `junk` alone. A duplicate is only ever reached
+    // by matching another track cue for cue, so the two are the same size by
+    // construction and the copy it duplicates stays in the file.
+    const result = analyse([
+      subtitle({ index: 2, cueCount: 2_000, identity: 'full', identityConfidence: 'read' }),
+      subtitle({ index: 3, cueCount: 2_000, identity: 'duplicate', identityConfidence: 'read' })
+    ])
+    expect(isDropped(result, 3)).toBe(true)
+  })
+
   it('drops a duplicate the words confirmed', () => {
     const result = analyse([
       subtitle({ index: 2, cueCount: 2_000, identity: 'full', identityConfidence: 'read' }),
