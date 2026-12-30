@@ -32,3 +32,8 @@ ui-review/
 
 # Brainstorming mockups (superpowers visual companion)
 .superpowers/
+
+# Backups made before mutating a file that has uncommitted work. The
+# practice is deliberate; committing the result is not.
+*.bak
+*.orig
