@@ -4,6 +4,7 @@
 
 import type { RepairModule } from '../framework.js'
 import { isImageSubtitle } from '../../rules.js'
+import { writingFieldsOf } from '../../track-changes.js'
 import type { Finding, TrackPlanChange } from '../../../types.js'
 
 export const mp4SubtitleDefault: RepairModule = {
@@ -45,7 +46,15 @@ export const mp4SubtitleDefault: RepairModule = {
           if (change.kind !== 'subtitle' || change.setDefault !== false) continue
           if (imageSubtitles.has(change.streamIndex)) continue
           // Drop the whole change only if clearing the flag was all it did.
-          if (change.setForced == null && change.setLanguage == null && !change.drop) {
+          //
+          // Asked of the shared enumeration rather than of three fields by
+          // name, because the three were a list that could fall behind the
+          // type and did: a change pairing this cleared flag with
+          // `setHearingImpaired` was spliced out whole, and the instruction
+          // to write the hearing-impaired flag went with it. A change that
+          // asks for anything besides the default flag keeps everything but
+          // the default flag.
+          if (writingFieldsOf(change).length === 1) {
             next.splice(i, 1)
           } else {
             next[i] = { ...change, setDefault: undefined }

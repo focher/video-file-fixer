@@ -13,6 +13,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SUBTITLE_KIND_THRESHOLDS,
   classifyByCueCount,
+  forcedAgainstALargerTrack,
   largestSubtitleCueCount
 } from '@shared/plex/subtitle-kind.js'
 import type { SubtitleStream, SubtitleTrackKind } from '@shared/types.js'
@@ -72,6 +73,21 @@ describe("forced, measured against the file's largest subtitle track", () => {
     const short = track(140, { index: 2 })
     const modest = track(200, { index: 3 })
     expect(kindOf(short, [short, modest])).toBe('forced')
+  })
+
+  it('separates a forced answer the share decided from one the floor did', () => {
+    // The floor answers on one number, with no sibling to check itself
+    // against, and that is the one count-confident answer that can cost a
+    // viewer their only subtitle track. The rules that write a forced name
+    // or flag into a file ask this before they do.
+    const short = track(140, { index: 2 })
+    const modest = track(200, { index: 3 })
+    const full = track(3_000, { index: 3 })
+
+    expect(kindOf(short, [short, modest]), 'the floor still answers').toBe('forced')
+    expect(forcedAgainstALargerTrack(short, [short, modest])).toBe(false)
+    expect(forcedAgainstALargerTrack(short, [short])).toBe(false)
+    expect(forcedAgainstALargerTrack(short, [short, full])).toBe(true)
   })
 
   it('ignores tracks whose count is unknown when taking the largest', () => {

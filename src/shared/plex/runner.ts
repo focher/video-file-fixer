@@ -57,6 +57,7 @@ import {
 } from './command.js'
 import { listenForSpeech } from '../subtitles/audio.js'
 import { classifySubtitleIdentities } from './subtitle-kind.js'
+import { trackChangePhrases } from './track-changes.js'
 import { decodeSubtitleBytes, formatSrt, parseCues, type Cue } from '../subtitles/cues.js'
 import { analyseSync, applySync } from '../subtitles/sync.js'
 import {
@@ -3603,6 +3604,26 @@ export class RepairRunner {
     const said: string[] = []
     subtitles.forEach((stream, index) => {
       const verdict = verdicts[index]
+      /*
+       * An answer already settled from this track's own words is not
+       * replaced by a pass that had none to improve on it.
+       *
+       * Every subtitle track of the file goes through the ladder, including
+       * the ones this pass never extracted, and for those the answer comes
+       * off the container's cue count. That is the right answer when there
+       * was nothing better, and the wrong one when there was: a track read
+       * as `sdh` during one repair would come back `forced`, or nothing at
+       * all, after a second repair that happened to read a different track.
+       * The names this app writes are read back as truth by the next scan,
+       * so a verdict going backwards is worse than one arriving late.
+       *
+       * The test is whether text came back for this track now, not what the
+       * new confidence says: a `read` verdict can be earned on a sibling's
+       * words, and a sibling cannot overrule what this track itself said.
+       */
+      const keepOlder = stream.identityConfidence === 'read' && !texts.has(stream.index)
+      if (keepOlder) return
+
       // Assigned either way, so that a pass which has just looked and cannot
       // say overwrites an older answer rather than leaving it standing.
       stream.identity = verdict?.identity
@@ -3849,13 +3870,11 @@ function describePlan(result: AnalysisResult): string {
   if (result.plan.trackChanges.length > 0) {
     lines.push('', 'Track changes:')
     for (const change of result.plan.trackChanges) {
-      const bits = [
-        change.drop ? 'drop' : undefined,
-        change.setDefault != null ? `default=${change.setDefault}` : undefined,
-        change.setForced != null ? `forced=${change.setForced}` : undefined,
-        change.setLanguage ? `language=${change.setLanguage}` : undefined
-      ].filter(Boolean)
-      lines.push(`  stream ${change.streamIndex} (${change.kind}): ${bits.join(' ')} — ${change.reason}`)
+      // The shared enumeration rather than a fourth copy of it: a log that
+      // lists three of a change's five instructions is how a repair comes to
+      // look as though it did something it was never asked to do.
+      const bits = trackChangePhrases(change)
+      lines.push(`  stream ${change.streamIndex} (${change.kind}): ${bits.join(', ')} — ${change.reason}`)
     }
   }
   if (result.plan.unresolved.length > 0) {

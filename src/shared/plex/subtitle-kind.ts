@@ -248,6 +248,50 @@ function forcedCeiling(largest: number): number {
 }
 
 /**
+ * Whether a `forced` verdict was reached by measuring this track against a
+ * larger one, rather than by the floor alone.
+ *
+ * The forced test is `count < max(FORCED_FLOOR, FORCED_SHARE × largest)`, and
+ * the two halves of that maximum are not equally trustworthy. The share is a
+ * comparison: a track under a seventh of the file's biggest subtitle track is
+ * short *relative to the subtitles this film actually has*, and there is a
+ * sibling standing there to prove it. The floor is not a comparison at all.
+ * It answers on one number, and it is the one path where a count is confident
+ * with nothing to check itself against — so a lone 140-cue track comes out
+ * `forced` whether it is a genuine signs-and-songs track on a feature or the
+ * only full subtitle track on a twenty-minute episode.
+ *
+ * Which matters because of what is done with the answer. Writing `forced` on
+ * what is really the file's only subtitle track makes Plex hide it by
+ * default, and the viewer loses their subtitles with nothing on screen to say
+ * why. That is a file made worse by this app, and it is far worse than a
+ * track left unnamed and unflagged — the state every one of these files is
+ * in today.
+ *
+ * So this is asked wherever a forced verdict is about to be *written into a
+ * file*, and nowhere else. The classification itself is untouched: the panel
+ * still says `forced`, because that is what the measurement says, and
+ * `looksForced` still honours it for the questions that only choose between
+ * tracks already in the file.
+ *
+ * It answers from the container's own counts, which is all a check can see —
+ * the parsed sizes the ladder may have used are not kept anywhere. A file
+ * whose tracks report no counts therefore gets no forced name even where a
+ * read settled it, and that is the intended direction: a name withheld costs
+ * a line in a panel, and a wrong one survives into Plex and is read back as
+ * truth by the next scan.
+ */
+export function forcedAgainstALargerTrack(
+  stream: SubtitleStream,
+  fileSubtitles: readonly SubtitleStream[]
+): boolean {
+  const count = believableCueCount(stream)
+  if (count == null) return false
+  const largest = largestSubtitleCueCount(fileSubtitles) ?? 0
+  return count < SUBTITLE_KIND_THRESHOLDS.FORCED_SHARE * largest
+}
+
+/**
  * Classify one subtitle track from cue counts alone, given the file's subtitle
  * tracks for the comparison the forced test needs.
  *

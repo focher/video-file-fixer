@@ -542,3 +542,54 @@ describe('what comes back, written onto the track it came from', () => {
     expect(identitiesOf(result)).toEqual(['sdh', 'full'])
   })
 })
+
+describe('a second repair that reads a different track', () => {
+  /**
+   * Track 2 is settled from its own words on the first pass; the second
+   * pass reads only track 3, whose parsed cues raise the yardstick the
+   * forced test measures against.
+   */
+  const twoTracks = (): MediaFile =>
+    film(
+      [
+        video(),
+        mainAudio({ index: 1 }),
+        subtitle({ index: 2, language: 'eng', cueCount: 600 }),
+        // No cue count, so the second pass sizes it from what it parses.
+        subtitle({ index: 3, language: 'fre', cueCount: undefined })
+      ],
+      join(dir, 'Example.mkv')
+    )
+
+  it('does not demote an answer already read from the track’s own words', async () => {
+    const file = twoTracks()
+    const first = asking(file, { readSubtitleText: [2] })
+    await passOver(hostWriting(new Map([[2, srt(600, 120)]])).host).run(first)
+    expect(identitiesOf(first), 'the premise: settled from its words').toEqual(['sdh', undefined])
+    expect(confidenceOf(first)).toEqual(['read', undefined])
+
+    // The same film again, reading the other track. 600 cues is under 15% of
+    // the 5,000 this pass parses out of track 3, so the ladder would answer
+    // `forced` for track 2 — from a count, about a track it never opened.
+    const second = { ...first, plan: { ...first.plan, readSubtitleText: [3] } }
+    await passOver(hostWriting(new Map([[3, srt(5_000)]])).host).run(second)
+
+    expect(identitiesOf(second)).toEqual(['sdh', 'full'])
+    expect(confidenceOf(second)).toEqual(['read', 'read'])
+  })
+
+  it('still replaces an answer when it has read that track again', async () => {
+    const file = twoTracks()
+    const first = asking(file, { readSubtitleText: [2] })
+    await passOver(hostWriting(new Map([[2, srt(600, 120)]])).host).run(first)
+    expect(identitiesOf(first)).toEqual(['sdh', undefined])
+
+    // This time the words of track 2 come back without the sound
+    // descriptions, which is new evidence about that track rather than a
+    // guess made in its absence.
+    const second = { ...first, plan: { ...first.plan, readSubtitleText: [2] } }
+    await passOver(hostWriting(new Map([[2, srt(600)]])).host).run(second)
+
+    expect(identitiesOf(second)[0]).toBe('full')
+  })
+})

@@ -18,6 +18,7 @@ import { isBlocked } from './blocked.js'
 // Lives beside the explanations it decides on; re-exported for existing callers.
 export { needsYou } from './blocked.js'
 import { videoStreams } from './tracks.js'
+import { trackChangeCategories } from './track-changes.js'
 
 export type ResultFacet =
   | 'direct-play'
@@ -28,6 +29,7 @@ export type ResultFacet =
   | 'codec-tag'
   | 'audio-default'
   | 'subtitle-flags'
+  | 'subtitle-names'
   | 'track-order'
   | 'languages'
   | 'drop-tracks'
@@ -50,6 +52,7 @@ export const FACET_ORDER: ResultFacet[] = [
   'codec-tag',
   'audio-default',
   'subtitle-flags',
+  'subtitle-names',
   'track-order',
   'languages',
   'drop-tracks',
@@ -95,7 +98,11 @@ export const FACET_INFO: Record<ResultFacet, FacetDescription> = {
   },
   'subtitle-flags': {
     label: 'Subtitle flag change',
-    hint: 'A subtitle track has its default or forced flag changed.'
+    hint: 'A subtitle track has its default, forced or hearing-impaired flag changed.'
+  },
+  'subtitle-names': {
+    label: 'Subtitle track names',
+    hint: 'A subtitle track is being given a name saying what it is. A name is not a fixed-width field, so these files are written again rather than edited where they lie.'
   },
   'track-order': {
     label: 'Reorders tracks',
@@ -156,12 +163,17 @@ export function facetsFor(result: AnalysisResult): Set<ResultFacet> {
   }
 
   for (const change of plan.trackChanges) {
-    if (change.drop) facets.add('drop-tracks')
-    if (change.setLanguage != null) facets.add('languages')
+    // Asked of the shared enumeration rather than field by field, so that a
+    // flag added to a track change cannot be one this chip fails to count:
+    // the hearing-impaired flag was exactly that for a release.
+    const kinds = trackChangeCategories(change)
+    if (kinds.has('dropped')) facets.add('drop-tracks')
+    if (kinds.has('languages')) facets.add('languages')
+    // Still asked of the field: this chip is about the track that plays
+    // unasked, and the other two flags say nothing about that.
     if (change.kind === 'audio' && change.setDefault != null) facets.add('audio-default')
-    if (change.kind === 'subtitle' && (change.setDefault != null || change.setForced != null)) {
-      facets.add('subtitle-flags')
-    }
+    if (change.kind === 'subtitle' && kinds.has('flags')) facets.add('subtitle-flags')
+    if (change.kind === 'subtitle' && kinds.has('names')) facets.add('subtitle-names')
   }
 
   if (plan.firstTracks) facets.add('track-order')

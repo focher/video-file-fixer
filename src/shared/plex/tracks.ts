@@ -101,12 +101,12 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * `track-default-subtitle` and `track-forced-subtitle` — have never once
  * fired.
  *
- * Nothing writes `identity` yet. The classifier in `plex/subtitle-kind.ts`
- * has no caller, so every track reaching these functions today is undecided
- * and every one of them takes the same path it took before this release.
- * That is why adding the middle question changed no behaviour and moved no
- * test, and it is worth knowing before reading the rest of this as a
- * description of what the app currently does.
+ * `identity` is written by one thing only: the pass in the runner that
+ * reads a film's subtitle tracks out as text, and it runs when a plan asked
+ * for the words. So a track that has never been through a repair is still
+ * undecided and still takes the path it took before this release — which is
+ * most tracks, most of the time, and worth knowing before reading the rest
+ * of this as a description of what the app does to any given file.
  *
  * The flag going first reverses what this release's own design asked for,
  * and the reason is what a classification actually is. It is a measurement,
@@ -140,11 +140,28 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * to be a release group's habit as a statement about the cues. Against that,
  * cues counted out of the track itself are the better evidence.
  */
-export function looksForced(stream: SubtitleStream): boolean {
-  if (stream.disposition.forced) return true
-  if (stream.identity != null) return stream.identity === 'forced'
+/**
+ * Which of the three said so, for the rules that have to tell somebody why.
+ *
+ * `looksForced` is this question with the answer thrown away, and it is the
+ * right shape for the callers that only have to choose between tracks. It is
+ * the wrong shape for the two that write into a file: a module explaining a
+ * change it is about to make has to name the evidence it acted on, and a
+ * module deciding whether a measurement is safe to write has to know it was
+ * a measurement. Both used to assume the title, and on a library with no
+ * track titles both said so in an empty pair of quotes.
+ */
+export type ForcedEvidence = 'flag' | 'classification' | 'title'
+
+export function whyForced(stream: SubtitleStream): ForcedEvidence | undefined {
+  if (stream.disposition.forced) return 'flag'
+  if (stream.identity != null) return stream.identity === 'forced' ? 'classification' : undefined
   const title = stream.title ?? ''
-  return FORCED_TITLE_PATTERNS.some((pattern) => pattern.test(title))
+  return FORCED_TITLE_PATTERNS.some((pattern) => pattern.test(title)) ? 'title' : undefined
+}
+
+export function looksForced(stream: SubtitleStream): boolean {
+  return whyForced(stream) != null
 }
 
 export function looksSdh(stream: SubtitleStream): boolean {

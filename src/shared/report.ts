@@ -22,6 +22,7 @@ import { blockedReasons } from './plex/blocked.js'
 import { copyBackWidth } from './plex/copy-back.js'
 import { explainProblem, nameFor, templateFor } from './plex/naming.js'
 import { episodeNumberFrom, tagsOf } from './plex/metadata.js'
+import { trackChangePhrases } from './plex/track-changes.js'
 import { diagnoseMetrics, formatBytes, formatMs, metricsLines, phase, summarizeMetrics } from './metrics.js'
 import { traceReport, traceTotals } from './trace.js'
 import { TVDB_CREDIT_LINE } from './metadata/credit.js'
@@ -326,11 +327,10 @@ export function buildFileReport(context: FileReportContext): string {
   if (result.plan.trackChanges.length > 0) {
     out.push(section('Track changes the repair would write'))
     for (const change of result.plan.trackChanges) {
-      const parts: string[] = []
-      if (change.setLanguage) parts.push(`language -> ${change.setLanguage}`)
-      if (change.setDefault != null) parts.push(`default -> ${change.setDefault}`)
-      if (change.setForced != null) parts.push(`forced -> ${change.setForced}`)
-      if (change.drop) parts.push('dropped')
+      // Every instruction the change carries, from the one enumeration of
+      // them: this list used to be its own and had fallen three fields
+      // behind the type.
+      const parts = trackChangePhrases(change)
       out.push(`  #${change.streamIndex} ${change.kind.padEnd(9)} ${parts.join(', ') || 'no change'}`)
       if (change.reason) out.push(`      ${change.reason}`)
     }

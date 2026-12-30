@@ -23,7 +23,10 @@ export const trackDefaultSubtitle: CheckModule = {
     'viewer understands the dialogue, so only a forced or signs-only track belongs on screen — and only if ' +
     '"Prefer forced subtitles" is on. When they differ, the film is in a foreign language, so a full subtitle ' +
     'track is brought up if "Default subtitles for foreign audio" is on, preferring an ordinary track over a ' +
-    'hearing-impaired one. Image subtitles are never chosen, whatever else is true.',
+    'hearing-impaired one. What makes a track forced or hearing-impaired is asked of three things in order: ' +
+    'the flag the file itself carries, then what the app worked out from the track’s own cues, then the ' +
+    'track’s title. A track whose cues turn out to be a handful of strays, or a second copy of another ' +
+    'track, is never brought up at all. Image subtitles are never chosen, whatever else is true.',
   ifDisabled:
     'Subtitle default flags are left as the file has them, including an image track flagged as default, which ' +
     'costs a full transcode every time the file is played.',

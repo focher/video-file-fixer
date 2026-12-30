@@ -28,6 +28,7 @@ import type { AnalysisResult, AppSettings, MediaFile, RepairPlan, TrackPlanChang
 import { languageName, normalizeLanguage } from '../languages.js'
 import { EDITABLE_TAGS, cleanTags, tagsToWrite, type MetadataEdit } from './metadata.js'
 import { resolvePrimaryLanguage } from './tracks.js'
+import { tallyTrackChanges } from './track-changes.js'
 import { REFUSAL_REASON, inPlaceVerdict } from './inplace.js'
 import { isArtworkEditOnly, isMp4Container, isTagEditOnly } from './mp4-tags.js'
 
@@ -157,14 +158,14 @@ export function analyzeEditOnly(file: MediaFile, settings: AppSettings, edits: M
     file.container === 'mp4' ? 'mp4' : file.container === 'matroska' ? 'mkv' : settings.targetContainer
 
   const parts: string[] = []
-  const removed = trackChanges.filter((change) => change.drop).length
-  const languages = trackChanges.filter((change) => change.setLanguage).length
-  const named = trackChanges.filter((change) => change.setTitle !== undefined).length
-  const flags = trackChanges.filter((change) => change.setDefault != null || change.setForced != null).length
+  // Counted by the shared enumeration of what a change can carry. Counting
+  // the flags here by name is how the hearing-impaired flag came to be
+  // written by a plan whose own summary line said nothing about it.
+  const { dropped: removed, languages, names: named, flags } = tallyTrackChanges(trackChanges)
   if (removed > 0) parts.push(`remove ${removed} track${removed === 1 ? '' : 's'}`)
   if (languages > 0) parts.push(`${languages} language tag${languages === 1 ? '' : 's'}`)
   if (named > 0) parts.push(`${named} track name${named === 1 ? '' : 's'}`)
-  if (flags > 0) parts.push(`${flags} default/forced flag${flags === 1 ? '' : 's'}`)
+  if (flags > 0) parts.push(`${flags} track flag${flags === 1 ? '' : 's'}`)
   const tagCount = Object.keys(metadataTags).length
   if (tagCount > 0) parts.push(`${tagCount} file tag${tagCount === 1 ? '' : 's'}`)
   if (wantsArtwork) parts.push('new artwork')

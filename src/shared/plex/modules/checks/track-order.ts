@@ -51,8 +51,11 @@ export const trackOrder: CheckModule = {
     'the one you set by hand — and then asks whether the track that should play is already at the front. It ' +
     'only asks for a move where the first track would really play as the wrong thing: a different language, a ' +
     'commentary or descriptive-audio track, or image subtitles where a text track in the right language ' +
-    'exists. Two tracks in the same language, neither of them a commentary, are left in the order they are: ' +
-    'moving a track means rewriting the whole file, and that one buys nothing.',
+    'exists. Which subtitle track should be first is asked the same way the default-subtitle rule asks it: ' +
+    'the file’s own flags, then what the app worked out from the cues, then the title — and a track whose ' +
+    'cues are strays or a second copy of another track is not a candidate. Two tracks in the same language, ' +
+    'neither of them a commentary, are left in the order they are: moving a track means rewriting the whole ' +
+    'file, and that one buys nothing.',
   ifDisabled:
     'Track order is left exactly as it is. The default flags are still corrected, so clients that read them ' +
     'play the right track — and the ones that do not keep playing whatever happens to be first.',
