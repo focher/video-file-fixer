@@ -26,14 +26,34 @@
 import type { MediaFile, MediaStream } from '../types.js'
 import { languageName } from '../languages.js'
 
+/**
+ * The picture a repair is adding, standing where an input stream would.
+ *
+ * Staged artwork is an input of its own rather than a track of the film's, so
+ * there is no `MediaStream` behind it and no row on the metadata screen it
+ * answers to. It still belongs here, because ffmpeg counts it among the
+ * output video streams and will name it in a refusal exactly as it names any
+ * other — and a reference nothing can place is the one shape this module must
+ * never read as certainty about some other stream.
+ */
+export interface AddedPoster {
+  kind: 'poster'
+}
+
+/** The only value of `AddedPoster`; a command never carries two posters. */
+export const ADDED_POSTER: AddedPoster = { kind: 'poster' }
+
+/** What an output stream was made of: a track of the input's, or the poster. */
+export type OutputSource = MediaStream | AddedPoster
+
 /** One output stream, as the command builder laid it out. */
 export interface OutputStream {
   /** The ffmpeg stream-specifier letter: v, a, s or t. */
   specifier: 'v' | 'a' | 's' | 't'
   /** Its index among the output streams of that type. */
   ordinal: number
-  /** The input stream it was mapped from. */
-  source: MediaStream
+  /** What it was mapped from: an input stream, or the poster being added. */
+  source: OutputSource
 }
 
 const PREFIX: Record<string, OutputStream['specifier']> = {
@@ -72,7 +92,22 @@ export function describeTrack(stream: MediaStream): string {
 }
 
 /**
- * Rewrite every stream reference in an ffmpeg message to name the track.
+ * How the poster reads in a message.
+ *
+ * No number, because there is nothing for the reader to look up: it is not on
+ * the track list and it was not in the file an hour ago. The one thing they
+ * need from the name is that the stream in question is the picture and not
+ * their film.
+ */
+export const POSTER_LABEL = 'the picture this repair is adding'
+
+/** `describeTrack`, widened to the one output stream that is not a track. */
+export function describeOutput(source: OutputSource): string {
+  return source.kind === 'poster' ? POSTER_LABEL : describeTrack(source)
+}
+
+/**
+ * Rewrite every stream reference in an ffmpeg message to name what it means.
  *
  * Anything it cannot place is left exactly as ffmpeg wrote it: a message with
  * one reference translated and one not is still better than a message with
@@ -85,24 +120,35 @@ export function nameStreamsIn(message: string, outputs: readonly OutputStream[])
     if (!specifier) return whole
     const found = outputs.find((one) => one.specifier === specifier && one.ordinal === Number(index))
     if (!found) return whole
-    return `[${describeTrack(found.source)}${rest}]`
+    return `[${describeOutput(found.source)}${rest}]`
   })
 }
 
 /**
- * The one track an ffmpeg failure blames, when it blames exactly one.
+ * The one output stream an ffmpeg failure blames, when it blames exactly one.
  *
- * Several references to the same track is still one track — ffmpeg repeats
+ * Several references to the same stream is still one stream — ffmpeg repeats
  * itself — and that is the case worth acting on, because it is the case where
  * there is something specific to say about what to do next.
+ *
+ * A reference this module cannot place ends the search rather than being
+ * skipped over, and the difference is not academic. Skipping it let a tail
+ * that named two streams — one of them unplaceable — collapse to the single
+ * one that did resolve, which is the exact shape this function reports as
+ * certainty. The caller then told somebody a healthy audio track was the one
+ * ffmpeg refused and advised them to delete it. Not knowing which stream was
+ * meant has to leave the answer weaker, never stronger, and the only answer
+ * weaker than naming one stream is naming none.
  */
-export function blamedTrack(message: string, outputs: readonly OutputStream[]): MediaStream | undefined {
-  const blamed = new Set<MediaStream>()
+export function blamedTrack(message: string, outputs: readonly OutputStream[]): OutputSource | undefined {
+  const blamed = new Set<OutputSource>()
   for (const match of message.matchAll(REFERENCE)) {
     const specifier = PREFIX[match[1]]
-    if (!specifier) continue
-    const found = outputs.find((one) => one.specifier === specifier && one.ordinal === Number(match[2]))
-    if (found) blamed.add(found.source)
+    const found = specifier
+      ? outputs.find((one) => one.specifier === specifier && one.ordinal === Number(match[2]))
+      : undefined
+    if (!found) return undefined
+    blamed.add(found.source)
   }
   return blamed.size === 1 ? [...blamed][0] : undefined
 }
@@ -115,6 +161,11 @@ export function blamedTrack(message: string, outputs: readonly OutputStream[]): 
  * track muxed on its own fails the same way — so the two ways out are to
  * leave it out of the file or to re-encode it, and both are things the app
  * already does.
+ *
+ * The picture a repair is adding can be the stream refused as readily as any
+ * track, and it is the one case where neither way out applies: there is no
+ * row on the metadata screen to remove and no sense in re-encoding a film
+ * over a JPEG. It gets its own answer below.
  */
 export function adviseOnMuxerRefusal(
   message: string,
@@ -122,14 +173,22 @@ export function adviseOnMuxerRefusal(
   file: MediaFile
 ): string | undefined {
   if (!/Error submitting a packet to the muxer|Error muxing a packet/i.test(message)) return undefined
-  const track = blamedTrack(message, outputs)
-  if (!track) return undefined
+  const blamed = blamedTrack(message, outputs)
+  if (!blamed) return undefined
 
-  const others = file.streams.filter((one) => one.kind === track.kind && one.index !== track.index)
-  const canLoseIt = track.kind === 'subtitle' || others.length > 0
+  if (blamed.kind === 'poster') {
+    return (
+      `${POSTER_LABEL} is the stream the muxer refused, not any of the tracks the file arrived with — its ` +
+      'bytes are what ffmpeg will not take.\n\n' +
+      'Repairing this file without artwork goes through, and a different picture is the other way to keep one.'
+    )
+  }
+
+  const others = file.streams.filter((one) => one.kind === blamed.kind && one.index !== blamed.index)
+  const canLoseIt = blamed.kind === 'subtitle' || others.length > 0
 
   return (
-    `${describeTrack(track)} is the one the muxer refused. Its data is what ffmpeg will not take — the ` +
+    `${describeTrack(blamed)} is the one the muxer refused. Its data is what ffmpeg will not take — the ` +
     'same track copied on its own fails the same way — so nothing about the rest of the file is wrong.\n\n' +
     (canLoseIt
       ? 'Open this file on the metadata screen and remove that track, and the repair goes through without ' +

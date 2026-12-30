@@ -20,7 +20,7 @@ import { UNDEFINED_LANGUAGE, languageForContainer } from '../languages.js'
 import { h264LevelLabel } from './h264-level.js'
 import { HANDLER_NAMES, isCoverArt } from './tracks.js'
 import { isFreeformTag } from './itunes-atoms.js'
-import type { OutputStream } from './ffmpeg-streams.js'
+import { ADDED_POSTER, type OutputStream } from './ffmpeg-streams.js'
 
 /** Per-type output ordinal for a mapped stream. */
 interface MappedStream {
@@ -361,11 +361,21 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     keep(stream)
     coverOrdinals.push(counters.v - 1)
   }
-  // Not in `mapped`: it has no stream of the input's to point back at, and the
-  // `-c:v:N copy` line below is all it needs.
+  // Not in `mapped`: it has no stream of the input's to point back at, and
+  // every `mapped.find(… === 'v')` below means the *real* video track — a
+  // poster that answered one of those searches would collect the encoder
+  // options and the filter graph that are kept away from artwork on purpose.
+  //
+  // It is still handed back in `outputs`, because ffmpeg counts it among the
+  // output video streams and names it in a refusal like any other: a poster
+  // missing from that list is a reference nothing can resolve, and the
+  // adviser reading the stderr tail then has to throw away everything the
+  // tail said rather than name the one stream it could place.
+  let posterOrdinal: number | undefined
   if (poster) {
     args.push('-map', `${posterInput}:0`)
-    coverOrdinals.push(counters.v++)
+    posterOrdinal = counters.v++
+    coverOrdinals.push(posterOrdinal)
   }
 
   // Fonts and other attachments only belong in MKV.
@@ -690,11 +700,19 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     // Only what `ffmpeg-streams` needs: the three fields that turn an
     // `aost#0:2` back into a track, and nothing that would tie that module to
     // this one's internals.
-    outputs: mapped.map((entry) => ({
-      specifier: entry.specifier,
-      ordinal: entry.ordinal,
-      source: entry.source
-    }))
+    outputs: [
+      ...mapped.map((entry) => ({
+        specifier: entry.specifier,
+        ordinal: entry.ordinal,
+        source: entry.source
+      })),
+      // Appended rather than mapped in place, so the poster is last here for
+      // the same reason it is mapped last: nothing that looks for the first
+      // video output must find it.
+      ...(posterOrdinal == null
+        ? []
+        : [{ specifier: 'v' as const, ordinal: posterOrdinal, source: ADDED_POSTER }])
+    ]
   }
 }
 

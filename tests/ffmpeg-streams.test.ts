@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest'
 import {
   adviseOnMuxerRefusal,
   blamedTrack,
+  describeOutput,
   describeTrack,
   nameStreamsIn,
   type OutputStream
@@ -82,7 +83,8 @@ describe('naming the track ffmpeg refused', () => {
 
   it('names the one track blamed, however often it is mentioned', () => {
     const twice = `${REFUSAL}\n[aost#0:2/copy @ 000001e31a512d00] again`
-    expect(blamedTrack(twice, outputs)?.index).toBe(2)
+    // The third audio output, which is input stream 2 — the eac3 track.
+    expect(blamedTrack(twice, outputs)).toBe(outputs[3].source)
   })
 
   it('blames nothing when two different tracks are named', () => {
@@ -126,6 +128,21 @@ describe('what to do about a track the muxer will not take', () => {
   it('says nothing when the refusal names no track it can place', () => {
     expect(adviseOnMuxerRefusal('Error muxing a packet', outputs, file)).toBeUndefined()
   })
+
+  /*
+   * The shape that produced the wrong advice. `vost#0:4` is in no mapping
+   * this app built, so nothing can be said about it — but skipping it left
+   * the audio reference standing alone, and one reference standing alone is
+   * precisely what this module reports as certainty. The user was told a
+   * healthy track was what ffmpeg refused and advised to delete it.
+   */
+  it('says nothing when one of the streams named cannot be placed at all', () => {
+    const message =
+      '[vost#0:4/copy @ 0x1] Error submitting a packet to the muxer\n' +
+      '[aost#0:2/copy @ 0x2] Error muxing a packet'
+    expect(blamedTrack(message, outputs)).toBeUndefined()
+    expect(adviseOnMuxerRefusal(message, outputs, file)).toBeUndefined()
+  })
 })
 
 describe('the mapping the command builder hands back', () => {
@@ -151,7 +168,7 @@ describe('the mapping the command builder hands back', () => {
     // The cover art is a video stream by the container's reckoning, so it
     // takes a video ordinal — which is exactly why `-disposition:v:1` in the
     // command refers to it.
-    const art = built.outputs.find((one) => one.source.index === 4)
+    const art = built.outputs.find((one) => one.source.kind !== 'poster' && one.source.index === 4)
     expect(art?.specifier).toBe('v')
     expect(built.args).toContain(`-disposition:v:${art?.ordinal}`)
 
@@ -161,6 +178,103 @@ describe('the mapping the command builder hands back', () => {
       const ordinals = built.outputs.filter((one) => one.specifier === specifier).map((one) => one.ordinal)
       expect([...ordinals].sort((a, b) => a - b)).toEqual(ordinals.map((_, index) => index))
     }
+  })
+})
+
+/*
+ * The picture a repair adds is an output stream like any other, and ffmpeg
+ * names it in a refusal like any other. Until it had a place in the mapping
+ * the command builder hands back, a reference to it resolved to nothing and
+ * was quietly dropped — which left whatever else the stderr tail mentioned
+ * standing alone as the one stream blamed. The user was then told a healthy
+ * audio track was what the muxer refused, and advised to delete it.
+ *
+ * Built through `buildRepairCommand` rather than from a hand-written mapping,
+ * because the thing under test is the seam: the ordinal the command gives the
+ * poster has to be the ordinal the mapping reports for it.
+ */
+describe('a refusal that names the picture being added', () => {
+  const settings = { ...DEFAULT_SETTINGS, allowHevc: true }
+
+  const film = mp4([
+    video({ index: 0, codec: 'hevc', language: 'eng' }),
+    mainAudio({ index: 1, codec: 'aac', language: 'eng' }),
+    audio({ index: 2, codec: 'aac', language: 'fre' })
+  ])
+
+  const built = (): ReturnType<typeof buildRepairCommand> =>
+    buildRepairCommand({
+      result: analyzeFile(film, settings),
+      settings,
+      outputPath: '/out/x.mp4',
+      artwork: { path: '/tmp/p.jpg' }
+    })
+
+  /** The reference ffmpeg would write for the poster's own output stream. */
+  const posterReference = (command: ReturnType<typeof buildRepairCommand>): string => {
+    const entry = command.outputs.find((one) => one.source.kind === 'poster')
+    expect(entry).toBeDefined()
+    return `[vost#0:${entry!.ordinal}/copy @ 000001e31a512d00]`
+  }
+
+  it('hands the poster back at the ordinal the command itself uses for it', () => {
+    const command = built()
+    const entry = command.outputs.find((one) => one.source.kind === 'poster')
+    expect(entry?.specifier).toBe('v')
+    // `-disposition:v:N attached_pic` is the poster, so N is its ordinal.
+    expect(command.args[command.args.indexOf(`-disposition:v:${entry?.ordinal}`) + 1]).toBe('attached_pic')
+  })
+
+  it('hands the film back as the first video output, not the picture', () => {
+    // Everything that asks for "the video stream" asks for the first one, and
+    // a poster that answered would collect the options meant for the film.
+    const first = built().outputs.find((one) => one.specifier === 'v')
+    expect(first?.source.kind).toBe('video')
+  })
+
+  it('names it as the picture rather than as a track of the film', () => {
+    const command = built()
+    const named = nameStreamsIn(
+      `${posterReference(command)} Error submitting a packet to the muxer`,
+      command.outputs
+    )
+    expect(named).toContain('the picture this repair is adding')
+    expect(named).not.toContain('vost#0:')
+  })
+
+  it('advises dropping the picture, not a track of the film', () => {
+    const command = built()
+    const advice = adviseOnMuxerRefusal(
+      `${posterReference(command)} Error submitting a packet to the muxer: Invalid data found`,
+      command.outputs,
+      film
+    )
+    expect(advice).toContain('the picture this repair is adding')
+    expect(advice).toContain('without artwork')
+    expect(advice).not.toContain('remove that track')
+    expect(advice).not.toContain('track #')
+  })
+
+  it('says nothing when the tail names the picture and a track as well', () => {
+    const command = built()
+    const message =
+      `${posterReference(command)} Error submitting a packet to the muxer\n` +
+      '[aost#0:0/copy @ 000001e320228240] Error muxing a packet'
+    expect(adviseOnMuxerRefusal(message, command.outputs, film)).toBeUndefined()
+  })
+
+  /* The useful case has to survive the fix, or this traded one silence for another. */
+  it('still names the track when the tail blames a track and nothing else', () => {
+    const command = built()
+    const first = command.outputs.find((one) => one.specifier === 'a' && one.ordinal === 0)
+    expect(first?.source.kind).toBe('audio')
+    const advice = adviseOnMuxerRefusal(
+      '[aost#0:0/copy @ 000001e31a512d00] Error submitting a packet to the muxer',
+      command.outputs,
+      film
+    )
+    expect(advice).toContain(describeOutput(first!.source))
+    expect(advice).toContain('remove that track')
   })
 })
 

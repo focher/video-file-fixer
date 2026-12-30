@@ -3094,7 +3094,9 @@ export class RepairRunner {
    * Where the failure is the muxer refusing a packet, there is something
    * specific to say as well: that is the track's own data, not the file
    * around it, and the ways out are to leave the track out or to re-encode
-   * it. Both are things the app can already do.
+   * it. Both are things the app can already do. The stream refused can also
+   * be the picture the repair was adding, which is why the heading below says
+   * stream and not track.
    */
   private nameTheTrack(
     id: string,
@@ -3105,7 +3107,7 @@ export class RepairRunner {
     if (!(error instanceof FfmpegError) || error.message === 'Cancelled') return error
 
     const advice = adviseOnMuxerRefusal(error.stderrTail, outputs, file)
-    if (advice) this.log(id, 'warn', 'One track is what ffmpeg refused', advice)
+    if (advice) this.log(id, 'warn', 'One stream is what ffmpeg refused', advice)
 
     const named = nameStreamsIn(error.message, outputs)
     if (named === error.message) return error
