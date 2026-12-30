@@ -81,7 +81,9 @@ export const subtitleTrackNames: CheckModule = {
     'to begin with, and should stay that way until you want it: almost no file carries a track name, so ' +
     'switching this on has an opinion about nearly every file in a library at once — and a name, unlike a ' +
     'language tag or a flag, is not a fixed-width field, so writing one means the whole file is written ' +
-    'again rather than edited where it lies.',
+    'again rather than edited where it lies. It also costs a read of the film on repairs that would ' +
+    'otherwise have been instant: telling an ordinary subtitle track from a hearing-impaired one needs the ' +
+    'words, so a repair that would have edited four bytes of the header reads the subtitles out first.',
   howItWorks:
     'Works from what the track is for, which the app decides from the cues themselves rather than from a ' +
     'name the file may not have. Cue counts alone are enough to recognise a forced track and an empty one, ' +

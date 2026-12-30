@@ -1475,8 +1475,17 @@ export class RepairRunner {
    *
    * The result is re-probed afterwards, as a remux is, and the original bytes
    * go back if it does not say what it should.
+   *
+   * It takes the signal because of what happens at the end of it: a plan
+   * asking for the subtitles' words gets them here too, and that is a pass
+   * over the film rather than a header edit. See the call below.
    */
-  private async tryInPlace(id: string, options: EnqueueOptions, outputPath: string): Promise<boolean> {
+  private async tryInPlace(
+    id: string,
+    options: EnqueueOptions,
+    outputPath: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
     const { result, settings } = options
     if (this.host.kind === 'remote') {
       this.slowPath(
@@ -1595,6 +1604,35 @@ export class RepairRunner {
      * `putArtworkInPlace` answers everything with a line in the log.
      */
     if (isMp4Container(result.file.extension)) await this.putArtworkInPlace(id, options, result.file.path)
+
+    /*
+     * And the words, where a rule asked for them.
+     *
+     * `readSubtitleText` is `header-safe`, which is right — reading a
+     * track's words writes nothing into the film — but this path used to
+     * return before the subtitle pass ever ran, so a language-tag and
+     * default-flag plan, which is the common shape on this library, never
+     * read a thing. Between that and the `strategy: 'none'` skip, a rule
+     * that asks for the words would almost never have got them.
+     *
+     * It is not free, and saying so is the honest part: an instant header
+     * edit becomes a pass over the film. The user reaches it only by
+     * switching on a rule that ships off, and having switched it on they
+     * want the names — so the rule's own description says what it costs.
+     *
+     * After the verify and before the rename, so the pass reads the file
+     * the patches went into and reads it under the path the classifier will
+     * key its answers on.
+     */
+    if (result.plan.readSubtitleText.length > 0) {
+      const scratch = await chooseScratch(outputPath, settings, this.host)
+      await this.retimeSubtitles(id, result, settings, signal, {
+        workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath),
+        // There is no ffmpeg run on this path for a retimed track to be an
+        // input to, so one would be a file left beside somebody's film.
+        wordsOnly: true
+      })
+    }
 
     // The edit is done and verified; the name is the last thing left. A
     // failure here leaves a correctly repaired file under its old name, which
@@ -2088,7 +2126,14 @@ export class RepairRunner {
     ) {
       return
     }
-    if (await timed('job', 'checking whether the header can be edited in place', () => this.tryInPlace(id, options, outputPath), id)) {
+    if (
+      await timed(
+        'job',
+        'checking whether the header can be edited in place',
+        () => this.tryInPlace(id, options, outputPath, signal),
+        id
+      )
+    ) {
       return
     }
     const checkMs = performance.now() - checkStarted
