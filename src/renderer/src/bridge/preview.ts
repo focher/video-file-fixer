@@ -698,6 +698,19 @@ export function installPreviewBridge(): void {
       get: async (): Promise<EnvironmentInfo> => ENVIRONMENT,
       refresh: async (): Promise<EnvironmentInfo> => ENVIRONMENT
     },
+    /*
+     * The preview has no network, so every test fails — and says so in the
+     * words a real failure uses, rather than pretending to pass. The point
+     * of the preview is the layout of a result, and a result that is always
+     * a tick would hide the half of it worth looking at.
+     */
+    connections: {
+      test: async (id: string): Promise<{ ok: boolean; detail: string; hint?: string }> => ({
+        ok: false,
+        detail: `Nothing is reachable from the preview, so ${id} cannot be tested here.`,
+        hint: 'Run the app to test a connection.'
+      })
+    },
     scan: {
       /**
        * Hand the fabricated library back the way a real scan does.

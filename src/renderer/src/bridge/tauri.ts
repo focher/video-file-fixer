@@ -78,6 +78,7 @@ import type {
 } from '@shared/types.js'
 import { hostKeyTools, tauriHost } from './host.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
+import { testConnection, type ConnectionCheck, type ConnectionId } from '@shared/connections.js'
 import type { Artwork } from '@shared/plex/itunes-atoms.js'
 import { remoteHost, remoteTargetFor } from '@shared/plex/remote-host.js'
 import { checkRemote } from '@shared/plex/remote-check.js'
@@ -1459,6 +1460,33 @@ function buildApi() {
       get: (): Promise<EnvironmentInfo> => environment(false),
       refresh: (): Promise<EnvironmentInfo> => environment(true)
     },
+    /**
+     * Asking one service whether it answers, with the keys as they stand.
+     *
+     * The settings are read back off disk rather than taken from the panel,
+     * which is the same thing every other call here does and is also the
+     * honest question: the panel writes as you type, so what is on disk is
+     * what the next real lookup will use. A test that passed against an
+     * unsaved box would be a test of nothing.
+     *
+     * One request each, out through the same Rust transport every provider
+     * uses — so a test that passes proves the path a lookup will take, proxy
+     * settings and certificate store included, rather than the path a
+     * browser would have taken.
+     */
+    connections: {
+      test: async (id: ConnectionId): Promise<ConnectionCheck> => {
+        try {
+          const settings = await settingsFrom(invoke('settings_get'))
+          return await testConnection(id, settings, fetchThroughRust)
+        } catch (error) {
+          // A diagnostic that throws is the one thing it must never do: the
+          // button exists for the case where something is wrong.
+          return { ok: false, detail: error instanceof Error ? error.message : String(error) }
+        }
+      }
+    },
+
     remote: {
       check: async (): Promise<RemoteCheck> => {
         const settings = await settingsFrom(invoke('settings_get'))

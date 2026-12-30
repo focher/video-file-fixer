@@ -1,6 +1,12 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { AppSettings, ArtworkShape, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
 import { compareNames } from '@shared/natural-order.js'
+import {
+  CONNECTIONS,
+  connectionConfigured,
+  type ConnectionCheck,
+  type ConnectionId
+} from '@shared/connections.js'
 import { languageName } from '@shared/languages.js'
 import LanguagePicker from './LanguagePicker.js'
 import { MODE_LABEL, resolveMode } from '@shared/mode.js'
@@ -989,6 +995,68 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
  * the remedy text that belong to it; a second switch here would be a second
  * writer of one key, and the two would disagree about when it may be turned on.
  */
+/**
+ * The button that asks one service whether it answers, and what it said.
+ *
+ * Every connection gets one, because "the box has something in it" and "the
+ * something works" are different facts and only the first was ever on this
+ * screen. A key revoked last month, an address with a typo in the port, a
+ * container that is not running: all of them read here as a service that is
+ * set up, and all of them turn up later as a file that quietly did not get a
+ * poster, three screens from the field that caused it.
+ *
+ * What it asks is `CONNECTIONS[id].asks`, shown as the tooltip rather than
+ * left for somebody to wonder about — a button next to a paid service's key
+ * ought to say what pressing it will do before it is pressed.
+ *
+ * The answer stays until it is asked again. A result that cleared itself
+ * after a moment would be unreadable for the failures, which are the long
+ * ones and the whole point; and a result left behind by an earlier key is not
+ * a hazard, because the only thing that clears it is pressing the button.
+ *
+ * Disabled rather than hidden while there is nothing to test: a greyed button
+ * beside an empty box says "this is how you will check it", where no button
+ * says nothing at all. The sentence under the fields already explains what is
+ * missing, so the tooltip does not repeat it.
+ */
+function TestConnection({ id, settings }: { id: ConnectionId; settings: AppSettings }): React.JSX.Element {
+  const [checking, setChecking] = useState(false)
+  const [result, setResult] = useState<ConnectionCheck>()
+  const ready = connectionConfigured(id, settings)
+
+  const test = useCallback(async () => {
+    setChecking(true)
+    try {
+      setResult(await window.videofilefixer.connections.test(id))
+    } catch (error) {
+      // The bridge already answers rather than throwing; this is the net
+      // under that, because a diagnostic that fails silently is worse than
+      // no diagnostic at all.
+      setResult({ ok: false, detail: error instanceof Error ? error.message : String(error) })
+    } finally {
+      setChecking(false)
+    }
+  }, [id])
+
+  return (
+    <div className="connection-test" data-connection={id}>
+      <button
+        onClick={() => void test()}
+        disabled={checking || !ready}
+        title={ready ? CONNECTIONS[id].asks : `Fill in what ${CONNECTIONS[id].name} needs first`}
+      >
+        {checking ? 'Testing…' : 'Test'}
+      </button>
+      {result ? (
+        <p className={result.ok ? 'connection-result ok' : 'connection-result bad'} role="status">
+          <strong>{result.ok ? 'Works' : 'Did not work'}</strong> — {result.detail}
+          {result.hint ? <span className="muted"> {result.hint}</span> : null}
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 function ServiceFields(props: {
   name: string
   hint: string
@@ -1001,6 +1069,9 @@ function ServiceFields(props: {
   apiKeySetting: keyof AppSettings
   onUrl: (value: string) => void
   onApiKey: (value: string) => void
+  /** Which connection the Test button asks. */
+  connection: ConnectionId
+  settings: AppSettings
 }): React.JSX.Element {
   const configured = props.url.trim() !== '' && props.apiKey.trim() !== ''
 
@@ -1034,6 +1105,7 @@ function ServiceFields(props: {
           ? props.where
           : `Both the address and the key are needed before ${props.name} can be asked anything. ${props.where}`}
       </p>
+      <TestConnection id={props.connection} settings={props.settings} />
     </>
   )
 }
@@ -1083,6 +1155,8 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         apiKeySetting="radarrApiKey"
         onUrl={(radarrUrl) => set({ radarrUrl })}
         onApiKey={(radarrApiKey) => set({ radarrApiKey })}
+        connection="radarr"
+        settings={settings}
       />
 
       <ServiceFields
@@ -1096,6 +1170,8 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         apiKeySetting="sonarrApiKey"
         onUrl={(sonarrUrl) => set({ sonarrUrl })}
         onApiKey={(sonarrApiKey) => set({ sonarrApiKey })}
+        connection="sonarr"
+        settings={settings}
       />
 
       <ServiceFields
@@ -1109,6 +1185,8 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         apiKeySetting="bazarrApiKey"
         onUrl={(bazarrUrl) => set({ bazarrUrl })}
         onApiKey={(bazarrApiKey) => set({ bazarrApiKey })}
+        connection="bazarr"
+        settings={settings}
       />
 
       <p className="section-hint">
@@ -1148,6 +1226,7 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
         Video File Fixer is not endorsed by or affiliated with TMDB.
       </p>
+      <TestConnection id="tmdb" settings={settings} />
 
       <Field
         label="TheTVDB API key"
@@ -1187,6 +1266,7 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         A key is free to register at <code>thetvdb.com</code> → your account → API, under the revenue the project
         using it earns. Video File Fixer is not endorsed by or affiliated with TheTVDB.
       </p>
+      <TestConnection id="tvdb" settings={settings} />
 
       {/*
         * The attribution, which is a licence term and not decoration.
@@ -1251,6 +1331,7 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
         which is about the lowest-value password there is — and it is still a password. Leave it empty and
         everything else here still works; only downloading needs it.
       </p>
+      <TestConnection id="opensubtitles" settings={settings} />
 
       <h4>Writing subtitles from the audio</h4>
       <p className="section-hint">
@@ -1290,6 +1371,7 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           />
         </Field>
       ) : null}
+      <TestConnection id="transcription" settings={settings} />
 
       <h4>Translating subtitles</h4>
       <p className="section-hint">{engine?.summary}</p>
@@ -1325,6 +1407,7 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           />
         </Field>
       ) : null}
+      <TestConnection id="translation" settings={settings} />
 
       <RemoteHost {...props} />
     </section>

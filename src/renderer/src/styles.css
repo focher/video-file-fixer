@@ -4934,3 +4934,52 @@ body.resizing-columns * {
   opacity: 0.4;
   cursor: default;
 }
+
+/*
+ * The Test button beside a connection, and what the service said back.
+ *
+ * The button sits on its own line under the fields rather than beside them:
+ * two of these rows are an address and a key side by side already, and a
+ * third control on the end made the key box too narrow to read a pasted
+ * token in. The answer then appears beneath it, where there is room for the
+ * long sentence a failure is.
+ *
+ * Colour is not the whole of the verdict — "Works" and "Did not work" are
+ * in the text, in bold, for the same reason the status chips elsewhere are
+ * worded. The tint is confirmation, not information.
+ */
+.settings .connection-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.settings .connection-result {
+  flex: 1 1 320px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.settings .connection-result.ok {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.settings .connection-result.bad {
+  border-color: var(--fail);
+  background: var(--fail-soft);
+}
+
+.settings .connection-result.ok strong {
+  color: var(--ok);
+}
+
+.settings .connection-result.bad strong {
+  color: var(--fail);
+}
