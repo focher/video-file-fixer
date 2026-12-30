@@ -4,15 +4,15 @@
  * This is the one place that knows a database exists. `artwork-source.ts`
  * walks the ladder and knows only `ArtworkProvider`; everything about who is
  * on the other end — the address, the credential, the JSON, the image host —
- * is here. Adding a service is a provider beside `tmdbImages` and one more
- * entry in `artworkProviders`, with nothing to change in the ladder and
- * nothing to change at either call site — **except its id**, which is not a
- * free string. It has to be added to `ArtworkSourceId` and described in
- * `ARTWORK_SOURCES`, both in `artwork-order.ts`, and the compiler will say
- * so. That is not bureaucracy: the ladder asks `isSetUp` whether a rung can
- * be used before spending a lookup on it, and an unregistered id answers
- * "no", so a source added here alone would be listed, switched on, and
- * never once asked.
+ * is here, or in the module this one imports it from. Adding a service is a
+ * provider beside `tmdbImages` and one more entry in `artworkProviders`, with
+ * nothing to change in the ladder and nothing to change at either call site —
+ * **except its id**, which is not a free string. It has to be added to
+ * `ArtworkSourceId` and described in `ARTWORK_SOURCES`, both in
+ * `artwork-order.ts`, and the compiler will say so. That is not bureaucracy:
+ * the ladder asks `isSetUp` whether a rung can be used before spending a
+ * lookup on it, and an unregistered id answers "no", so a source added here
+ * alone would be listed, switched on, and never once asked.
  *
  * Nothing in this file throws. No credential, a key the service rejected, a
  * service that is down, bytes that arrived empty: every one of them is "no
@@ -22,6 +22,7 @@
  */
 
 import { appleImages } from '../metadata/apple-artwork.js'
+import { managerImages } from '../metadata/manager-artwork.js'
 import { imageRequests, parseImages } from '../metadata/tmdb-artwork.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
 import { authHeader, readCredential, tmdbUrl } from '../tmdb.js'
@@ -86,7 +87,20 @@ export function tmdbImages(settings: AppSettings, fetch: Fetch): ArtworkProvider
  * Both halves of the app — the Arrivals conveyor and the Library workbench —
  * build their finder from this, so the set of services is one decision in
  * one place rather than two that can drift.
+ *
+ * Radarr and Sonarr are registered here unconditionally, like the other two.
+ * Being registered is not being asked: a source is asked when the person has
+ * put it in `settings.artworkOrder` and `isSetUp` says it has what it needs,
+ * and neither of those is decided here. Neither of them is in the default
+ * order — see the note on `ARTWORK_SOURCE_ORDER` for why that is the shape
+ * "off unless configured" takes — so this costs somebody who runs neither of
+ * them two objects and not one request.
  */
 export function artworkProviders(settings: AppSettings, fetch: Fetch): readonly ArtworkProvider[] {
-  return [appleImages(fetch), tmdbImages(settings, fetch)]
+  return [
+    appleImages(fetch),
+    managerImages('radarr', settings, fetch),
+    managerImages('sonarr', settings, fetch),
+    tmdbImages(settings, fetch)
+  ]
 }

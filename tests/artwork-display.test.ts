@@ -225,7 +225,12 @@ describe('saying where artwork comes from', () => {
     expect(at, 'expected the artwork list field').toBeGreaterThan(-1)
     const from = settings.indexOf('hint="', at)
     const text = settings.slice(from, settings.indexOf('"\n', from + 6))
-    expect(text).toContain('It all works without a key. A key only adds a place to look.')
+    expect(text).toContain('It all works without a key')
+    // What a key buys is one more rung, never the feature: two of the five
+    // sources need nothing at all. The two library managers want an address
+    // as well as a key, which is why the sentence names both.
+    expect(text).toContain('a library manager’s address and key')
+    expect(text).toContain('one more place to look')
     expect(text).not.toMatch(/needs the key/)
   })
 

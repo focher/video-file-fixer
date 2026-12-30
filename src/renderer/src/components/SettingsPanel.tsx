@@ -22,7 +22,7 @@ import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.j
 import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { savedOrder } from '@shared/metadata/order.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
-import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
+import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER, type ArtworkSourceNeeds } from '@shared/plex/artwork-order.js'
 import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
 import TvdbCredit from './TvdbCredit.js'
 import WhisperBuild from './WhisperBuild.js'
@@ -621,6 +621,36 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
   )
 }
 
+/**
+ * What a row that is switched on but unfinished tells somebody to do.
+ *
+ * From what the source says it needs, never from its id. The version of this
+ * that compared against `'tmdb'` sent every other provider to Services, which
+ * was right for the two library managers and sent TheTVDB to a screen with
+ * nothing on it for TheTVDB.
+ *
+ * One function for both lists, because three ids are in both: `tmdb`,
+ * `radarr` and `sonarr` each name a file and offer a picture, and a service
+ * told to go to Services in one list and to the field above in the other
+ * would be two answers about one thing. `ArtworkSourceNeeds` is the same
+ * three words as `MetadataProvider.needs` so that this can be one function.
+ *
+ * "Paste a key in the field above" is true of both services that need a key:
+ * the database's field and TheTVDB's are both on this screen, above the two
+ * lists. "It needs nothing set up" is reached only by the folder scan and
+ * Apple, the two sources with no credential at all.
+ *
+ * Exported so that `tests/dom/source-order-list.test.tsx` can build the rows
+ * this screen builds and read the sentence off a rendered row, rather than
+ * matching the shape of this function in the source — which is the mistake
+ * that folder exists to stop.
+ */
+export function whereToSetUp(needs: ArtworkSourceNeeds): string {
+  if (needs === 'url-and-api-key') return 'Add its address and key under Services.'
+  if (needs === 'api-key') return 'Paste a key in the field above.'
+  return 'It needs nothing set up.'
+}
+
 function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
@@ -636,14 +666,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       name: provider.name,
       hint: provider.summary,
       setUp: isSetUp(provider.id, settings),
-      // From what the provider says it needs, never from its id. The version
-      // of this that compared against `'tmdb'` sent every other provider to
-      // Services, which was right for the two library managers and sent
-      // TheTVDB to a screen with nothing on it for TheTVDB.
-      setUpAt:
-        provider.needs === 'url-and-api-key'
-          ? 'Add its address and key under Services.'
-          : 'Paste a key in the field above.'
+      setUpAt: whereToSetUp(provider.needs)
     }
   }
   const artworkRows: Record<string, SourceRow> = {}
@@ -652,10 +675,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       name: ARTWORK_SOURCES[id].name,
       hint: ARTWORK_SOURCES[id].hint,
       setUp: isSetUp(id, settings),
-      setUpAt:
-        ARTWORK_SOURCES[id].needs === 'tmdb-credential'
-          ? 'Paste a key in the field above.'
-          : 'It needs nothing set up.'
+      setUpAt: whereToSetUp(ARTWORK_SOURCES[id].needs)
     }
   }
 
@@ -792,7 +812,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="Where artwork comes from"
-        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the catalogues can answer for a file with nothing beside it to copy. It all works without a key. A key only adds a place to look."
+        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the catalogues can answer for a file with nothing beside it to copy; Radarr and Sonarr answer for what is already in your library. It all works without a key: what a key — or a library manager’s address and key — adds is one more place to look."
       >
         <SourceOrderList
           value={settings.artworkOrder}

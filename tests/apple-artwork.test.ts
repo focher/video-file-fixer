@@ -172,12 +172,17 @@ function service(replies: { configuration?: HttpReply; search?: HttpReply; detai
  * ------------------------------------------------------------------ */
 
 describe('the register of services', () => {
-  it('asks tv.apple.com before themoviedb.org', () => {
+  it('holds tv.apple.com, and holds it ahead of themoviedb.org', () => {
     const providers = artworkProviders(
       { ...DEFAULT_SETTINGS, artwork: true },
       async () => ({ status: 200, text: '{}' })
     )
-    expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'themoviedb.org'])
+    const names = providers.map((one) => one.name)
+    expect(names).toContain('tv.apple.com')
+    // The register is not the order anything is asked in — that is
+    // `settings.artworkOrder` — but Apple sitting ahead of the database here
+    // is the shipped ladder written down twice, so it is held to.
+    expect(names.indexOf('tv.apple.com')).toBeLessThan(names.indexOf('themoviedb.org'))
   })
 })
 

@@ -783,6 +783,53 @@ describe('giving a whole selection its artwork', () => {
   }, 240_000)
 
   /*
+   * The run reaches a library manager, and only when the order says to.
+   *
+   * The bulk path builds its own finder (`libraryArtwork`) from the same
+   * register, so a source that works through `artworkFinder` in a unit test
+   * can still be unreachable from the button somebody actually presses.
+   * Both halves here, over the same file: with Radarr in the order it is
+   * asked and the row says where the picture came from; with the shipped
+   * order it is never reached, however completely it is configured — which
+   * is the state every machine that already has settings is in.
+   */
+  it('reaches Radarr from a run when the order holds it, and never otherwise', async () => {
+    const RADARR = 'http://nas:7878'
+    const MOVIE = JSON.stringify({
+      id: 15,
+      tmdbId: 530915,
+      images: [{ coverType: 'poster', url: '/MediaCover/15/poster.jpg' }]
+    })
+    const arr = (patch: Partial<AppSettings>): AppSettings =>
+      settings({ radarrUrl: RADARR, radarrApiKey: 'r-key', ...patch })
+    const net = (asked: string[]) => async (request: HttpRequest): Promise<HttpReply> => {
+      asked.push(request.url)
+      if (request.url.startsWith(`${RADARR}/api/v3/movie`)) return { status: 200, text: `[${MOVIE}]` }
+      if (request.url.startsWith(`${RADARR}/MediaCover/`)) return { status: 200, bytes: JPEG }
+      return { status: 404, text: '{}' }
+    }
+
+    const ticked: string[] = []
+    const withRadarr = await artworkForSelection(
+      { host: localHost(), settings: arr({ artworkOrder: ['neighbours', 'radarr'] }), fetch: net(ticked), store: posterStore() },
+      [await lone('A (2001)')],
+      { identify: identifier(() => NINETEEN_SEVENTEEN).identify }
+    )
+    expect(withRadarr.rows.map((row) => row.outcome)).toEqual(['given'])
+    expect(withRadarr.rows.map((row) => row.from)).toEqual(['Radarr'])
+    expect(ticked).toEqual([`${RADARR}/api/v3/movie?tmdbId=530915`, `${RADARR}/MediaCover/15/poster.jpg`])
+
+    const untouched: string[] = []
+    const shipped = await artworkForSelection(
+      { host: localHost(), settings: arr({}), fetch: net(untouched), store: posterStore() },
+      [await lone('B (2002)')],
+      { identify: identifier(() => NINETEEN_SEVENTEEN).identify }
+    )
+    expect(shipped.rows.map((row) => row.outcome)).toEqual(['nothing-found'])
+    expect(untouched.join(' '), 'a source nobody ticked was asked anyway').not.toContain(RADARR)
+  })
+
+  /*
    * And the other way the two phases cost something: the lookup fired
    * whenever phase one came up empty, with nothing asking whether the order
    * still held a rung that could spend the answer. Somebody who unticks

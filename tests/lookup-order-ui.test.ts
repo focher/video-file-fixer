@@ -5,7 +5,7 @@ import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { credentialFor, isSetUp } from '@shared/metadata/credentials.js'
 import { METADATA_PROVIDERS, metadataProviderById, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { TVDB_CREDIT_LINE, creditsTvdb } from '@shared/metadata/credit.js'
-import { howToSetUpNaming, nothingCanLookUp } from '@shared/metadata/service.js'
+import { askable, howToSetUpNaming, nothingCanLookUp } from '@shared/metadata/service.js'
 import { ARTWORK_SOURCES } from '@shared/plex/artwork-order.js'
 
 const read = (name: string): string =>
@@ -33,6 +33,51 @@ describe('whether a source is set up', () => {
     expect(isSetUp('tmdb', { ...DEFAULT_SETTINGS, tmdbCredential: '' })).toBe(false)
     expect(isSetUp('tmdb', { ...DEFAULT_SETTINGS, tmdbCredential: '  ' })).toBe(false)
     expect(isSetUp('tmdb', { ...DEFAULT_SETTINGS, tmdbCredential: 'abc' })).toBe(true)
+  })
+
+  /*
+   * One function over two namespaces that now collide.
+   *
+   * `radarr` and `sonarr` are in `ARTWORK_SOURCES` as of 0.8.13 as well as
+   * in the provider registry, and `isSetUp` takes a bare string, so it
+   * cannot be told which list the caller means. The two callers that ask
+   * about them as *naming* services are `askable` (`service.ts`), which
+   * decides what a lookup is allowed to ask, and the naming rows in
+   * `SettingsPanel`. Neither answer may move because an artwork source of
+   * the same id came into existence — and the arm that would have moved
+   * them is the one that reads `tmdbCredential`, so both halves below hold
+   * the TMDB key at the value that would make the wrong arm wrong.
+   */
+  const ARR_NAMING = { namingOrder: ['radarr', 'sonarr', 'tmdb'] }
+
+  it('answers about a library manager out of what it needs, not out of the TMDB key', () => {
+    const keyOnly = { ...DEFAULT_SETTINGS, ...ARR_NAMING, tmdbCredential: 'a-tmdb-key' }
+    expect(keyOnly.radarrUrl, 'the premise: nothing to reach Radarr with').toBe('')
+    expect(isSetUp('radarr', keyOnly)).toBe(false)
+    expect(isSetUp('sonarr', keyOnly)).toBe(false)
+    expect(askable(keyOnly), 'a TMDB key is not a Radarr address').toEqual(['tmdb'])
+
+    const arrOnly = {
+      ...DEFAULT_SETTINGS,
+      ...ARR_NAMING,
+      tmdbCredential: '',
+      radarrUrl: 'http://nas:7878',
+      radarrApiKey: 'r-key',
+      sonarrUrl: 'http://nas:8989',
+      sonarrApiKey: 's-key'
+    }
+    expect(isSetUp('radarr', arrOnly)).toBe(true)
+    expect(isSetUp('sonarr', arrOnly)).toBe(true)
+    expect(askable(arrOnly), 'no TMDB key is not a reason to drop Radarr').toEqual(['radarr', 'sonarr'])
+  })
+
+  it('says an artwork source with an address and no key is not offered', () => {
+    const half = { ...DEFAULT_SETTINGS, radarrUrl: 'http://nas:7878', radarrApiKey: '', tmdbCredential: 'a-tmdb-key' }
+    expect(isSetUp('radarr', half)).toBe(false)
+    expect(isSetUp('sonarr', { ...half, sonarrUrl: 'http://nas:8989', sonarrApiKey: '' })).toBe(false)
+    // And what the row then tells them to do, which is not "paste a key".
+    expect(ARTWORK_SOURCES.radarr.needs).toBe('url-and-api-key')
+    expect(ARTWORK_SOURCES.sonarr.needs).toBe('url-and-api-key')
   })
 })
 
@@ -174,10 +219,10 @@ describe('the TheTVDB fields', () => {
     // The ternary this replaced read `provider.id === 'tmdb'`, so every
     // provider that was not themoviedb.org was sent to Services — right for
     // the two library managers, and for TheTVDB a screen with nothing on it.
-    expect(metadataSection).toContain(
-      "setUpAt: provider.needs === 'url-and-api-key' ? 'Add its address and key under Services.' : 'Paste a key in the field above.'"
-    )
+    expect(metadataSection).toContain('setUpAt: whereToSetUp(provider.needs)')
     expect(metadataSection).not.toContain("provider.id === 'tmdb'")
+    expect(panel).toContain("if (needs === 'url-and-api-key') return 'Add its address and key under Services.'")
+    expect(panel).toContain("if (needs === 'api-key') return 'Paste a key in the field above.'")
     // Which branch each provider lands in, since the string alone proves
     // nothing about where anybody is actually sent.
     const needs = (id: string): string | undefined =>
@@ -239,7 +284,14 @@ describe('the ordered list control', () => {
   })
 
   it('derives where to set a source up from what it needs, not one string', () => {
-    expect(panel).toContain("ARTWORK_SOURCES[id].needs === 'tmdb-credential'")
+    expect(panel).toContain('setUpAt: whereToSetUp(ARTWORK_SOURCES[id].needs)')
+    // The same function both lists use, so a service in both is never told
+    // two different things. `radarr` and `sonarr` are in both.
+    expect(panel).toContain('setUpAt: whereToSetUp(provider.needs)')
+    expect(ARTWORK_SOURCES.radarr.needs).toBe('url-and-api-key')
+    expect(ARTWORK_SOURCES.sonarr.needs).toBe('url-and-api-key')
+    expect(ARTWORK_SOURCES.tmdb.needs).toBe('api-key')
+    expect(ARTWORK_SOURCES.neighbours.needs).toBe('nothing')
   })
 })
 

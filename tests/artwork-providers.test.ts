@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { metadataProviderById } from '@shared/metadata/providers/index.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
 import { artworkProviders, tmdbImages } from '@shared/plex/artwork-providers.js'
@@ -65,13 +66,14 @@ const POSTERS = JSON.stringify({
 })
 
 describe('the register of services', () => {
-  it('holds Apple then themoviedb.org, and nothing has been added behind anyone’s back', () => {
+  it('holds Apple, the two library managers and themoviedb.org, and nothing has been added behind anyone’s back', () => {
     // The register is the set of services, not the order they are asked in:
     // that is `settings.artworkOrder`. `tests/apple-artwork.test.ts` holds
-    // Apple itself; this is the register.
+    // Apple itself and `tests/manager-artwork.test.ts` holds the two
+    // managers; this is the register.
     const providers = artworkProviders(settingsWith(KEY), async () => ({ status: 200, text: '{}' }))
-    expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'themoviedb.org'])
-    expect(providers.map((one) => one.id)).toEqual(['apple', 'tmdb'])
+    expect(providers.map((one) => one.name)).toEqual(['tv.apple.com', 'Radarr', 'Sonarr', 'themoviedb.org'])
+    expect(providers.map((one) => one.id)).toEqual(['apple', 'radarr', 'sonarr', 'tmdb'])
   })
 })
 
@@ -81,10 +83,53 @@ describe('the registry of sources', () => {
     for (const one of providers) expect(Object.keys(ARTWORK_SOURCES)).toContain(one.id)
   })
 
-  it('lists every source in the registry order, and that is the default order', () => {
+  it('lists every source once, in an order the shipped default follows', () => {
     expect([...ARTWORK_SOURCE_ORDER].sort()).toEqual(Object.keys(ARTWORK_SOURCES).sort())
     expect(new Set(ARTWORK_SOURCE_ORDER).size).toBe(ARTWORK_SOURCE_ORDER.length)
-    expect(DEFAULT_SETTINGS.artworkOrder).toEqual([...ARTWORK_SOURCE_ORDER])
+    // Every shipped default is a source, and they are in registry order.
+    const shipped = DEFAULT_SETTINGS.artworkOrder
+    expect(ARTWORK_SOURCE_ORDER.filter((id) => shipped.includes(id))).toEqual(shipped)
+  })
+
+  /*
+   * "Off unless configured", which is the whole of what the two library
+   * managers ship as.
+   *
+   * The registry and the default list are different decisions with different
+   * reach. A machine that already has settings has the shipped default stored
+   * verbatim, so adding an id to `defaults.ts` would reach only a fresh
+   * install; adding it to `ARTWORK_SOURCE_ORDER` reaches everybody, and all it
+   * does is put the source under "Not asked" with its hint, and decide where
+   * it lands the moment somebody ticks it. So: registry yes, default no, and
+   * neither a new machine nor an old one ever asks Radarr or Sonarr for a
+   * picture until the person says to.
+   */
+  it('ships Radarr and Sonarr in the registry and in nobody’s order', () => {
+    expect([...ARTWORK_SOURCE_ORDER]).toContain('radarr')
+    expect([...ARTWORK_SOURCE_ORDER]).toContain('sonarr')
+    expect(DEFAULT_SETTINGS.artworkOrder).not.toContain('radarr')
+    expect(DEFAULT_SETTINGS.artworkOrder).not.toContain('sonarr')
+    expect(DEFAULT_SETTINGS.artworkOrder).toEqual(['neighbours', 'apple', 'tmdb'])
+  })
+
+  /*
+   * The premise `isSetUp` rests on, pinned rather than asserted in a comment.
+   *
+   * `isSetUp` answers for an id out of the *provider* registry when one
+   * answers to it, and only falls through to `ARTWORK_SOURCES` otherwise —
+   * where there is no credential to read, so anything but `'nothing'` would
+   * read as never set up. That is safe exactly as long as every artwork
+   * source needing a credential is also a naming provider, and as long as the
+   * two registries agree about what it needs.
+   */
+  it('agrees with the naming registry about what a shared id needs', () => {
+    for (const [id, source] of Object.entries(ARTWORK_SOURCES)) {
+      const provider = metadataProviderById(id)
+      if (source.needs !== 'nothing') {
+        expect(provider, `${id} needs a credential and nothing names files under it`).toBeDefined()
+      }
+      if (provider) expect(source.needs, `${id} needs two different things`).toBe(provider.needs)
+    }
   })
 })
 
@@ -204,8 +249,8 @@ describe('themoviedb.org as a provider', () => {
     // Two call sites build their own finder; neither may ask differently.
     const first = transport(() => ({ status: 200, text: POSTERS }))
     const second = transport(() => ({ status: 200, text: POSTERS }))
-    const a = artworkProviders(settingsWith(KEY), first.fetch)[1]
-    const b = artworkProviders(settingsWith(KEY), second.fetch)[1]
+    const a = artworkProviders(settingsWith(KEY), first.fetch).find((one) => one.id === 'tmdb')
+    const b = artworkProviders(settingsWith(KEY), second.fetch).find((one) => one.id === 'tmdb')
     expect(await a?.ask(film, 'poster')).toEqual(await b?.ask(film, 'poster'))
     expect(first.seen).toEqual(second.seen)
     expect(first.seen).toHaveLength(1)

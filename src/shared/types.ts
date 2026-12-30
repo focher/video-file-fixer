@@ -958,14 +958,14 @@ export interface AppSettings {
    * On by default, because a file with no picture is a grey tile in Plex and
    * the rest of the folder usually has one. When it is off the feature does
    * nothing: no folder is scanned for a neighbour to copy from, and nothing is
-   * fetched from TMDB. A file that already carries artwork is not touched
-   * either way.
+   * fetched from any service. A file that already carries artwork is not
+   * touched either way.
    */
   artwork: boolean
 
   /**
-   * Which shape of picture to fetch from TMDB: a poster (2:3) or a wide
-   * backdrop (16:9).
+   * Which shape of picture to fetch: a poster (2:3) or a wide backdrop
+   * (16:9).
    *
    * Applies to fetching only. Artwork copied from a neighbouring file keeps
    * whatever shape that neighbour has — matching what is already there is the

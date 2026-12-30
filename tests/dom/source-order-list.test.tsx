@@ -18,6 +18,11 @@ import type { Mock } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SourceOrderList, { type SourceRow } from '../../src/renderer/src/components/SourceOrderList.js'
+import { whereToSetUp } from '../../src/renderer/src/components/SettingsPanel.js'
+import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { isSetUp } from '@shared/metadata/credentials.js'
+import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER } from '@shared/plex/artwork-order.js'
+import type { AppSettings } from '@shared/types.js'
 
 // Each project's suite gets a fresh document; the control is controlled, so a
 // leftover render would answer the next test's queries with the last one's rows.
@@ -156,5 +161,72 @@ describe('the source order list', () => {
     // Radarr is just as unconfigured, and nobody asked it for anything.
     expect(screen.queryByText(/Add its address above/)).toBeNull()
     expect(screen.getAllByText(/not set up/)).toHaveLength(1)
+  })
+})
+
+/*
+ * The artwork rows the Settings screen actually builds.
+ *
+ * Everything above drives the control with fakes, which is right for the
+ * control. This drives it with the real registry, the real `isSetUp` and the
+ * real remedy sentence, because the claim is about what a person reads when
+ * a source is half set up — and a source needing an *address* as well as a
+ * key is new, so the sentence that used to be right for every unfinished
+ * artwork row ("Paste a key in the field above") is now wrong for two of
+ * them.
+ */
+describe('the artwork list as Settings builds it', () => {
+  const rows = (settings: AppSettings): Record<string, SourceRow> =>
+    Object.fromEntries(
+      ARTWORK_SOURCE_ORDER.map((id) => [
+        id,
+        {
+          name: ARTWORK_SOURCES[id].name,
+          hint: ARTWORK_SOURCES[id].hint,
+          setUp: isSetUp(id, settings),
+          setUpAt: whereToSetUp(ARTWORK_SOURCES[id].needs)
+        }
+      ])
+    )
+
+  const half: AppSettings = {
+    ...DEFAULT_SETTINGS,
+    radarrUrl: 'http://nas:7878',
+    radarrApiKey: '',
+    tmdbCredential: 'a-tmdb-key'
+  }
+
+  it('tells somebody with an address and no key what is still missing', () => {
+    render(
+      <SourceOrderList
+        value={['neighbours', 'radarr']}
+        registry={ARTWORK_SOURCE_ORDER}
+        rows={rows(half)}
+        onChange={vi.fn()}
+      />
+    )
+    // A TMDB key set and Radarr's own key not: the artwork row must answer
+    // out of what Radarr needs, not out of the key that is there.
+    expect(screen.getByText('Switched on, but not set up. Add its address and key under Services.')).not.toBeNull()
+    expect(screen.queryByText(/Paste a key in the field above/)).toBeNull()
+  })
+
+  it('says what a source needs before anybody ticks it, under Not asked', () => {
+    render(
+      <SourceOrderList
+        value={['neighbours']}
+        registry={ARTWORK_SOURCE_ORDER}
+        rows={rows(DEFAULT_SETTINGS)}
+        onChange={vi.fn()}
+      />
+    )
+    // The notice belongs to the tick, so an unticked Radarr shows none of it
+    // and its hint is the only copy there is to read.
+    expect(names(notAsked())).toEqual(['Apple TV', 'Radarr', 'Sonarr', 'themoviedb.org'])
+    expect(screen.queryByText(/Switched on, but not set up/)).toBeNull()
+    for (const id of ['radarr', 'sonarr'] as const) {
+      expect(screen.getByText(ARTWORK_SOURCES[id].hint)).not.toBeNull()
+      expect(ARTWORK_SOURCES[id].hint).toContain('address and key')
+    }
   })
 })
