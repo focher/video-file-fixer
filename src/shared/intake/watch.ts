@@ -201,3 +201,31 @@ export function readiness(
       : 'It has stopped changing.'
   }
 }
+
+/**
+ * How long to leave the watch folders alone before looking again.
+ *
+ * A round walks every watch folder from the top, and on a network share that
+ * walk is the expensive part: measured at 2 to 7 seconds on a seedbox share,
+ * and 23 seconds at its worst. Fired on a fixed thirty-second timer, that is
+ * a share being read for a fifth of all time, for as long as the app is
+ * open, competing with the app's own repairs for the same link.
+ *
+ * So the gap is the greater of what was asked for and four times what the
+ * last round actually cost. A folder that answers quickly keeps exactly the
+ * cadence it was set; one that takes twenty seconds is left alone for eighty
+ * rather than asked again in ten. Nobody choosing "every 30 seconds" meant
+ * "re-walk the NAS continuously", and this is the difference.
+ *
+ * Capped, because a round made slow by something other than the walk — a
+ * service that is down and timing out — must not push the next one past the
+ * point of being a watch at all.
+ */
+export const LONGEST_INTAKE_GAP_MS = 10 * 60 * 1000
+
+export function nextRoundDelayMs(configuredMs: number, lastRoundMs: number): number {
+  const asked = Math.max(0, configuredMs)
+  const earned = Number.isFinite(lastRoundMs) && lastRoundMs > 0 ? lastRoundMs * 4 : 0
+  return Math.min(Math.max(asked, earned), Math.max(asked, LONGEST_INTAKE_GAP_MS))
+}
+

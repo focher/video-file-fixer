@@ -32,6 +32,27 @@ export function isTemporaryName(path: string): boolean {
   return TEMPORARY_NAME.test(baseName(path))
 }
 
+/** The prefix alone, for taking back off a name that already carries one. */
+const TEMPORARY_PREFIX = /^\.videofilefixer-(?:[0-9a-f]{12}|\d+)-/
+
+/**
+ * A name with one of our prefixes taken off, or the name as it stands.
+ *
+ * For the step that needs a second temporary beside a file that is already
+ * one: qt-faststart reads the repair's own scratch file and writes beside
+ * it. Prefixing the prefixed name gave
+ *
+ *   .videofilefixer-2a32…-.videofilefixer-2a32…-1yv8e3q-Film (2026).m4v
+ *
+ * which worked, and cost about thirty characters of a Windows path that
+ * stops at 260 — on names that are already scene releases. Stripping first
+ * and marking the result keeps it to one prefix, which is also the only
+ * shape the sweeper above recognises.
+ */
+export function withoutTemporaryPrefix(name: string): string {
+  return name.replace(TEMPORARY_PREFIX, '')
+}
+
 /**
  * Whether a temporary file can go: it is not being written by a repair this
  * app is running, and has not changed for long enough that nothing else is

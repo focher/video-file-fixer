@@ -72,6 +72,7 @@ import {
   promoteOutput,
   redirectOutput,
   resolveOutput,
+  hex12,
   scratchPathFor,
   temporaryPathFor,
   uniquePath,
@@ -2408,6 +2409,8 @@ export class RepairRunner {
 
     // Likewise an input: the converted Dolby Vision stream is a file on disk
     // by the time ffmpeg is asked to mux anything.
+    /** Set when the repair fails, so the conversion survives for a retry. */
+    let keepConverted = false
     const convertedVideo = await timed(
       'job',
       'converting Dolby Vision if needed',
@@ -2847,6 +2850,10 @@ export class RepairRunner {
         })
       }
     } catch (error) {
+      // Worth keeping only for a retry, so not for a cancel: somebody who
+      // stopped the repair did not ask to leave a film's worth of scratch
+      // behind.
+      keepConverted = !signal.aborted
       // A promotion that stopped half way and could not be undone has left the
       // repaired file in its temporary as the only copy beside the library —
       // tidying that away is how a failed move used to become a lost file.
@@ -2909,11 +2916,21 @@ export class RepairRunner {
       // repair for as long as the app is open.
       this.writingTo.delete(id)
       this.refused.delete(id)
-      // The converted Dolby Vision stream is the size of the film's video and
-      // is of no use once the mux has read it. It goes whether the repair
-      // worked, failed or was cancelled — a scratch file this large left
-      // behind after a cancel is its own kind of bug.
-      if (convertedVideo) {
+      /*
+       * The converted Dolby Vision stream is the size of the film's video,
+       * and of no use once the mux has read it — so on success and on cancel
+       * it goes, because a scratch file that large left behind is its own
+       * kind of bug.
+       *
+       * A failure is the one case where it is worth more than the space it
+       * takes. It cost one pass over the whole film to make and the next
+       * attempt at the same file would make exactly the same bytes; keeping
+       * it turns a twenty-two minute retry into a mux. It is named from the
+       * film, so only that film's next attempt finds it, and a sweep clears
+       * it ten minutes after nothing is writing it if there is no next
+       * attempt.
+       */
+      if (convertedVideo && !keepConverted) {
         await this.host.remove(convertedVideo.path).catch(() => {})
       }
     }
@@ -3528,11 +3545,52 @@ export class RepairRunner {
     // is the size of a film's video track, and ffmpeg goes on reading it long
     // after the last byte is written — long enough, over a slow link, for
     // another job's sweep to think it abandoned, which is why it is claimed.
+    /*
+     * Named from what went into it, not from the clock.
+     *
+     * A timestamp made every attempt a new file, so a repair that failed
+     * after the conversion threw the conversion away and the retry paid for
+     * it again — twenty-two minutes and 38 GB, in the run this was written
+     * from. The name is now the source path, its size, its modification time
+     * and the stream being converted, so the same film gives the same name
+     * and a different or edited film gives a different one. Twelve hex
+     * digits, because that is the shape a sweep recognises as ours.
+     */
+    const stamp = await this.host.stat(result.file.path).catch(() => undefined)
+    const identity = [
+      result.file.path,
+      stamp?.sizeBytes ?? result.file.sizeBytes,
+      stamp?.modifiedMs ?? '',
+      spec.sourceStreamIndex
+    ].join('\u0000')
     const converted = paths.join(
       scratchDirectory ?? paths.dirname(result.file.path),
-      `.videofilefixer-${Date.now()}-dovi.hevc`
+      `.videofilefixer-${hex12(identity)}-dovi.hevc`
     )
     this.claim(jobId, converted)
+
+    /*
+     * One already there, from an attempt that got this far and then failed.
+     *
+     * Only a non-empty one counts, for the same reason the check after the
+     * run does: `dovi_tool` exits 0 on an empty input, and a zero-byte video
+     * track muxes into a film with no picture. A partial write cannot be
+     * told from a complete one by size alone — but the only way to leave a
+     * partial one is a crash mid-conversion, and the sweep clears those
+     * within ten minutes of nothing writing them.
+     */
+    const already = await this.host.stat(converted).catch(() => undefined)
+    if (already && !already.isDirectory && already.sizeBytes > 0) {
+      this.log(
+        jobId,
+        'info',
+        'Reusing the Dolby Vision stream converted earlier',
+        `${converted}\n${(already.sizeBytes / (1024 * 1024 * 1024)).toFixed(2)} GB, converted on a previous ` +
+          'attempt at this same file and kept when that attempt failed. Converting it again would read the ' +
+          'whole film to arrive at the same bytes.'
+      )
+      return { streamIndex: spec.sourceStreamIndex, path: converted, frameRate: spec.frameRate }
+    }
 
     this.log(
       jobId,

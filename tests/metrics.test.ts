@@ -109,3 +109,51 @@ describe('metricsLines', () => {
     expect(stages[stages.length - 1]).toContain('Checked for an in-place edit')
   })
 })
+
+/*
+ * ffmpeg's own speed figure sits beside ours to corroborate it. A real
+ * report read
+ *
+ *     speed          62x realtime (ffmpeg said 0.00035x)
+ *
+ * — five orders of magnitude apart, corroborating nothing, and leaving the
+ * reader with no reason to believe any other number in the block either.
+ * Ours is the film's duration over the time ffmpeg ran, and is the one that
+ * is right.
+ */
+describe('ffmpeg’s speed, beside our own', () => {
+  const speedLine = (metrics: JobMetrics): string =>
+    metricsLines(metrics).find((line) => line.startsWith('speed')) ?? ''
+
+  it('shows it when the two agree', () => {
+    // base is 7200s of film in 52s of ffmpeg: 138x.
+    expect(speedLine({ ...base, ffmpegSpeed: '140x' })).toContain('(ffmpeg said 140x)')
+  })
+
+  it('shows it while it is within a factor of five either way', () => {
+    expect(speedLine({ ...base, ffmpegSpeed: '30x' })).toContain('(ffmpeg said 30x)')
+    expect(speedLine({ ...base, ffmpegSpeed: '600x' })).toContain('(ffmpeg said 600x)')
+  })
+
+  it('leaves out the figure from the report, which was only noise', () => {
+    const line = speedLine({ ...base, ffmpegSpeed: '0.00035x' })
+    expect(line).toContain('138x realtime')
+    expect(line).not.toContain('ffmpeg said')
+  })
+
+  it('leaves out one that is absurdly high as readily as one that is low', () => {
+    expect(speedLine({ ...base, ffmpegSpeed: '99999x' })).not.toContain('ffmpeg said')
+  })
+
+  it('says nothing extra when ffmpeg said nothing, or said nonsense', () => {
+    expect(speedLine(base)).toBe('speed          138x realtime')
+    for (const said of ['N/A', '', 'x', '0x', '-3x']) {
+      expect(speedLine({ ...base, ffmpegSpeed: said })).not.toContain('ffmpeg said')
+    }
+  })
+
+  it('still gives our own figure whatever ffmpeg said', () => {
+    // Dropping the corroboration must never drop the measurement with it.
+    expect(speedLine({ ...base, ffmpegSpeed: '0.00035x' })).toContain('138x realtime')
+  })
+})

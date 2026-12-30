@@ -190,7 +190,7 @@ export function metricsLines(metrics: JobMetrics): string[] {
   if (metrics.outputBytes) lines.push(`output size    ${formatBytes(metrics.outputBytes)}`)
   if (metrics.mbPerSecond) lines.push(`throughput     ${Math.round(metrics.mbPerSecond)} MB/s`)
   const realtime = realtimeFactor(metrics)
-  if (realtime) lines.push(`speed          ${realtime}${metrics.ffmpegSpeed ? ` (ffmpeg said ${metrics.ffmpegSpeed})` : ''}`)
+  if (realtime) lines.push(`speed          ${realtime}${corroboration(metrics)}`)
   if (metrics.source) lines.push(`source volume  ${describeVolume(metrics.source)}`)
   if (metrics.output) lines.push(`output volume  ${describeVolume(metrics.output)}`)
   if (metrics.sameVolume === false) lines.push('volumes        output is on a different volume from the source')
@@ -203,6 +203,39 @@ export function metricsLines(metrics: JobMetrics): string[] {
     if (entry.note) lines.push(`      ${entry.note}`)
   }
   return lines
+}
+
+/**
+ * ffmpeg's own view of the speed, when it is worth printing beside ours.
+ *
+ * It is carried verbatim from the `speed=` line, and it is there to
+ * corroborate: two numbers that agree say the measurement can be trusted. A
+ * real report read
+ *
+ *     speed          62x realtime (ffmpeg said 0.00035x)
+ *
+ * which corroborates nothing and makes the reader doubt the whole block. On
+ * a remux of a long film ffmpeg's figure is routinely nonsense, and ours —
+ * the film's duration over the time ffmpeg ran — is the one that is right.
+ * So the figure is shown while the two are within a factor of five of each
+ * other, and left out when it is only noise.
+ */
+function corroboration(metrics: JobMetrics): string {
+  const said = metrics.ffmpegSpeed
+  if (!said) return ''
+  const ours = realtimeNumber(metrics)
+  const theirs = Number.parseFloat(said)
+  if (ours == null || !Number.isFinite(theirs) || theirs <= 0) return ''
+  const apart = ours > theirs ? ours / theirs : theirs / ours
+  return apart <= 5 ? ` (ffmpeg said ${said})` : ''
+}
+
+/** The realtime factor as a number, which `realtimeFactor` rounds for reading. */
+function realtimeNumber(metrics: JobMetrics): number | undefined {
+  const ffmpeg = phase(metrics, 'ffmpeg')
+  if (!ffmpeg || !metrics.durationSeconds || ffmpeg.ms <= 0) return undefined
+  const factor = metrics.durationSeconds / (ffmpeg.ms / 1000)
+  return Number.isFinite(factor) && factor > 0 ? factor : undefined
 }
 
 function describeVolume(volume: NonNullable<JobMetrics['source']>): string {

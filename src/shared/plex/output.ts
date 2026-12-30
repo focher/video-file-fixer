@@ -6,6 +6,7 @@ import type { AppSettings, VolumeInfo } from '../types.js'
 import type { RepairHost } from '../host.js'
 import { newId } from '../ids.js'
 import { nameFor, templateFor, type NamingProblem } from './naming.js'
+import { withoutTemporaryPrefix } from '../temporary.js'
 
 /**
  * A tag that is this run of the app and no other.
@@ -229,11 +230,22 @@ export function redirectOutput(args: string[], outputPath: string, temporaryPath
   return redirected
 }
 
-/** A scratch path beside the destination, so the final rename stays on one volume. */
+/**
+ * A scratch path beside the destination, so the final rename stays on one
+ * volume.
+ *
+ * Asked twice over the same repair when qt-faststart runs: it wants a file
+ * beside the one the mux just wrote, and that one is already a temporary.
+ * The tag is fixed for the session, so stripping and re-adding would hand
+ * back the input path — which is why the second one is marked rather than
+ * merely shortened.
+ */
 export function temporaryPathFor(outputPath: string, host: RepairHost): string {
   const dir = host.paths.dirname(outputPath)
   const base = host.paths.basename(outputPath)
-  return host.paths.join(dir, `.videofilefixer-${temporaryTag()}-${base}`)
+  const stripped = withoutTemporaryPrefix(base)
+  const again = stripped === base ? '' : 'again-'
+  return host.paths.join(dir, `.videofilefixer-${temporaryTag()}-${again}${stripped}`)
 }
 
 /**
@@ -259,6 +271,30 @@ function shortHash(value: string): string {
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
   return hash.toString(36).padStart(7, '0')
+}
+
+/**
+ * Twelve hex digits of FNV-1a, for a working file named from what made it.
+ *
+ * Twelve and hex because that is the shape `isTemporaryName` matches, and a
+ * working file a sweep does not recognise is a film-sized leftover nothing
+ * will ever remove. Two passes with different offset bases, because one
+ * 32-bit pass is eight digits and padding the rest with zeroes would throw
+ * away half the width the name has room for. Not a checksum: it answers
+ * "same inputs?", not "same bytes?".
+ */
+export function hex12(value: string): string {
+  const pass = (basis: number): number => {
+    let hash = basis
+    for (let index = 0; index < value.length; index++) {
+      hash ^= value.charCodeAt(index)
+      hash = Math.imul(hash, 0x01000193) >>> 0
+    }
+    return hash >>> 0
+  }
+  return (
+    pass(0x811c9dc5).toString(16).padStart(8, '0') + pass(0x01000193).toString(16).padStart(8, '0')
+  ).slice(0, 12)
 }
 
 /** Why a scratch folder was not used for this repair. */

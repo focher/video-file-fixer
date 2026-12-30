@@ -16,8 +16,11 @@ import {
   promoteOutput,
   redirectOutput,
   resolveOutput,
-  resolveOutputPath
+  resolveOutputPath,
+  scratchPathFor,
+  temporaryPathFor
 } from '@shared/plex/output.js'
+import { isTemporaryName } from '@shared/temporary.js'
 
 let dir: string
 
@@ -425,5 +428,53 @@ describe('resolveOutputPath — the MP4 extension', () => {
         date: '2006-11-14'
       })
     ).toBe('/m/Casino Royale (2006).m4v')
+  })
+})
+
+/*
+ * qt-faststart asks for a temporary beside a file that is already one, and
+ * the prefix was simply applied twice:
+ *
+ *   .videofilefixer-2a32…-.videofilefixer-2a32…-1yv8e3q-Film (2026).m4v
+ *
+ * It worked — the file is renamed back afterwards — and spent about thirty
+ * characters of a Windows path that stops at 260, on names that arrive as
+ * scene releases.
+ */
+describe('a temporary beside a file that is already one', () => {
+  const host = localHost()
+
+  it('gives an ordinary destination one prefix, as it always did', () => {
+    const path = temporaryPathFor('/out/Film (2026).m4v', host)
+    expect(host.paths.basename(path)).toMatch(/^\.videofilefixer-[0-9a-f]{12}-Film \(2026\)\.m4v$/)
+  })
+
+  it('does not stack a second prefix on a scratch file', () => {
+    const first = scratchPathFor('/out/Film (2026).m4v', '/scratch', host)
+    const second = temporaryPathFor(first, host)
+    const base = host.paths.basename(second)
+    expect(base.match(/\.videofilefixer-/g)).toHaveLength(1)
+    expect(base.length).toBeLessThan(host.paths.basename(first).length + 16)
+  })
+
+  it('still names a file the sweeper will recognise', () => {
+    const second = temporaryPathFor(scratchPathFor('/out/Film (2026).m4v', '/scratch', host), host)
+    // A name the sweeper does not match is a full-size film nothing ever
+    // deletes, which is the failure this shape exists to avoid.
+    expect(isTemporaryName(second)).toBe(true)
+  })
+
+  it('never hands back the path it was given', () => {
+    // The tag is fixed for the session, so stripping and re-adding alone
+    // would return the input — and qt-faststart would read and write one file.
+    const first = scratchPathFor('/out/Film (2026).m4v', '/scratch', host)
+    expect(temporaryPathFor(first, host)).not.toBe(first)
+  })
+
+  it('keeps what tells two scratch files apart', () => {
+    // The hash is what stops two different S01E01.mkv landing on each other.
+    const a = temporaryPathFor(scratchPathFor('/a/S01E01.mkv', '/scratch', host), host)
+    const b = temporaryPathFor(scratchPathFor('/b/S01E01.mkv', '/scratch', host), host)
+    expect(a).not.toBe(b)
   })
 })

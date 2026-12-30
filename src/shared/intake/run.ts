@@ -256,6 +256,7 @@ export class IntakeRun {
       return
     }
     this.working = true
+    const started = Date.now()
     try {
       do {
         this.again = false
@@ -263,8 +264,12 @@ export class IntakeRun {
       } while (this.again)
     } finally {
       this.working = false
+      this.lastRoundMs = Date.now() - started
     }
   }
+
+  /** How long the last round took, for pacing the next one. */
+  lastRoundMs = 0
 
   private async oneRound(): Promise<void> {
     const { settings } = this.deps

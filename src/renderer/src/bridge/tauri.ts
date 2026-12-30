@@ -53,6 +53,7 @@ import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
 import { repairModeFor } from '@shared/mode.js'
 import { withOutput } from '@shared/plex/destination.js'
 import { IntakeRun, type Dismissal } from '@shared/intake/run.js'
+import { nextRoundDelayMs } from '@shared/intake/watch.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import type { BackupRecord } from '@shared/backups.js'
 import type {
@@ -411,7 +412,19 @@ function writeDismissed(entries: readonly Dismissal[]): void {
 }
 
 let intake: IntakeRun | undefined
-let intakeTimer: ReturnType<typeof setInterval> | undefined
+let intakeTimer: ReturnType<typeof setTimeout> | undefined
+/**
+ * Which chain of rounds is the live one.
+ *
+ * The timer re-arms itself from inside a round, so clearing the handle is
+ * not enough to stop it: by the time a round in flight reaches its
+ * `finally`, settings may have replaced the chain and set a new handle, and
+ * a check on the handle alone would read that as permission to carry on.
+ * Two chains means two rounds a tick, each seeing the other's half-written
+ * state. The count is bumped whenever the chain is replaced, and a round
+ * that finds the number has moved does not re-arm.
+ */
+let intakeGeneration = 0
 let intakeItems: IntakeItem[] = []
 /**
  * The intake-shaped part of the settings, as last acted on.
@@ -447,8 +460,9 @@ function signatureOf(settings: AppSettings): string {
 }
 
 function stopIntake(): void {
-  if (intakeTimer) clearInterval(intakeTimer)
+  if (intakeTimer) clearTimeout(intakeTimer)
   intakeTimer = undefined
+  intakeGeneration++
 }
 
 /**
@@ -525,11 +539,25 @@ async function ensureIntake(force = false): Promise<IntakeRun | undefined> {
     intake.settingsChanged(settings)
   }
 
+  /*
+   * Self-scheduling rather than a fixed interval, so the gap can answer to
+   * what the last round cost. `nextRoundDelayMs` holds the rule and the
+   * reasoning; the short of it is that a watch folder on a slow share was
+   * being re-walked almost continuously.
+   */
   const every = Math.max(5, settings.intakePollSeconds) * 1000
   stopIntake()
-  intakeTimer = setInterval(() => {
-    void intake?.round().catch((error: unknown) => console.warn('A watch-folder round failed', error))
-  }, every)
+  const mine = intakeGeneration
+  const again = (): void => {
+    if (mine !== intakeGeneration) return
+    intakeTimer = setTimeout(() => {
+      void intake
+        ?.round()
+        .catch((error: unknown) => console.warn('A watch-folder round failed', error))
+        .finally(again)
+    }, nextRoundDelayMs(every, intake?.lastRoundMs ?? 0))
+  }
+  again()
 
   return intake
 }

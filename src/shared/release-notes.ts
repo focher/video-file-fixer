@@ -122,6 +122,34 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           'leaving ffmpeg to assume 25 frames a second for a stream that does not say.'
       },
       {
+        title: 'A Dolby Vision conversion that fails is not thrown away',
+        body:
+          'Rewriting the picture reads the whole film and can take twenty minutes on a large one. If ' +
+          'anything after it went wrong, the result was deleted and the next attempt did all of it again. ' +
+          'It is now named after the film it came from and kept when a repair fails, so trying again picks ' +
+          'it up where it was \u2014 the same work, as long as the file itself has not changed since. A ' +
+          'cancelled repair still clears it, and one left behind is swept with the other working files.'
+      },
+      {
+        title: 'Watch folders on a slow share are left alone between looks',
+        body:
+          'Each round walks every watch folder from the top. On a network share that walk can take several ' +
+          'seconds \u2014 twenty-three at its worst in one measured run \u2014 and on a thirty-second timer ' +
+          'that meant the share was being read a fifth of the time, all day, while repairs were competing ' +
+          'for the same connection. The gap between rounds is now at least four times what the last round ' +
+          'cost, so a folder that answers quickly keeps exactly the cadence you set and a slow one is given ' +
+          'room. Nothing to change: the setting means what it always did.'
+      },
+      {
+        title: 'The timings report reads straight',
+        body:
+          'Two things in it were misleading. ffmpeg\u2019s own speed figure sat beside the app\u2019s and ' +
+          'often disagreed with it wildly \u2014 \u201C62x realtime (ffmpeg said 0.00035x)\u201D \u2014 ' +
+          'which corroborates nothing and casts doubt on every other number there; it is now shown only ' +
+          'when the two broadly agree. And a slow copy was blamed on a slow local disk even when the file ' +
+          'was on a network drive, because on Windows the app could not tell. It can now, so it says so.'
+      },
+      {
         title: 'A failed mux no longer blames a track that was not at fault',
         body:
           'When ffmpeg refuses a packet the app says which track it meant, and offers to leave that track ' +
