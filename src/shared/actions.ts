@@ -53,7 +53,7 @@ export const LIBRARY_ACTIONS: readonly LibraryAction[] = [
   {
     id: 'give-artwork',
     label: 'Give artwork',
-    hint: 'Look for a picture for files that have none. A file that already has one is left alone unless you ask for it to be replaced.',
+    hint: 'Look for a picture for files that have none. A file that already has one is left alone.',
     scopes: ['file', 'selection']
   },
   {
