@@ -86,11 +86,26 @@ const FOREIGN: Record<
   ]
 }
 
-/** The first id this match carries that the service records, with its name. */
+/**
+ * The first id this match carries that the service records, with its name.
+ *
+ * **One function, read by both the request and the pick**, so the id a
+ * record is found by is always the id it was asked for. Two call sites each
+ * choosing for themselves is the shape this had before the Sonarr fallback,
+ * and it is how a series ignored as a filter comes back as the whole library
+ * and gets matched on the *other* id — somebody else's poster in somebody's
+ * episode, which is the one outcome this ladder refuses everywhere.
+ *
+ * `> 0` and not merely present, which is the same guard `managerRequest`
+ * puts on an own id and `tvdb.ts` puts on its own: Sonarr writes a literal
+ * `0` into `SeriesResource.tmdbId` and `tvdbId` for a record it has not
+ * mapped, and `providers/sonarr.ts` and `queue.ts` carry that through
+ * verbatim. A zero is "no id", and asking `?tvdbId=0` is asking nothing.
+ */
 function foreignId(service: LibraryManager, match: MetadataMatch): { parameter: string; value: number } | undefined {
   for (const key of FOREIGN[service]) {
     const value = key.of(match)
-    if (value != null) return { parameter: key.parameter, value }
+    if (value != null && value > 0) return { parameter: key.parameter, value }
   }
   return undefined
 }

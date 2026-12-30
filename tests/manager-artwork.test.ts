@@ -232,6 +232,21 @@ describe('what each service is asked for', () => {
     )
   })
 
+  /*
+   * Sonarr writes a literal `0` into `tmdbId` and `tvdbId` for a record it
+   * has not mapped, and both the naming provider and the queue reader carry
+   * that through. A zero is "no id", here as everywhere else in the module.
+   */
+  it('reads a zero as no id at all, and falls through to the next one', () => {
+    expect(managerRequest('sonarr', SONARR, { ...episode, provider: 'tmdb', id: 'x', tvdbId: 0 })).toBe(
+      `${SONARR}/api/v3/series?tmdbId=83867`
+    )
+    expect(
+      managerRequest('sonarr', SONARR, { ...episode, provider: 'tmdb', id: 'x', tvdbId: 0, tmdbId: 0 })
+    ).toBeUndefined()
+    expect(managerRequest('radarr', RADARR, { ...fromTmdb, tmdbId: 0 })).toBeUndefined()
+  })
+
   it('asks nothing at all about a match that carries neither', () => {
     // A match with no database id of any kind yields no request rather than
     // a 404. Radarr knows one id and one only, so a TheTVDB id is no id.
@@ -284,6 +299,50 @@ describe('which picture each one offers', () => {
     const net = transport(() => ({ status: 200, text: whole }))
     const candidates = await managerImages('radarr', settings(), net.fetch).ask(fromTmdb, 'poster')
     expect(candidates[0]?.url).toBe(`${RADARR}/api/v3/mediacover/15/poster.jpg?lastWrite=1`)
+  })
+
+  /*
+   * Two ids on one match naming two *different* records, which every other
+   * fixture in this file deliberately does not do — and that is the point.
+   *
+   * `foreignId` makes the id a request is built from and the id a record is
+   * picked by the same id by construction. Nothing else here would say if
+   * that stopped: everywhere else both ids name the same record, so a
+   * re-split would pass green. This is the fixture that cannot.
+   *
+   * It is a real state and not a contrivance. TheTVDB's `remote_ids` are
+   * community-contributed, so a series can carry somebody else's TMDB id;
+   * and a service that does not recognise a query parameter answers with the
+   * whole library rather than an error, which is the reply shape below.
+   * Picking by the other id there writes the wrong series' poster into
+   * somebody's episode, which is worse than writing none.
+   */
+  it('picks the record out by the id it asked by, and not by the other one', async () => {
+    const somebodyElse = {
+      id: 99,
+      title: 'Somebody Else',
+      tvdbId: 111111,
+      // The id this match carries, on a series that is not this one.
+      tmdbId: 83867,
+      images: [{ coverType: 'poster', url: '/MediaCover/99/poster.jpg' }]
+    }
+    const andor = {
+      id: 7,
+      title: 'Andor',
+      tvdbId: 371572,
+      tmdbId: 424242,
+      images: [{ coverType: 'poster', url: '/MediaCover/7/poster.jpg' }]
+    }
+    const net = transport(() => ({ status: 200, text: JSON.stringify([somebodyElse, andor]) }))
+    // `episode` carries both ids, and here they name different records.
+    const candidates = await managerImages('sonarr', settings(), net.fetch).ask(
+      { ...episode, provider: 'tmdb', id: 'x' },
+      'poster'
+    )
+    expect(net.urls(), 'asked by TheTVDB\u2019s id').toEqual([`${SONARR}/api/v3/series?tvdbId=371572`])
+    expect(candidates, 'and picked by the same one').toEqual([
+      { url: `${SONARR}/api/v3/mediacover/7/poster.jpg`, aspectRatio: 2 / 3 }
+    ])
   })
 
   it('takes nothing at all from a reply holding no record of this title', async () => {
