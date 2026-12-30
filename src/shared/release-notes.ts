@@ -223,12 +223,13 @@ export const RELEASE_NOTES: ReleaseNote[] = [
       {
         title: 'Give a whole selection its artwork at once',
         body:
-          'Bulk → Give artwork walks the files you have selected and gives a picture to each one that has ' +
-          'none, wherever it can find one. It reads a folder once for a whole season rather than once per ' +
-          'episode, works through them one at a time so the window stays usable on a share, and stops when ' +
-          'you ask it to — the files it had not reached are left exactly as they were. Every file it did ' +
-          'reach is accounted for afterwards: given one, already had one, already waiting on one, nothing ' +
-          'found, cannot carry one, or could not be looked at — and only that last is a failure.'
+          'Bulk → Give artwork walks the files you have selected and, for each one it finds a picture for, ' +
+          'queues a repair on the Jobs tab that writes it in. It reads a folder once for a whole season ' +
+          'rather than once per episode, works through them one at a time so the window stays usable on a ' +
+          'share, and stops when you ask it to — the files it had not reached are left exactly as they ' +
+          'were. Every file it did reach is accounted for afterwards: given one, already had one, already ' +
+          'waiting on one, nothing found, cannot carry one, or could not be looked at — and only that last ' +
+          'is a failure.'
       },
       {
         title: 'An arrival is converted looking like the rest of its season',
