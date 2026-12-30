@@ -176,18 +176,21 @@ const PLAN_FIELDS: Record<keyof RepairPlan, 'header-safe' | 'needs-a-rewrite'> =
   // Said rather than done: descriptions, costs, verdicts, and the name.
   //
   // Two of those six are not self-evident, and the argument for them does
-  // not live here, which is the thing to know before adding a fifth reader
+  // not live here, which is the thing to know before adding another reader
   // of this table.
   //
   // `rename` is a write — of a directory entry, not of the film — and it is
-  // safe here only because every reader deals with it. `tryInPlace` and
-  // `tryArtworkOnly` do the rename themselves, after the header is written;
-  // `tryTagsOnly` refuses outright when `outputPath !== result.file.path`,
-  // which is how a rename shows up; and `isIndexMoveOnly` is a substitution
-  // inside the full rewrite, which writes to the output path in the first
-  // place. A fifth consumer that does none of those would carry a rename it
-  // never performed, and report a file renamed that was not — which is how
-  // the fourth predicate came to be found.
+  // safe here only because every path that reaches the runner deals with
+  // it. `tryInPlace` and `tryArtworkOnly` do the rename themselves, after
+  // the header is written; `tryTagsOnly` refuses outright when
+  // `outputPath !== result.file.path`, which is how a rename shows up; and
+  // the `isIndexMoveOnly` shortcut is a substitution inside the full
+  // rewrite, which writes to the output path in the first place. (Those are
+  // four paths through three call sites of `rewriteFields`:
+  // `isHeaderOnlyPlan`, `isIndexMoveOnly` and `inPlaceVerdict`.) A consumer
+  // that does none of those would carry a rename it never performed, and
+  // report a file renamed that was not — which is how the fourth predicate
+  // came to be found.
   //
   // `lookup` is safe for a different reason: it is acted on before the job
   // is queued, never inside it, so by the time any of these predicates runs
