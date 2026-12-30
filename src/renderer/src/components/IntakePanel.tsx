@@ -30,6 +30,7 @@ import MenuButton from './MenuButton.js'
 import SortHeader from './SortHeader.js'
 import TvdbCredit from './TvdbCredit.js'
 import { creditsTvdb } from '@shared/metadata/credit.js'
+import { actionableSelection } from '@shared/selection.js'
 import { shiftHeld } from '../shift.js'
 import {
   CheckIcon,
@@ -107,6 +108,7 @@ export default function IntakePanel({
   enabled,
   watching,
   selected,
+  known,
   dismissedCount,
   hideDismissed,
   sort,
@@ -139,6 +141,11 @@ export default function IntakePanel({
   watching: readonly string[]
   /** The ids ticked, which the Actions menu acts on. */
   selected: ReadonlySet<string>
+  /**
+   * Whether an arrival is still in the list at all, shown or not. A tick on
+   * one a filter is covering is hidden; a tick on one that is gone is neither.
+   */
+  known: (id: string) => boolean
   /** How many arrivals have been dismissed, shown on the filter. */
   dismissedCount: number
   /** Whether the dismissed ones are being left out. */
@@ -215,7 +222,15 @@ export default function IntakePanel({
    * but does nothing to half of what is ticked is worse than one that says
    * how many it applies to.
    */
-  const chosen = useMemo(() => items.filter((item) => selected.has(item.id)), [items, selected])
+  const { chosen, hiddenTicks } = useMemo(() => {
+    const byId = new Map(items.map((item) => [item.id, item]))
+    const { paths, hidden } = actionableSelection(
+      selected,
+      items.map((item) => item.id),
+      known
+    )
+    return { chosen: paths.map((id) => byId.get(id)!), hiddenTicks: hidden }
+  }, [items, selected, known])
   const convertible = chosen.filter((item) => !WORKING.has(item.stage) && isIdentified(item))
   const retryable = chosen.filter((item) => isSettled(item.stage) || isDismissed(item))
   const askable = chosen.filter((item) => !WORKING.has(item.stage))
@@ -247,7 +262,21 @@ export default function IntakePanel({
             ? 'No folders are being watched'
             : `Watching ${watching.length} folder${watching.length === 1 ? '' : 's'}`}
           {items.length > 0 ? ` · ${items.length} file${items.length === 1 ? '' : 's'}` : ''}
-          {selected.size > 0 ? ` · ${selected.size} selected` : ''}
+          {chosen.length > 0 || hiddenTicks > 0 ? (
+            <span
+              title={
+                hiddenTicks > 0
+                  ? `${chosen.length} ticked in the list below, which is what the Actions menu acts on. ` +
+                    `${hiddenTicks} more ${hiddenTicks === 1 ? 'is' : 'are'} still ticked but covered by ` +
+                    '\u201CHide dismissed\u201D.'
+                  : 'What the Actions menu acts on'
+              }
+            >
+              {' · '}
+              {chosen.length} selected
+              {hiddenTicks > 0 ? ` · ${hiddenTicks} hidden` : ''}
+            </span>
+          ) : null}
         </span>
         <span className="spacer" />
 

@@ -1316,6 +1316,9 @@ export default function App(): React.JSX.Element {
 
   const dismissedArrivals = useMemo(() => intake.filter(isDismissed).length, [intake])
 
+  /** Every arrival there is, shown or not: what tells a hidden tick from a gone one. */
+  const intakeIds = useMemo(() => new Set(intake.map((item) => item.id)), [intake])
+
   /** The arrivals list as it is shown: filtered, then in whatever order. */
   const visibleArrivals = useMemo(
     () => sortArrivals(showDismissed ? intake : intake.filter((item) => !isDismissed(item)), arrivalSort),
@@ -2127,6 +2130,7 @@ export default function App(): React.JSX.Element {
             onReveal={(path) => void window.videofilefixer.shell.reveal(path)}
             identifying={identifyingArrival}
             selected={selectedArrivals}
+            known={(id) => intakeIds.has(id)}
             onClearSelection={() => {
               setSelectedArrivals(new Set())
               setArrivalAnchor(undefined)
@@ -2152,16 +2156,15 @@ export default function App(): React.JSX.Element {
             }}
             onToggleAll={() => {
               setArrivalAnchor(undefined)
-              setSelectedArrivals((previous) =>
-                // Every visible row ticked means the box is a clear-all;
-                // anything else means select the lot, which is what a
-                // half-ticked box is for. Rows a filter is hiding are not
-                // touched either way — an arrival nobody can see is not an
-                // arrival anybody meant to act on.
-                visibleArrivals.length > 0 && visibleArrivals.every((item) => previous.has(item.id))
-                  ? new Set()
-                  : new Set(visibleArrivals.map((item) => item.id))
-              )
+              setSelectedArrivals((previous) => {
+                // The rows on screen, as in the other two lists: a tick on a
+                // row a filter is covering survives, either way.
+                const next = new Set(previous)
+                if (visibleArrivals.length > 0 && visibleArrivals.every((item) => previous.has(item.id)))
+                  for (const item of visibleArrivals) next.delete(item.id)
+                else for (const item of visibleArrivals) next.add(item.id)
+                return next
+              })
             }}
             onIdentify={(id) => void identifyArrival(id)}
             onLookUp={(id) => void window.videofilefixer.intake.lookUp(id)}

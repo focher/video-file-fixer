@@ -197,7 +197,8 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
             type="checkbox"
             checked={allSelected}
             onChange={props.onToggleAll}
-            aria-label="Select all files"
+            aria-label={allSelected ? 'Unselect all files' : 'Select all files'}
+            title={allSelected ? 'Unselect all' : 'Select all'}
           />
           <Grip index={0} label="first" />
         </span>

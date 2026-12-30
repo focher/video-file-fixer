@@ -359,6 +359,7 @@ describe('the word Bulk', () => {
         enabled
         watching={['/watch']}
         selected={new Set()}
+        known={() => false}
         dismissedCount={0}
         hideDismissed={false}
         sort={{ key: 'arrived', direction: 'desc' } as never}
