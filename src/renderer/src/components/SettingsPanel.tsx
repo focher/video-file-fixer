@@ -35,6 +35,7 @@ import {
   nameFor
 } from '@shared/plex/naming.js'
 import { parseScript } from '@shared/plex/modules/script/parse.js'
+import { RULE_DIALS, rulesUsing } from '@shared/settings-homes.js'
 import ModuleEditor, { NEW_RULE_TEMPLATE } from './ModuleEditor.js'
 
 /** Where the chosen section is remembered between visits. */
@@ -45,16 +46,25 @@ interface FieldProps {
   hint?: string
   children: React.ReactNode
   inline?: boolean
+  /**
+   * The `AppSettings` key this field reads and writes, left on the wrapper as
+   * `data-setting` so a test can ask whether a given setting is on screen
+   * without knowing what its label says.
+   */
+  setting?: keyof AppSettings
+  /** A line under the control that is not part of it. */
+  note?: React.ReactNode
 }
 
-function Field({ label, hint, children, inline }: FieldProps): React.JSX.Element {
+function Field({ label, hint, children, inline, setting, note }: FieldProps): React.JSX.Element {
   return (
-    <div className="field">
+    <div className="field" data-setting={setting}>
       <label>
         {label}
         {hint ? <span className="hint">{hint}</span> : null}
       </label>
       <div className={`control${inline ? ' inline' : ''}`}>{children}</div>
+      {note}
     </div>
   )
 }
@@ -211,22 +221,449 @@ export default function SettingsPanel(props: SettingsPanelProps): React.JSX.Elem
       </nav>
 
       <div className="settings-pane">
-        {section === 'languages' ? <LanguagesSection {...props} /> : null}
+        {section === 'rules' ? <RulesSection {...props} /> : null}
+        {section === 'actions' ? <StubSection title="Actions" /> : null}
         {section === 'modes' ? <ModesSection {...props} /> : null}
-        {section === 'compatibility' ? <CompatibilitySection {...props} /> : null}
-        {section === 'modules' ? <ModulesSection {...props} /> : null}
-        {section === 'metadata' ? <MetadataSection {...props} /> : null}
-        {section === 'services' ? <ServicesSection {...props} /> : null}
-        {section === 'subtitles' ? <SubtitlesSection {...props} /> : null}
-        {section === 'output' ? <OutputSection {...props} /> : null}
+        {section === 'places' ? <StubSection title="Places" /> : null}
+        {section === 'connections' ? <StubSection title="Connections" /> : null}
         {section === 'watch' ? <WatchSection {...props} /> : null}
-        {section === 'transcoding' ? <TranscodingSection {...props} /> : null}
-        {section === 'remote' ? (
-          <RemoteSection settings={props.settings} environment={props.environment} onChange={props.onChange} />
-        ) : null}
-        {section === 'ffmpeg' ? <FfmpegSection {...props} /> : null}
+        {section === 'advanced' ? <StubSection title="Advanced" /> : null}
       </div>
     </div>
+  )
+}
+
+/** A section whose contents have not been moved in yet: its heading and nothing else. */
+function StubSection({ title }: { title: string }): React.JSX.Element {
+  return (
+    <section>
+      <h3>{title}</h3>
+    </section>
+  )
+}
+
+/**
+ * The sections whose controls have not found their new home yet. They are listed
+ * here only so the compiler does not call them dead while their stubs stand in
+ * for them; each one is deleted from this list as the section that takes its
+ * controls is built.
+ */
+export const NOT_YET_MOVED = [
+  MetadataSection,
+  ServicesSection,
+  SubtitlesSection,
+  OutputSection,
+  RemoteSection,
+  FfmpegSection
+]
+
+/** A rule's name for the line that says another rule reads the same dial. */
+function ruleTitle(id: string): string {
+  return [...CHECK_MODULES, ...REPAIR_MODULES].find((module) => module.id === id)?.title ?? id
+}
+
+/**
+ * For a dial more than one rule reads: which others. The same value is drawn on
+ * each of those cards, so this says that editing it here edits it there rather
+ * than leaving anyone to wonder whether the copies are separate.
+ */
+function alsoUsedBy(key: keyof AppSettings, moduleId: string): React.ReactNode {
+  const others = rulesUsing(key)
+    .filter((id) => id !== moduleId)
+    .map(ruleTitle)
+  if (others.length === 0) return null
+  return (
+    <p className="muted dial-shared">
+      Also used by {others.join(', ')}. It is one setting: changing it here changes it there.
+    </p>
+  )
+}
+
+/** The control for one setting a rule reads, drawn on that rule's card. */
+function RuleDial({
+  setting,
+  moduleId,
+  panel
+}: {
+  setting: keyof AppSettings
+  moduleId: string
+  panel: SettingsPanelProps
+}): React.JSX.Element | null {
+  const { settings, environment } = panel
+  const set = panel.onChange
+  const note = alsoUsedBy(setting, moduleId)
+
+  switch (setting) {
+    case 'preferredSubtitleLanguage':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Preferred subtitle language"
+          hint="Used when subtitles need to come up automatically."
+        >
+          <LanguageSelect
+            label="Preferred subtitle language"
+            preferred={settings.preferredLanguages}
+            value={settings.preferredSubtitleLanguage}
+            onChange={(value) => set({ preferredSubtitleLanguage: value })}
+          />
+        </Field>
+      )
+    case 'fallbackAudioLanguages':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Fallback audio language"
+          hint="Used when no audio track matches the file’s primary language."
+        >
+          <LanguageSelect
+            label="Fallback audio language"
+            preferred={settings.preferredLanguages}
+            value={settings.fallbackAudioLanguages[0] ?? 'eng'}
+            onChange={(value) => set({ fallbackAudioLanguages: [value] })}
+          />
+        </Field>
+      )
+    case 'assumeUndefinedIs':
+      return (
+        <Field setting={setting} note={note} label="Treat untagged tracks as" hint="Written onto any track with no language tag.">
+          <LanguageSelect
+            label="Treat untagged tracks as"
+            preferred={settings.preferredLanguages}
+            value={settings.assumeUndefinedIs}
+            onChange={(value) => set({ assumeUndefinedIs: value })}
+          />
+        </Field>
+      )
+    case 'preferForcedSubtitles':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Forced subtitles"
+          inline
+          hint="Auto-show signs/songs subtitles when the audio already matches."
+        >
+          <input
+            type="checkbox"
+            checked={settings.preferForcedSubtitles}
+            onChange={(event) => set({ preferForcedSubtitles: event.target.checked })}
+          />
+          <span className="muted">Default the forced track in the preferred language</span>
+        </Field>
+      )
+    case 'defaultSubtitleWhenForeignAudio':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Foreign-language audio"
+          inline
+          hint="When the audio is not in your preferred subtitle language."
+        >
+          <input
+            type="checkbox"
+            checked={settings.defaultSubtitleWhenForeignAudio}
+            onChange={(event) => set({ defaultSubtitleWhenForeignAudio: event.target.checked })}
+          />
+          <span className="muted">Default a full subtitle track</span>
+        </Field>
+      )
+    case 'avoidCommentaryAsDefault':
+      return (
+        <Field setting={setting} note={note} label="Commentary tracks" inline>
+          <input
+            type="checkbox"
+            checked={settings.avoidCommentaryAsDefault}
+            onChange={(event) => set({ avoidCommentaryAsDefault: event.target.checked })}
+          />
+          <span className="muted">Never mark a commentary or audio-description track as default</span>
+        </Field>
+      )
+    case 'targetContainer':
+      return (
+        <Field setting={setting} note={note} label="Target container">
+          <select
+            value={settings.targetContainer}
+            onChange={(event) => set({ targetContainer: event.target.value as 'mp4' | 'mkv' })}
+          >
+            <option value="mp4">MP4 — direct plays on every client</option>
+            <option value="mkv">MKV — keep the original container</option>
+          </select>
+        </Field>
+      )
+    case 'remuxMkvToMp4':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="MKV files"
+          inline
+          hint="MKV forces a Direct Stream remux on browsers and some TVs."
+        >
+          <input
+            type="checkbox"
+            checked={settings.remuxMkvToMp4}
+            onChange={(event) => set({ remuxMkvToMp4: event.target.checked })}
+          />
+          <span className="muted">Rewrap to MP4 when the streams allow it</span>
+        </Field>
+      )
+    case 'allowHevc':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="HEVC / H.265"
+          inline
+          hint="Untick this if any client is a browser or a streaming box older than about 2017, to be warned about HEVC files. It only warns and never re-encodes by itself, and it is independent of Preferred final encoding. Unticking it on an older settings file may already have set an H.264 target below; ticking it again does not undo that."
+        >
+          <input
+            type="checkbox"
+            checked={settings.allowHevc}
+            onChange={(event) => set({ allowHevc: event.target.checked })}
+          />
+          <span className="muted">Do not warn about HEVC</span>
+        </Field>
+      )
+    case 'preferredVideoEncoding':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Preferred final encoding"
+          hint="The video codec a finished file should have. A file that does not match is always reported, but it is only re-encoded on a machine with a hardware encoder."
+        >
+          <select
+            value={settings.preferredVideoEncoding}
+            onChange={(event) =>
+              set({ preferredVideoEncoding: event.target.value as AppSettings['preferredVideoEncoding'] })
+            }
+          >
+            <option value="as-is">Leave as it is</option>
+            <option value="h264">H.264</option>
+            <option value="hevc">HEVC</option>
+          </select>
+        </Field>
+      )
+    case 'dolbyVision5':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Dolby Vision profile 5"
+          hint="Profile 5 has no HDR10 base layer, so anything that cannot decode Dolby Vision shows it with skewed colours."
+        >
+          <select
+            value={settings.dolbyVision5}
+            onChange={(event) => set({ dolbyVision5: event.target.value as AppSettings['dolbyVision5'] })}
+          >
+            <option value="keep">Keep it — report it and leave the file alone</option>
+            <option value="hdr10">Convert to HDR10 — re-encode, Dolby Vision is dropped</option>
+          </select>
+          {settings.dolbyVision5 === 'hdr10' && environment?.capabilities && !environment.capabilities.libplacebo ? (
+            <span className="muted">
+              This ffmpeg has no working libplacebo, so the conversion cannot run here. It needs a build with the
+              filter and a Vulkan device for it to run on.
+            </span>
+          ) : null}
+        </Field>
+      )
+    case 'dolbyVision7':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Dolby Vision profile 7"
+          hint="The dual-layer form a UHD Blu-ray carries. Converting to 8.1 discards the enhancement layer and rewrites the metadata; the picture is copied, not re-encoded."
+        >
+          <select
+            value={settings.dolbyVision7}
+            onChange={(event) => set({ dolbyVision7: event.target.value as AppSettings['dolbyVision7'] })}
+          >
+            <option value="keep">Keep it — report it and leave the file alone</option>
+            <option value="profile8">Convert to profile 8.1 — one pass, no re-encode</option>
+          </select>
+          {settings.dolbyVision7 === 'profile8' && environment && !environment.doviToolPath ? (
+            <span className="muted">
+              This needs dovi_tool, which is not available here — nothing in ffmpeg can rewrite a Dolby Vision
+              RPU. Files will be reported and left alone until it is.
+            </span>
+          ) : settings.dolbyVision7 === 'profile8' ? (
+            <span className="muted">
+              Needs scratch space about the size of the film&rsquo;s video track while it runs. On a
+              full-enhancement-layer disc the discarded layer carries real detail; on a minimum-enhancement-layer
+              one it carries nothing the base layer does not already have.
+            </span>
+          ) : null}
+        </Field>
+      )
+    case 'maxH264Level':
+      return (
+        <Field setting={setting} note={note} label="Maximum H.264 level" hint="Older Apple TVs, Rokus and smart TVs commonly cap at 4.1.">
+          <select value={settings.maxH264Level} onChange={(event) => set({ maxH264Level: Number(event.target.value) })}>
+            <option value={40}>Level 4.0</option>
+            <option value={41}>Level 4.1</option>
+            <option value={42}>Level 4.2</option>
+            <option value={50}>Level 5.0</option>
+            <option value={51}>Level 5.1</option>
+            <option value={62}>Level 6.2 (no practical limit)</option>
+          </select>
+        </Field>
+      )
+    case 'maxHeight':
+      return (
+        <Field setting={setting} note={note} label="Maximum height" hint="Flag anything taller as likely to be downscaled server-side.">
+          <select value={settings.maxHeight} onChange={(event) => set({ maxHeight: Number(event.target.value) })}>
+            <option value={720}>720p</option>
+            <option value={1080}>1080p</option>
+            <option value={2160}>2160p (4K)</option>
+            <option value={4320}>4320p (8K)</option>
+          </select>
+        </Field>
+      )
+    case 'compatibilityAudio':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Compatible audio"
+          hint="What to do with a file where not one audio track plays everywhere. Only the offending tracks are ever encoded — the video is copied either way."
+        >
+          <select
+            value={settings.compatibilityAudio}
+            onChange={(event) => set({ compatibilityAudio: event.target.value as AppSettings['compatibilityAudio'] })}
+          >
+            <option value="add">Add an AAC track beside the originals, keeping them</option>
+            <option value="replace">Replace the tracks with AAC — the originals are not kept</option>
+            <option value="off">Neither — report it and leave the file alone</option>
+          </select>
+          {settings.compatibilityAudio === 'replace' ? (
+            <span className="muted">
+              A disc rip&rsquo;s lossless track is usually the reason the file is as large as it is, and replacing
+              is how you lose it. &ldquo;Add&rdquo; costs one more track and keeps it.
+            </span>
+          ) : null}
+          {settings.compatibilityAudio === 'off' ? (
+            <span className="muted">
+              Files like this will keep reporting as blocked, because nothing will be fixing them.
+            </span>
+          ) : null}
+        </Field>
+      )
+    case 'dropImageSubtitlesOnMp4':
+      return (
+        <Field setting={setting} note={note} label="Image subtitles" inline hint="PGS/VobSub cannot be stored in MP4 at all.">
+          <input
+            type="checkbox"
+            checked={settings.dropImageSubtitlesOnMp4}
+            onChange={(event) => set({ dropImageSubtitlesOnMp4: event.target.checked })}
+          />
+          <span className="muted">Drop PGS/VobSub tracks when writing MP4</span>
+        </Field>
+      )
+    case 'movieTemplate':
+      return <MovieTemplateField settings={settings} set={set} note={note} />
+    case 'episodeTemplate':
+      return <EpisodeTemplateField settings={settings} set={set} note={note} />
+    case 'hardwareEncoder': {
+      const encoderOptions: { value: AppSettings['hardwareEncoder']; label: string; available: boolean }[] = [
+        { value: 'auto', label: 'Automatic', available: true },
+        { value: 'nvenc', label: 'NVIDIA NVENC', available: environment?.capabilities?.nvenc ?? false },
+        { value: 'qsv', label: 'Intel Quick Sync', available: environment?.capabilities?.qsv ?? false },
+        { value: 'amf', label: 'AMD AMF', available: environment?.capabilities?.amf ?? false },
+        {
+          value: 'videotoolbox',
+          label: 'Apple VideoToolbox',
+          available: environment?.capabilities?.videotoolbox ?? false
+        },
+        { value: 'none', label: 'CPU only (libx264/libx265)', available: true }
+      ]
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Hardware encoder"
+          hint="Hardware encoders are verified with a real test encode at startup, so a build that merely advertises one will not be offered here."
+        >
+          <select
+            value={settings.hardwareEncoder}
+            onChange={(event) => set({ hardwareEncoder: event.target.value as AppSettings['hardwareEncoder'] })}
+          >
+            {encoderOptions.map((option) => (
+              <option key={option.value} value={option.value} disabled={!option.available}>
+                {option.label}
+                {option.available || option.value === 'auto' || option.value === 'none' ? '' : ' — not available here'}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )
+    }
+    case 'transcodeVideoCodec':
+      return (
+        <Field
+          setting={setting}
+          note={note}
+          label="Video codec"
+          hint="HEVC is about half the size at the same quality and is what every current client plays. Choose H.264 if anything on your network is old enough to need it."
+        >
+          <select
+            value={settings.transcodeVideoCodec}
+            onChange={(event) => set({ transcodeVideoCodec: event.target.value as 'h264' | 'hevc' })}
+          >
+            <option value="h264">H.264</option>
+            <option value="hevc">HEVC (Main 10)</option>
+          </select>
+        </Field>
+      )
+    case 'videoQuality':
+      return (
+        <Field setting={setting} note={note} label="Quality" hint="Lower is better quality and a larger file. 21 is a good default.">
+          <input
+            type="number"
+            min={14}
+            max={34}
+            value={settings.videoQuality}
+            onChange={(event) => set({ videoQuality: Math.max(14, Math.min(34, Number(event.target.value) || 21)) })}
+          />
+        </Field>
+      )
+    case 'aacBitratePerChannel':
+      return (
+        <Field setting={setting} note={note} label="AAC bitrate per channel" hint="96 kbps per channel is transparent for most material.">
+          <input
+            type="number"
+            min={48}
+            max={256}
+            step={16}
+            value={settings.aacBitratePerChannel}
+            onChange={(event) =>
+              set({ aacBitratePerChannel: Math.max(48, Math.min(256, Number(event.target.value) || 96)) })
+            }
+          />
+        </Field>
+      )
+    default:
+      return null
+  }
+}
+
+/** Every dial a rule reads, for its card; nothing at all for a rule that reads none. */
+function dialsFor(moduleId: string, panel: SettingsPanelProps): React.ReactNode {
+  const keys = RULE_DIALS[moduleId] ?? []
+  if (keys.length === 0) return undefined
+  return (
+    <>
+      {keys.map((key) => (
+        <RuleDial key={key} setting={key} moduleId={moduleId} panel={panel} />
+      ))}
+      {keys.includes('movieTemplate') || keys.includes('episodeTemplate') ? (
+        <TemplateTokensNote settings={panel.settings} />
+      ) : null}
+    </>
   )
 }
 
@@ -250,7 +687,8 @@ function ModuleRow({
   onToggle,
   onEdit,
   onDelete,
-  problems
+  problems,
+  dials
 }: {
   module: ModuleDescription
   enabled: boolean
@@ -262,6 +700,12 @@ function ModuleRow({
   onDelete?: () => void
   /** What is wrong with a hand-written rule, when something is. */
   problems?: { line: number; message: string }[]
+  /**
+   * The controls for the settings this rule reads, drawn at the foot of the
+   * fold-out. Left out for a rule that reads none, which then draws nothing
+   * here — no heading and no empty box.
+   */
+  dials?: React.ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -336,6 +780,12 @@ function ModuleRow({
           <p>{module.howItWorks}</p>
           <h4>If you turn it off</h4>
           <p>{module.ifDisabled}</p>
+          {dials ? (
+            <div className="module-dials">
+              <h4>What you can set</h4>
+              {dials}
+            </div>
+          ) : null}
           {reports.codes.length > 0 ? (
             <p className="module-codes">
               <span className="module-codes-label">{reports.label}</span>
@@ -348,7 +798,7 @@ function ModuleRow({
   )
 }
 
-function ModulesSection(props: SettingsPanelProps): React.JSX.Element {
+export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
 
@@ -393,7 +843,37 @@ function ModulesSection(props: SettingsPanelProps): React.JSX.Element {
 
   return (
     <section>
-      <h3>Checks &amp; repairs</h3>
+      <h3>Rules</h3>
+      <p className="section-hint">
+        What makes a file correct, and the dials each rule uses. A rule&rsquo;s dials are on its own card — open the
+        rule to see them — and a dial that two rules read is the same dial on both.
+      </p>
+
+      <Field
+        setting="preferredLanguages"
+        label="Preferred languages"
+        hint="Put the languages you actually use at the top of every language list. Nothing else changes: what is tagged, defaulted and searched for is still decided by the settings that say so."
+      >
+        <LanguageList
+          value={settings.preferredLanguages}
+          removeLabel={(language) => `Stop putting ${languageName(language)} at the top of language lists`}
+          onChange={(languages) => set({ preferredLanguages: languages })}
+        />
+      </Field>
+
+      <Field
+        setting="preferredAudioLanguage"
+        label="Preferred audio language"
+        hint="Video File Fixer treats the video track’s own language tag as the file’s primary language; when the video track has no tag, this decides. Every rule that asks what language a file is in reads the answer, so it is not on any one rule’s card."
+      >
+        <LanguageSelect
+          label="Preferred audio language"
+          preferred={settings.preferredLanguages}
+          value={settings.preferredAudioLanguage}
+          onChange={(value) => set({ preferredAudioLanguage: value })}
+        />
+      </Field>
+
       <p className="section-hint">
         Every rule the app knows, one at a time. A <strong>check</strong> looks for one thing that can be wrong with a
         file; a <strong>repair</strong> does one thing about it. Open any of them to read what it looks for, how it
@@ -460,6 +940,7 @@ function ModulesSection(props: SettingsPanelProps): React.JSX.Element {
             enabled={isModuleEnabled(module, settings)}
             reports={{ label: 'Reports', codes: module.raises }}
             onToggle={(enabled) => toggle(module, enabled)}
+            dials={dialsFor(module.id, props)}
           />
         ))}
       </div>
@@ -473,6 +954,7 @@ function ModulesSection(props: SettingsPanelProps): React.JSX.Element {
             enabled={isModuleEnabled(module, settings)}
             reports={{ label: 'Fixes', codes: module.answers }}
             onToggle={(enabled) => toggle(module, enabled)}
+            dials={dialsFor(module.id, props)}
           />
         ))}
       </div>
@@ -686,17 +1168,6 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
         Changing what a file says about itself is done per file, from <strong>Edit metadata</strong> on any row.
         Here you choose who names a file and where its artwork comes from, and give it the key it needs to look a title up.
       </p>
-
-      <Field
-        label="Preferred languages"
-        hint="Put the languages you actually use at the top of every language list. Nothing else changes: what is tagged, defaulted and searched for is still decided by the settings that say so."
-      >
-        <LanguageList
-          value={settings.preferredLanguages}
-          removeLabel={(language) => `Stop putting ${languageName(language)} at the top of language lists`}
-          onChange={(languages) => set({ preferredLanguages: languages })}
-        />
-      </Field>
 
       <Field
         label="themoviedb.org"
@@ -1234,92 +1705,6 @@ function SubtitlesSection(props: SettingsPanelProps): React.JSX.Element {
   )
 }
 
-function LanguagesSection(props: SettingsPanelProps): React.JSX.Element {
-  const { settings } = props
-  const set = props.onChange
-
-  return (
-    <section>
-      <h3>Languages</h3>
-      <p className="section-hint">
-        These drive which audio and subtitle tracks are marked as default. Video File Fixer treats the video track’s own
-        language tag as the file’s primary language; when the video track has no tag, the preferred audio language
-        below decides.
-      </p>
-
-      <Field label="Preferred audio language" hint="The default audio track should be in this language.">
-        <LanguageSelect
-          label="Preferred audio language"
-          preferred={settings.preferredLanguages}
-          value={settings.preferredAudioLanguage}
-          onChange={(value) => set({ preferredAudioLanguage: value })}
-        />
-      </Field>
-
-      <Field label="Preferred subtitle language" hint="Used when subtitles need to come up automatically.">
-        <LanguageSelect
-          label="Preferred subtitle language"
-          preferred={settings.preferredLanguages}
-          value={settings.preferredSubtitleLanguage}
-          onChange={(value) => set({ preferredSubtitleLanguage: value })}
-        />
-      </Field>
-
-      <Field
-        label="Fallback audio language"
-        hint="Used when no audio track matches the file’s primary language."
-      >
-        <LanguageSelect
-          label="Fallback audio language"
-          preferred={settings.preferredLanguages}
-          value={settings.fallbackAudioLanguages[0] ?? 'eng'}
-          onChange={(value) => set({ fallbackAudioLanguages: [value] })}
-        />
-      </Field>
-
-      <Field label="Treat untagged tracks as" hint="Written onto any track with no language tag.">
-        <LanguageSelect
-          label="Treat untagged tracks as"
-          preferred={settings.preferredLanguages}
-          value={settings.assumeUndefinedIs}
-          onChange={(value) => set({ assumeUndefinedIs: value })}
-        />
-      </Field>
-
-      <Field label="Forced subtitles" inline hint="Auto-show signs/songs subtitles when the audio already matches.">
-        <input
-          type="checkbox"
-          checked={settings.preferForcedSubtitles}
-          onChange={(event) => set({ preferForcedSubtitles: event.target.checked })}
-        />
-        <span className="muted">Default the forced track in the preferred language</span>
-      </Field>
-
-      <Field
-        label="Foreign-language audio"
-        inline
-        hint="When the audio is not in your preferred subtitle language."
-      >
-        <input
-          type="checkbox"
-          checked={settings.defaultSubtitleWhenForeignAudio}
-          onChange={(event) => set({ defaultSubtitleWhenForeignAudio: event.target.checked })}
-        />
-        <span className="muted">Default a full subtitle track</span>
-      </Field>
-
-      <Field label="Commentary tracks" inline>
-        <input
-          type="checkbox"
-          checked={settings.avoidCommentaryAsDefault}
-          onChange={(event) => set({ avoidCommentaryAsDefault: event.target.checked })}
-        />
-        <span className="muted">Never mark a commentary or audio-description track as default</span>
-      </Field>
-    </section>
-  )
-}
-
 function ModesSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
@@ -1393,165 +1778,6 @@ function ModesSection(props: SettingsPanelProps): React.JSX.Element {
   )
 }
 
-function CompatibilitySection(props: SettingsPanelProps): React.JSX.Element {
-  const { settings, environment } = props
-  const set = props.onChange
-
-  return (
-    <section>
-      <h3>Compatibility targets</h3>
-      <p className="section-hint">
-        What counts as “good enough to direct play”. The defaults assume a mixed client fleet including browsers and
-        older streaming boxes.
-      </p>
-
-      <Field label="Target container">
-        <select
-          value={settings.targetContainer}
-          onChange={(event) => set({ targetContainer: event.target.value as 'mp4' | 'mkv' })}
-        >
-          <option value="mp4">MP4 — direct plays on every client</option>
-          <option value="mkv">MKV — keep the original container</option>
-        </select>
-      </Field>
-
-      <Field label="MKV files" inline hint="MKV forces a Direct Stream remux on browsers and some TVs.">
-        <input
-          type="checkbox"
-          checked={settings.remuxMkvToMp4}
-          onChange={(event) => set({ remuxMkvToMp4: event.target.checked })}
-        />
-        <span className="muted">Rewrap to MP4 when the streams allow it</span>
-      </Field>
-
-      <Field
-        label="HEVC / H.265"
-        inline
-        hint="Untick this if any client is a browser or a streaming box older than about 2017, to be warned about HEVC files. It only warns and never re-encodes by itself, and it is independent of Preferred final encoding. Unticking it on an older settings file may already have set an H.264 target below; ticking it again does not undo that."
-      >
-        <input
-          type="checkbox"
-          checked={settings.allowHevc}
-          onChange={(event) => set({ allowHevc: event.target.checked })}
-        />
-        <span className="muted">Do not warn about HEVC</span>
-      </Field>
-
-      <Field
-        label="Preferred final encoding"
-        hint="The video codec a finished file should have. A file that does not match is always reported, but it is only re-encoded on a machine with a hardware encoder."
-      >
-        <select
-          value={settings.preferredVideoEncoding}
-          onChange={(event) => set({ preferredVideoEncoding: event.target.value as AppSettings['preferredVideoEncoding'] })}
-        >
-          <option value="as-is">Leave as it is</option>
-          <option value="h264">H.264</option>
-          <option value="hevc">HEVC</option>
-        </select>
-      </Field>
-
-      <Field
-        label="Dolby Vision profile 5"
-        hint="Profile 5 has no HDR10 base layer, so anything that cannot decode Dolby Vision shows it with skewed colours."
-      >
-        <select
-          value={settings.dolbyVision5}
-          onChange={(event) => set({ dolbyVision5: event.target.value as AppSettings['dolbyVision5'] })}
-        >
-          <option value="keep">Keep it — report it and leave the file alone</option>
-          <option value="hdr10">Convert to HDR10 — re-encode, Dolby Vision is dropped</option>
-        </select>
-        {settings.dolbyVision5 === 'hdr10' && environment?.capabilities && !environment.capabilities.libplacebo ? (
-          <span className="muted">
-            This ffmpeg has no working libplacebo, so the conversion cannot run here. It needs a build with the
-            filter and a Vulkan device for it to run on.
-          </span>
-        ) : null}
-      </Field>
-
-      <Field
-        label="Dolby Vision profile 7"
-        hint="The dual-layer form a UHD Blu-ray carries. Converting to 8.1 discards the enhancement layer and rewrites the metadata; the picture is copied, not re-encoded."
-      >
-        <select
-          value={settings.dolbyVision7}
-          onChange={(event) => set({ dolbyVision7: event.target.value as AppSettings['dolbyVision7'] })}
-        >
-          <option value="keep">Keep it — report it and leave the file alone</option>
-          <option value="profile8">Convert to profile 8.1 — one pass, no re-encode</option>
-        </select>
-        {settings.dolbyVision7 === 'profile8' && environment && !environment.doviToolPath ? (
-          <span className="muted">
-            This needs dovi_tool, which is not available here — nothing in ffmpeg can rewrite a Dolby Vision
-            RPU. Files will be reported and left alone until it is.
-          </span>
-        ) : settings.dolbyVision7 === 'profile8' ? (
-          <span className="muted">
-            Needs scratch space about the size of the film&rsquo;s video track while it runs. On a
-            full-enhancement-layer disc the discarded layer carries real detail; on a minimum-enhancement-layer
-            one it carries nothing the base layer does not already have.
-          </span>
-        ) : null}
-      </Field>
-
-      <Field label="Maximum H.264 level" hint="Older Apple TVs, Rokus and smart TVs commonly cap at 4.1.">
-        <select value={settings.maxH264Level} onChange={(event) => set({ maxH264Level: Number(event.target.value) })}>
-          <option value={40}>Level 4.0</option>
-          <option value={41}>Level 4.1</option>
-          <option value={42}>Level 4.2</option>
-          <option value={50}>Level 5.0</option>
-          <option value={51}>Level 5.1</option>
-          <option value={62}>Level 6.2 (no practical limit)</option>
-        </select>
-      </Field>
-
-      <Field label="Maximum height" hint="Flag anything taller as likely to be downscaled server-side.">
-        <select value={settings.maxHeight} onChange={(event) => set({ maxHeight: Number(event.target.value) })}>
-          <option value={720}>720p</option>
-          <option value={1080}>1080p</option>
-          <option value={2160}>2160p (4K)</option>
-          <option value={4320}>4320p (8K)</option>
-        </select>
-      </Field>
-
-      <Field
-        label="Compatible audio"
-        hint="What to do with a file where not one audio track plays everywhere. Only the offending tracks are ever encoded — the video is copied either way."
-      >
-        <select
-          value={settings.compatibilityAudio}
-          onChange={(event) => set({ compatibilityAudio: event.target.value as AppSettings['compatibilityAudio'] })}
-        >
-          <option value="add">Add an AAC track beside the originals, keeping them</option>
-          <option value="replace">Replace the tracks with AAC — the originals are not kept</option>
-          <option value="off">Neither — report it and leave the file alone</option>
-        </select>
-        {settings.compatibilityAudio === 'replace' ? (
-          <span className="muted">
-            A disc rip&rsquo;s lossless track is usually the reason the file is as large as it is, and replacing
-            is how you lose it. &ldquo;Add&rdquo; costs one more track and keeps it.
-          </span>
-        ) : null}
-        {settings.compatibilityAudio === 'off' ? (
-          <span className="muted">
-            Files like this will keep reporting as blocked, because nothing will be fixing them.
-          </span>
-        ) : null}
-      </Field>
-
-      <Field label="Image subtitles" inline hint="PGS/VobSub cannot be stored in MP4 at all.">
-        <input
-          type="checkbox"
-          checked={settings.dropImageSubtitlesOnMp4}
-          onChange={(event) => set({ dropImageSubtitlesOnMp4: event.target.checked })}
-        />
-        <span className="muted">Drop PGS/VobSub tracks when writing MP4</span>
-      </Field>
-    </section>
-  )
-}
-
 /**
  * One naming pattern, with a worked example under it.
  *
@@ -1562,6 +1788,8 @@ function CompatibilitySection(props: SettingsPanelProps): React.JSX.Element {
  * rule that matters is the one about what happens then.
  */
 function TemplateField({
+  setting,
+  note,
   label,
   hint,
   placeholder,
@@ -1572,6 +1800,8 @@ function TemplateField({
   shortNote,
   onChange
 }: {
+  setting: keyof AppSettings
+  note?: React.ReactNode
   label: string
   hint: string
   placeholder: string
@@ -1588,7 +1818,7 @@ function TemplateField({
   const lacking = nameFor(value, short, 'The.Source.Name.1080p')
 
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label} hint={hint} setting={setting} note={note}>
       <input
         type="text"
         value={value}
@@ -1632,58 +1862,78 @@ function TemplateField({
 }
 
 /**
- * Both patterns, and the fields they may use.
+ * The two naming patterns, one component each.
  *
  * Two of them because the two kinds of file have never been named the same
  * way, and one pattern covering both would decline to use itself on half a
  * library — an episode has no release year and a film has no season.
  */
-function FilenameTemplateField({
+function MovieTemplateField({
   settings,
-  set
+  set,
+  note
 }: {
   settings: AppSettings
   set: (patch: Partial<AppSettings>) => void
+  note?: React.ReactNode
 }): React.JSX.Element {
   return (
-    <>
-      <TemplateField
-        label="Name films"
-        hint="Leave empty to keep the name each file already has."
-        placeholder="{title} ({year})"
-        value={settings.movieTemplate}
-        presets={SUGGESTED_MOVIE_TEMPLATES}
-        full={{ title: 'Casino Royale', date: '2006-11-14', genre: 'Action' }}
-        short={{ title: 'Casino Royale' }}
-        shortNote="The same film with no release date"
-        onChange={(movieTemplate) => set({ movieTemplate })}
-      />
+    <TemplateField
+      setting="movieTemplate"
+      note={note}
+      label="Name films"
+      hint="Leave empty to keep the name each file already has."
+      placeholder="{title} ({year})"
+      value={settings.movieTemplate}
+      presets={SUGGESTED_MOVIE_TEMPLATES}
+      full={{ title: 'Casino Royale', date: '2006-11-14', genre: 'Action' }}
+      short={{ title: 'Casino Royale' }}
+      shortNote="The same film with no release date"
+      onChange={(movieTemplate) => set({ movieTemplate })}
+    />
+  )
+}
 
-      <TemplateField
-        label="Name episodes"
-        hint="Used for any file whose tags or name say which season and episode it is."
-        placeholder="{show} - S{season}E{episode} - {title}"
-        value={settings.episodeTemplate}
-        presets={SUGGESTED_EPISODE_TEMPLATES}
-        full={{
-          title: 'Ozymandias',
-          show: 'Breaking Bad',
-          season_number: '5',
-          episode_id: '14',
-          date: '2013-09-15'
-        }}
-        short={{ show: 'Breaking Bad', season_number: '5', episode_id: '14' }}
-        shortNote="The same episode with no name of its own"
-        onChange={(episodeTemplate) => set({ episodeTemplate })}
-      />
+function EpisodeTemplateField({
+  settings,
+  set,
+  note
+}: {
+  settings: AppSettings
+  set: (patch: Partial<AppSettings>) => void
+  note?: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <TemplateField
+      setting="episodeTemplate"
+      note={note}
+      label="Name episodes"
+      hint="Used for any file whose tags or name say which season and episode it is."
+      placeholder="{show} - S{season}E{episode} - {title}"
+      value={settings.episodeTemplate}
+      presets={SUGGESTED_EPISODE_TEMPLATES}
+      full={{
+        title: 'Ozymandias',
+        show: 'Breaking Bad',
+        season_number: '5',
+        episode_id: '14',
+        date: '2013-09-15'
+      }}
+      short={{ show: 'Breaking Bad', season_number: '5', episode_id: '14' }}
+      shortNote="The same episode with no name of its own"
+      onChange={(episodeTemplate) => set({ episodeTemplate })}
+    />
+  )
+}
 
-      {settings.movieTemplate.trim() === '' && settings.episodeTemplate.trim() === '' ? null : (
-        <p className="section-hint">
-          Fields: {TEMPLATE_TOKENS.map((token) => `{${token.key}}`).join(' ')} — a file missing any field you use
-          keeps the name it has, so nothing is ever written as half a title.
-        </p>
-      )}
-    </>
+/** The fields a pattern may use, shown once there is a pattern to use them in. */
+function TemplateTokensNote({ settings }: { settings: AppSettings }): React.JSX.Element | null {
+  if (settings.movieTemplate.trim() === '' && settings.episodeTemplate.trim() === '') return null
+  return (
+    <p className="section-hint">
+      Fields: {TEMPLATE_TOKENS.map((token) => `{${token.key}}`).join(' ')} — a file missing any field you use keeps the
+      name it has, so nothing is ever written as half a title.
+    </p>
   )
 }
 
@@ -1861,7 +2111,6 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
-      <FilenameTemplateField settings={settings} set={set} />
 
       <Field
         label="Originals"
@@ -2150,80 +2399,6 @@ function DismissRules(props: SettingsPanelProps): React.JSX.Element {
         <button onClick={() => set({ intakeDismissPatterns: [...rules, ''] })}>Add a name…</button>
       </div>
     </Field>
-  )
-}
-
-function TranscodingSection(props: SettingsPanelProps): React.JSX.Element {
-  const { settings, environment } = props
-  const set = props.onChange
-
-  const encoderOptions: { value: AppSettings['hardwareEncoder']; label: string; available: boolean }[] = [
-    { value: 'auto', label: 'Automatic', available: true },
-    { value: 'nvenc', label: 'NVIDIA NVENC', available: environment?.capabilities?.nvenc ?? false },
-    { value: 'qsv', label: 'Intel Quick Sync', available: environment?.capabilities?.qsv ?? false },
-    { value: 'amf', label: 'AMD AMF', available: environment?.capabilities?.amf ?? false },
-    { value: 'videotoolbox', label: 'Apple VideoToolbox', available: environment?.capabilities?.videotoolbox ?? false },
-    { value: 'none', label: 'CPU only (libx264/libx265)', available: true }
-  ]
-
-  return (
-    <section>
-      <h3>Transcoding</h3>
-      <p className="section-hint">
-        Only used when a file is set to Force transcode. Hardware encoders are verified with a real test encode at
-        startup, so a build that merely advertises one will not be offered here.
-      </p>
-
-      <Field label="Hardware encoder">
-        <select
-          value={settings.hardwareEncoder}
-          onChange={(event) => set({ hardwareEncoder: event.target.value as AppSettings['hardwareEncoder'] })}
-        >
-          {encoderOptions.map((option) => (
-            <option key={option.value} value={option.value} disabled={!option.available}>
-              {option.label}
-              {option.available || option.value === 'auto' || option.value === 'none' ? '' : ' — not available here'}
-            </option>
-          ))}
-        </select>
-      </Field>
-
-      <Field
-        label="Video codec"
-        hint="HEVC is about half the size at the same quality and is what every current client plays. Choose H.264 if anything on your network is old enough to need it."
-      >
-        <select
-          value={settings.transcodeVideoCodec}
-          onChange={(event) => set({ transcodeVideoCodec: event.target.value as 'h264' | 'hevc' })}
-        >
-          <option value="h264">H.264</option>
-          <option value="hevc">HEVC (Main 10)</option>
-        </select>
-      </Field>
-
-      <Field label="Quality" hint="Lower is better quality and a larger file. 21 is a good default.">
-        <input
-          type="number"
-          min={14}
-          max={34}
-          value={settings.videoQuality}
-          onChange={(event) => set({ videoQuality: Math.max(14, Math.min(34, Number(event.target.value) || 21)) })}
-        />
-      </Field>
-
-      <Field label="AAC bitrate per channel" hint="96 kbps per channel is transparent for most material.">
-        <input
-          type="number"
-          min={48}
-          max={256}
-          step={16}
-          value={settings.aacBitratePerChannel}
-          onChange={(event) =>
-            set({ aacBitratePerChannel: Math.max(48, Math.min(256, Number(event.target.value) || 96)) })
-          }
-        />
-      </Field>
-    </section>
   )
 }
 

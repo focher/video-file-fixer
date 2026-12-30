@@ -1984,6 +1984,19 @@ button.expander:hover:not(:disabled) {
   color: var(--text-dim);
 }
 
+.module-dials {
+  margin-top: 4px;
+}
+
+.module-dials .field {
+  margin-top: 10px;
+}
+
+.module-dials .dial-shared {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
 .module-codes {
   margin-top: 12px !important;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
