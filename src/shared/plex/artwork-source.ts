@@ -186,8 +186,24 @@ export interface ArtworkAnswer {
  * Files read without finding a picture before the scan stops. A season is a
  * dozen files; a show can be hundreds, and each read is a round trip over a
  * share. Past two dozen the neighbours are telling us they carry nothing.
+ *
+ * Read, not attempted: a file that could not be read says nothing about what
+ * the folder carries. `firstPicture` counts those against `FAILED_CAP`
+ * instead.
  */
 const READ_CAP = 24
+
+/**
+ * Reads that threw before the scan gives up on the folder entirely.
+ *
+ * A mount that has gone answers every candidate the same way, so without a
+ * bound of some kind a flat library would try every file in it. Twice the
+ * read budget rather than the same number: a scan that has failed twice for
+ * every read it is allowed to make is not a folder with two dozen awkward
+ * files in it, and two dozen awkward files is precisely the case `READ_CAP`
+ * must not be spent on.
+ */
+const FAILED_CAP = READ_CAP * 2
 
 /**
  * How many pictures a finder keeps the bytes of at once.
@@ -267,17 +283,74 @@ const DEPTH = 3
 /** The containers `readArtwork` can parse. Anything else costs no read at all. */
 const READABLE = new Set(['.m4v', '.mp4', '.mov'])
 
-/** Plex's edition forms: `Film (1989) {edition-Extended}` and `Film (1989) - Extended`. */
+/**
+ * The extras Plex knows, written out in words after a ` - `.
+ *
+ * Plex's own name for one of these is a bare hyphen and a keyword —
+ * `Film (1989)-deleted.m4v` — which `sameFilm` has never accepted, because
+ * the rest after the stem does not begin with ` - `. Written out the way
+ * people and other tools write it, `Film (1989) - Deleted Scenes.m4v` has
+ * exactly the shape of the edition suffix below it, and the two want
+ * opposite answers: an edition is the same film and its picture belongs on
+ * it, while a deleted-scenes reel carries a frame grab that would go into
+ * the film as its poster. The words are the only thing left to tell them
+ * apart.
+ *
+ * Normalised to letters and digits with any trailing `s` dropped, so
+ * `Deleted Scenes`, `deleted-scene` and `DELETED SCENES` are one entry.
+ *
+ * This list can only refuse. A suffix that is not on it is taken for an
+ * edition exactly as before, so a word missing here costs one neighbour and
+ * never puts a frame grab into somebody's film.
+ */
+const EXTRA_SUFFIXES = new Set([
+  'behindthescene',
+  'deleted',
+  'deletedscene',
+  'featurette',
+  'interview',
+  'scene',
+  'short',
+  'trailer',
+  'other',
+  'blooper',
+  'outtake',
+  'makingof',
+  'extra'
+])
+
+function isExtraSuffix(words: string): boolean {
+  const word = words.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  return EXTRA_SUFFIXES.has(word.endsWith('s') ? word.slice(0, -1) : word)
+}
+
+/**
+ * Plex's edition forms: `Film (1989) {edition-Extended}` and
+ * `Film (1989) - Extended` — but not `Film (1989) - Deleted Scenes`.
+ */
 function sameFilm(fileStem: string, stem: string): boolean {
   if (fileStem === stem) return true
   if (!fileStem.startsWith(stem)) return false
   const rest = fileStem.slice(stem.length)
-  return rest.startsWith(' {') || rest.startsWith(' - ')
+  if (rest.startsWith(' {')) return true
+  return rest.startsWith(' - ') && !isExtraSuffix(rest.slice(3))
 }
 
-/** A folder named `Season 2`, `Season 02` or `Specials`, which sits under its show. */
+/**
+ * A folder named `Season 2`, `Season 02`, `S02` or `Specials`, which sits
+ * under its show.
+ *
+ * `S02` is here because libraries built by other tools write it that way and
+ * this one reads them; `place.ts` only ever writes `Season NN`. Unrecognised,
+ * the folder reads as the show itself, so the scan never walks up to the
+ * other seasons and an episode whose own season carries nothing finds
+ * nothing. `Series 2` and `Staffel 2` are still not recognised: no library
+ * here is laid out that way, and widening this is the one direction that
+ * costs something — a folder wrongly taken for a season sends the scan up a
+ * level, into whatever else is there.
+ */
 function isSeasonFolder(name: string): boolean {
-  return /^(season[\s._-]*\d+|specials)$/i.test(name.trim())
+  return /^(s(eason)?[\s._-]*\d+|specials)$/i.test(name.trim())
 }
 
 interface Candidate {
@@ -327,6 +400,37 @@ export function artworkFinder(deps: ArtworkDeps): {
   }
 
   /**
+   * The same walk, remembered for the life of the finder.
+   *
+   * `scans` already caches an *answer*, keyed by the show and the season —
+   * which is what makes a season cost one scan. It does nothing for the
+   * season next door: a different key is a different answer, and under the
+   * old code each one walked the tree again from the top. Eight seasons of
+   * one show meant eight listings of one folder, and a flat `TV Shows/` is
+   * the shape that hurts — sixty show-and-season pairs in one selection, each
+   * one a full recursive listing of fifteen hundred entries over SMB, before
+   * the run has staged anything.
+   *
+   * Keyed by the directory alone, because `DEPTH` is the same every time it
+   * is called. The promise is cached, so two seasons starting at once share
+   * one walk rather than racing.
+   *
+   * What it holds is paths, not bytes: `heldPictures` is the thing with a
+   * bound on it, and this is the listing a scan would have had anyway. A
+   * folder that changes under a run is read as it was when the run started,
+   * which is already true of every answer in `scans`.
+   */
+  const listings = new Map<string, Promise<string[]>>()
+  function treeUnder(directory: string): Promise<string[]> {
+    let walk = listings.get(directory)
+    if (!walk) {
+      walk = filesUnder(directory, DEPTH).catch(() => [])
+      listings.set(directory, walk)
+    }
+    return walk
+  }
+
+  /**
    * Read candidates in order, stopping at the first picture or the cap.
    *
    * The winner's bytes are kept on the way past, so the file that triggered
@@ -335,17 +439,33 @@ export function artworkFinder(deps: ArtworkDeps): {
    */
   async function firstPicture(candidates: readonly Candidate[]): Promise<Candidate | undefined> {
     let read = 0
+    let failed = 0
     for (const candidate of candidates) {
-      if (read >= READ_CAP) return undefined
-      read++
+      /*
+       * Two budgets, because the two say different things.
+       *
+       * `READ_CAP` is the sentence at its declaration: two dozen neighbours
+       * read and none of them carrying a picture is the folder telling us it
+       * has none. A read that threw says nothing of the sort, and counting
+       * it here spent the budget on a share that dropped out — so a season
+       * whose twenty-fifth file does have a poster got none, reported as
+       * `nothing found` rather than as a scan that gave up.
+       *
+       * Failures are still counted, against `FAILED_CAP`, because each one
+       * is a round trip too and a mount that has gone answers every
+       * candidate the same way.
+       */
+      if (read >= READ_CAP || failed >= FAILED_CAP) return undefined
       try {
         const artwork = await readArtwork(candidate.path, host)
+        read++
         if (artwork) {
           pictures.put(candidate.path, artwork)
           return candidate
         }
       } catch {
         // A file that vanished or a read that timed out is one neighbour fewer.
+        failed++
       }
     }
     return undefined
@@ -373,7 +493,7 @@ export function artworkFinder(deps: ArtworkDeps): {
     const wanted = request.season ?? 0
 
     const candidates: Candidate[] = []
-    for (const path of await filesUnder(show, DEPTH)) {
+    for (const path of await treeUnder(show)) {
       const name = paths.basename(path)
       if (!READABLE.has(paths.extname(name).toLowerCase())) continue
       // The file being made may already be in the folder; it is not a neighbour.

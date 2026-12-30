@@ -233,6 +233,31 @@ describe('the files next door', () => {
     expect(listed).toHaveLength(3)
   })
 
+  it('finds last season’s picture when the folders are named S01 and S02', async () => {
+    // A library laid out by another tool: `TV Shows/Andor/S01`, not
+    // `Season 01`. Unrecognised, `S02` reads as the show itself, the scan
+    // never walks up to `S01`, and an episode of a season where nothing yet
+    // carries a picture is told nothing was found on a show that plainly
+    // has one.
+    files.clear()
+    put(`${SHOW}/S01/Andor - S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
+    put(`${SHOW}/S02/Andor - S2E1 - Sagrona.m4v`, mp4With(undefined))
+    const found = await finder.find(episodeRequest({ season: 2, directory: `${SHOW}/S02` }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+    expect(found?.from).toBe('the other files in Season 1')
+  })
+
+  it('lists the show folder once for a selection spanning two seasons', async () => {
+    // The answer is cached per season, so the second season was a second
+    // full walk of the same tree. Under a flat `TV Shows/` that is one
+    // recursive listing of the whole library per show-and-season pair in
+    // the selection, before anything has been staged.
+    expect((await finder.find(episodeRequest({ season: 2 })))?.artwork.bytes).toEqual(seasonTwoArt)
+    expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
+    // The show folder and its two season folders, once between them.
+    expect(listed).toHaveLength(3)
+  })
+
   it('keeps each season’s picture apart when they share one flat folder', async () => {
     files.clear()
     put(`${SHOW}/Andor S1E1 - Kassa.m4v`, mp4With(seasonOneArt))
@@ -489,6 +514,31 @@ describe('a film', () => {
     const found = await finder.find(filmRequest('Heathers (1989)'))
     expect(found?.artwork.bytes).toEqual(seasonOneArt)
   })
+
+  it('accepts the hyphenated edition form too', async () => {
+    put('/lib/Movies/Heathers (1989)/Heathers (1989) - Extended.m4v', mp4With(seasonOneArt))
+    const found = await finder.find(filmRequest('Heathers (1989)'))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('does not write a deleted-scenes reel’s frame grab into the film', async () => {
+    // The extras file sorts first, so it is read first and its frame grab
+    // becomes the film's poster — reported as "another copy of this film",
+    // and what Plex then shows as the tile for the film.
+    put('/lib/Movies/Heathers (1989)/Heathers (1989) - Deleted Scenes.m4v', mp4With(seasonTwoArt))
+    put('/lib/Movies/Heathers (1989)/Heathers (1989) - Extended.m4v', mp4With(seasonOneArt))
+    const found = await finder.find(filmRequest('Heathers (1989)'))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('refuses every extra Plex knows, however it is capitalised or pluralised', async () => {
+    for (const suffix of ['Deleted Scene', 'behindthescenes', 'FEATURETTES', 'Trailer', 'Making Of', 'Outtakes']) {
+      files.clear()
+      finder = make()
+      put(`/lib/Movies/Heathers (1989)/Heathers (1989) - ${suffix}.m4v`, mp4With(seasonTwoArt))
+      expect(await finder.find(filmRequest('Heathers (1989)')), suffix).toBeUndefined()
+    }
+  })
 })
 
 describe('when the next-door rung has nothing', () => {
@@ -512,6 +562,38 @@ describe('when the next-door rung has nothing', () => {
     put(`${SHOW}/Season 01/Andor - S1E99 - Art.m4v`, mp4With(seasonOneArt))
     expect(await finder.find(episodeRequest({ season: 1, episode: 100 }))).toBeUndefined()
     expect(reads).toBe(24)
+  })
+
+  it('still finds the poster behind two dozen files whose reads threw', async () => {
+    // A share that drops out part way, or two dozen headers that will not
+    // read. Every one of those spent a unit of the read budget, so the
+    // season that does carry a poster on its twenty-fifth file was told
+    // `nothing found` — the scan having given up rather than looked.
+    for (let i = 1; i <= 24; i++) {
+      put(`${SHOW}/Season 01/Andor - S1E${String(i).padStart(2, '0')} - Bad.m4v`, mp4With(undefined))
+    }
+    put(`${SHOW}/Season 01/Andor - S1E25 - Good.m4v`, mp4With(seasonOneArt))
+    const real = host.readRange
+    host.readRange = async (path, offset, length) => {
+      if (path.includes('Bad')) throw new Error('Operation timed out')
+      return real(path, offset, length)
+    }
+    const found = await finder.find(episodeRequest({ season: 1, episode: 100 }))
+    expect(found?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
+  it('gives up on a folder whose reads all throw', async () => {
+    for (let i = 1; i <= 80; i++) {
+      put(`${SHOW}/Season 01/Andor - S1E${String(i).padStart(2, '0')} - Bad.m4v`, mp4With(undefined))
+    }
+    let tried = 0
+    host.readRange = async () => {
+      tried++
+      throw new Error('Operation timed out')
+    }
+    expect(await finder.find(episodeRequest({ season: 1, episode: 100 }))).toBeUndefined()
+    // One range read each, and the scan stops rather than walking the folder.
+    expect(tried).toBe(48)
   })
 
   it('comes back empty rather than throwing when nothing answers', async () => {
