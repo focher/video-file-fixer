@@ -397,10 +397,13 @@ export type ArtworkRunOutcome =
 /**
  * How each outcome is said, in one place.
  *
- * A `Record` over the union rather than a chain of comparisons, so that a
- * sixth outcome fails to compile here instead of quietly going unnamed in
- * the sentence somebody reads — the same discipline `PLAN_FIELDS` enforces
- * on the plan. The order is the order they are counted in.
+ * A `Record` over the union rather than a chain of comparisons, so that an
+ * outcome added to the union fails to compile here instead of quietly going
+ * unnamed in the sentence somebody reads — the same discipline `PLAN_FIELDS`
+ * enforces on the plan. Written without a count of the members on purpose:
+ * it read "a sixth outcome" while the union had eight, two of them added by
+ * the release that left the number alone. The order is the order they are
+ * counted in.
  */
 export const ARTWORK_RUN_WORDS: Record<ArtworkRunOutcome, string> = {
   given: 'given a picture',

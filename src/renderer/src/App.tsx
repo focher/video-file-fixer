@@ -1620,7 +1620,9 @@ export default function App(): React.JSX.Element {
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which
                       // sources are asked, and in what order, is the list
-                      // under Settings \u2192 Metadata, and two of the three
+                      // under Settings \u2192 Metadata, and two of the five
+                      // in `ARTWORK_SOURCES` \u2014 the files next door and
+                      // Apple TV, the two whose `needs` is `nothing` \u2014
                       // need nothing set up.
                       disabled: !settings || !settings.artwork || artworkRun !== undefined,
                       disabledHint: artworkRun
