@@ -166,12 +166,23 @@ type ArtworkWrite = 'written' | 'already-there' | 'no-room' | 'not-written'
 /**
  * How each answer is reported on a repair whose whole content was a picture.
  *
- * Only `not-written` is `blocked`. A picture that did not fit leaves a file
- * that plays, needs nothing and is missing only a poster, and a red "nothing
- * can fix this" over it would be failing a repair over a picture — which is
- * the one thing this app's artwork path is never allowed to do. The row's
- * own sentence, and the line in the log beneath it, say what actually
- * happened; the heading only has to stop saying something false.
+ * Which is the whole of this table's reach, and the thing to hold on to when
+ * reading it. A picture that rides along with other work — `tryInPlace`,
+ * `tryTagsOnly` — never comes near these rows: both of those discard what
+ * `putArtworkInPlace` returned and report on the work they did, so a poster
+ * cannot fail a repair that had anything else in it. That is the rule, and
+ * it is kept where the return value is thrown away rather than here.
+ *
+ * Here there was nothing else. So `not-written` is `blocked`, and that is
+ * not the rule being broken: the one thing asked for did not happen, and a
+ * repair that did nothing it was asked to do has to say so.
+ *
+ * The other three are not that, and the distinction is the reason for the
+ * table. A picture that did not fit leaves a file that plays, needs nothing
+ * and is missing only a poster, and a red "nothing can fix this" over it
+ * would be saying something false about the film. The row's own sentence,
+ * and the line in the log beneath it, say what actually happened; the
+ * heading only has to stop saying something false.
  *
  * `whenRenamed` is the same sentence for a repair that also gave the file
  * its new name, and it is required rather than optional on purpose. Two of
@@ -1788,13 +1799,20 @@ export class RepairRunner {
        * line in the log at all — so the row said blocked and the log said
        * nothing, which is the worst answer available: the user is told
        * something went wrong and given no way to find out what.
+       *
+       * Nor is a directory. `HostStat` says which, and on macOS a folder
+       * stats with a size of its own — so without this the read below
+       * throws, and a folder somebody left at the poster's name reads as
+       * "the artwork could not be written" rather than as what it is.
        */
-      if (!stat || stat.sizeBytes === 0) {
+      if (!stat || stat.isDirectory || stat.sizeBytes === 0) {
         this.log(
           id,
           'info',
           'No artwork: the picture that was found is no longer there',
-          `Nothing was written. It was staged at ${from} and is now ${stat ? 'empty' : 'gone'}.`
+          `Nothing was written. It was staged at ${from} and is now ${
+            !stat ? 'gone' : stat.isDirectory ? 'a folder' : 'empty'
+          }.`
         )
         return 'not-written'
       }
@@ -2392,9 +2410,11 @@ export class RepairRunner {
     // a poster that is not there is no poster, never a failed repair. An
     // empty file is the same thing — ffmpeg refuses an input of no bytes, and
     // refusing it here is the difference between no picture and no repair.
+    // So is a directory at that name, which on macOS stats with a size:
+    // handed to ffmpeg as an input it fails the whole repair over a poster.
     const artworkPath = options.edits?.artworkPath
     const stated = artworkPath ? await this.host.stat(artworkPath).catch(() => undefined) : undefined
-    const artworkThere = stated && stated.sizeBytes > 0
+    const artworkThere = stated && !stated.isDirectory && stated.sizeBytes > 0
 
     const { args, encoderLabel, outputs } = buildRepairCommand({
       result,

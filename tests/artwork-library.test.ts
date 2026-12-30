@@ -139,7 +139,12 @@ async function poster(path: string, colour = 'red', size = '600x900'): Promise<s
  * Index at the front and both tracks tagged, so nothing about it needs
  * repairing and whatever a test is asking about is the only thing happening.
  */
-async function film(path: string, picture?: string, tags: Record<string, string> = {}): Promise<string> {
+async function film(
+  path: string,
+  picture?: string,
+  tags: Record<string, string> = {},
+  { faststart = true }: { faststart?: boolean } = {}
+): Promise<string> {
   await mkdir(join(path, '..'), { recursive: true })
   const metadata = Object.entries(tags).flatMap(([key, value]) => ['-metadata', `${key}=${value}`])
   await execFileAsync(
@@ -154,7 +159,10 @@ async function film(path: string, picture?: string, tags: Record<string, string>
       ...(picture ? ['-c:v:1', 'copy', '-disposition:v:1', 'attached_pic'] : []),
       '-metadata:s:v:0', 'language=eng', '-metadata:s:a:0', 'language=eng',
       ...metadata,
-      '-movflags', '+faststart',
+      // Index at the back where a test asks for it: that is the one plan the
+      // rules build for a file with nothing else wrong, and it is how to get
+      // a repair ffmpeg has to run without dropping a stream to do it.
+      ...(faststart ? ['-movflags', '+faststart'] : []),
       '-y', path
     ],
     { timeout: 120_000 }
@@ -853,6 +861,58 @@ describe('an edit whose only content is the picture', () => {
     expect(job.state, said(job)).toBe('done')
     expect(job.outcome).toBe('blocked')
     expect(said(job)).toContain('the picture that was found is no longer there')
+  }, 240_000)
+})
+
+/* ------------------------------------------------------------------ *
+ * And the third thing a poster's name can turn out to be
+ * ------------------------------------------------------------------ */
+
+/*
+ * Both guards asked only whether the file was there and whether it had any
+ * bytes, and on macOS a directory answers yes to both. What follows differs
+ * by path: the header write reads the range, throws, and reports the
+ * catch-all "the artwork could not be written"; the rewrite hands the
+ * directory to ffmpeg as an input and loses the whole repair over a poster.
+ */
+describe.skipIf(!enabled)('a folder sitting where the picture should be', () => {
+  it('is reported as no picture rather than as a write that failed', async () => {
+    const mine = await poster(join(dir, 'mine.jpg'), 'green', '400x600')
+    const path = await film(join(library, 'Dune (2021).m4v'), mine)
+    const folder = join(dir, 'folder.jpg')
+    await mkdir(folder, { recursive: true })
+
+    const where = settings()
+    const edits: MetadataEdit = { tags: {}, tracks: {}, replaceArtwork: true, artworkPath: folder }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome).toBe('blocked')
+    expect(said(job)).toContain('the picture that was found is no longer there')
+    expect(said(job), 'and which of the three it is').toContain('is now a folder')
+    expect(said(job), 'not the catch-all for a read that threw').not.toContain(
+      'The artwork could not be written'
+    )
+  }, 240_000)
+
+  it('does not cost the repair that was carrying it', async () => {
+    // The rewrite path: an ordinary repair ffmpeg has to run — the index is
+    // at the back — with a poster that is a folder. Handed over as `-i` it
+    // fails the whole repair: a film left unrepaired over a picture, which
+    // is the one thing this path may not do.
+    const path = await film(join(library, 'Dune (2021).m4v'), undefined, {}, { faststart: false })
+    const folder = join(dir, 'staged.jpg')
+    await mkdir(folder, { recursive: true })
+
+    const where = settings()
+    const probed = await probe(path)
+    expect(probed.faststart, 'the premise: a repair of its own to do').toBe(false)
+    const result = analyzeFile(probed, where)
+    const job = await run(result, where, { artworkPath: folder })
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome).toBe('repaired')
+    expect((await probe(path)).faststart, 'and it did it').toBe(true)
   }, 240_000)
 })
 
