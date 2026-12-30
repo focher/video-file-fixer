@@ -691,10 +691,13 @@ export function artworkRunQueued(report: ArtworkRunReport): ArtworkRunRow[] {
  *
  * A refusal is run-wide by construction: `cannotWriteInPlace` asks where the
  * library is and where repairs are written, and neither is a fact about any
- * one file. So every row of a refused run carries the same sentence, and
- * naming the files it applies to names the whole selection — four hundred
- * lines conveying nothing the one-line count above them did not. That
- * sentence is said once per run instead, in the banner.
+ * one file. It is asked last, after the three per-file answers, so a refused
+ * run still reports its `already-there`, `spoken-for` and `cannot-carry`
+ * rows one by one — what it refuses is every file it would otherwise have
+ * given a picture to. Those rows carry one sentence between them, identical
+ * on every one, so a line each repeats that sentence as many times as there
+ * are files and says nothing the count above them did not. It is said once
+ * for the run instead, in the banner.
  *
  * `could-not-look` is the opposite: it is a file that could not be read, for
  * a reason the file carries, and over a library of this size the reasons do

@@ -187,6 +187,22 @@ describe('the banner a finished artwork run leaves behind', () => {
     expect(banner, 'but they are not fine').not.toContain('those files are fine')
   })
 
+  /*
+   * The second thing the same sentence was false about, and the reason it is
+   * a fixture of its own rather than another row in the one above.
+   *
+   * "Missing only a picture" is said of a file that is missing nothing: an
+   * `already-there` row is a file that already carries one. A condition
+   * narrowed just far enough to let `could-not-look` out would pass the test
+   * above and go on saying this, so the two are asked separately.
+   */
+  it('does not say a file that already has a picture is missing one', () => {
+    show(ran([row('Heat (1995).m4v', 'given'), row('Alien (1979).m4v', 'already-there')]))
+    const banner = document.body.textContent ?? ''
+    expect(banner, 'it was left alone, which is true of it').toContain('The rest were left exactly as they were.')
+    expect(banner, 'but it is missing nothing').not.toContain('missing only a picture')
+  })
+
   it('does call a file nothing was found for fine', () => {
     show(ran([row('Alien (1979).m4v', 'nothing-found')]))
     expect(document.body.textContent).toContain('those files are fine and are missing only a picture')
