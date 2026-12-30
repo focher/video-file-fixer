@@ -1611,6 +1611,7 @@ export default function App(): React.JSX.Element {
                 <RescanSelected
                   count={selectedPaths.length}
                   busy={scanning || refreshing.size > 0}
+                  rescanning={refreshing.size > 0}
                   onRescan={() => void refreshSelected(selectedPaths)}
                 />
                 <MenuButton

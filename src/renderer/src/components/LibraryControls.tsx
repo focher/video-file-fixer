@@ -246,6 +246,8 @@ export function RescanSelected(props: {
   count: number
   /** A scan or another rescan is already reading files. */
   busy: boolean
+  /** Specifically a rescan is running, which the label says; a full scan disables the button without renaming it. */
+  rescanning: boolean
   onRescan: () => void
 }): React.JSX.Element {
   return (
@@ -260,7 +262,7 @@ export function RescanSelected(props: {
             : 'Re-read only the selected files from disk'
       }
     >
-      Rescan
+      {props.rescanning ? 'Rescanning…' : 'Rescan'}
     </button>
   )
 }
