@@ -1,20 +1,31 @@
 /**
  * What a bulk artwork run did, once it has finished.
  *
- * Moved out of `App.tsx` unchanged. It was four levels inside the Library
- * tab's JSX, which made it a thing that could only be grepped for: the tests
- * that held its sentences in place read the renderer's source and looked for
- * the shape of an expression, and a test that reads a file cannot tell a
- * sentence on the screen from a sentence in a comment above it. Here it can
- * be mounted and asked.
+ * It was written inline in `App.tsx`, and it is here for one reason: the one
+ * thing a run reports that somebody may have to act on file by file — the
+ * files it could not look at — reached them as a number inside a sentence and
+ * nothing else. `artworkRunProblems` had existed, exported and tested, with
+ * no caller anywhere in `src/` for as long as it had existed. A list has to
+ * be mounted to be believed, and a banner nested four levels inside the
+ * Library tab cannot be, so the banner became a component in order that the
+ * list under it could be pressed on rather than grepped for.
  *
- * Everything it says is said about a finished report and nothing else: no
- * host calls, no state of its own, and the only thing it can do is dismiss
- * itself.
+ * Everything here is said about a finished report and nothing else: no host
+ * calls, no state of its own, and the only thing it can do is dismiss itself.
+ *
+ * **What is said once per run and what is said once per file.** The two
+ * refusals are the app declining to work over the whole selection — a
+ * library on another machine, or repairs configured to be written elsewhere
+ * — so the reason is the same for every file and is said once, by
+ * `artworkSkipped`. A file that could not be looked at is the opposite: each
+ * one failed for its own reason, and over a library this size the reasons do
+ * not agree. That is why one of the two is a sentence and the other is a
+ * list, and it is the same distinction `artworkRunProblems` draws.
  */
 
 import {
   ARTWORK_REFUSAL_WORDS,
+  artworkRunProblems,
   describeArtworkRun,
   isArtworkRefusal,
   type ArtworkRefusal,
@@ -48,6 +59,7 @@ export default function ArtworkRunBanner({
   settings?: AppSettings
   onDismiss: () => void
 }): React.JSX.Element {
+  const problems = artworkRunProblems(report)
   return (
     <div className="banner">
       <strong>Artwork: {describeArtworkRun(report)}.</strong>{' '}
@@ -57,7 +69,18 @@ export default function ArtworkRunBanner({
           ? 'Each file given one has a repair on the Jobs tab, which writes the picture into the header without copying the film. '
           : ''}
         {report.rows.some((row) => row.outcome !== 'given' && !isArtworkRefusal(row.outcome))
-          ? 'The rest were left exactly as they were. Nothing found and nothing to put it in are not faults \u2014 those files are fine and are missing only a picture. '
+          ? 'The rest were left exactly as they were. '
+          : ''}
+        {/*
+          Said only where there is a file it is about.
+          Until this banner listed the failures it swept them in with the
+          ordinary answers, so a run of forty given and one unreadable
+          printed "those files are fine and are missing only a picture"
+          directly above the file that is not fine. It names the two
+          outcomes it is about and is shown when one of them happened.
+        */}
+        {report.rows.some((row) => row.outcome === 'nothing-found' || row.outcome === 'cannot-carry')
+          ? 'Nothing found and nothing to put it in are not faults \u2014 those files are fine and are missing only a picture. '
           : ''}
         {/*
           The refusals, which are not about the files at all.
@@ -86,6 +109,42 @@ export default function ArtworkRunBanner({
           ? `Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. ${howToSetUpNaming(settings, 'either')} The pictures themselves are looked up online and need no key of their own.`
           : ''}
       </span>
+      {/*
+        Nothing at all when nothing failed, which is the ordinary run. An
+        empty panel or a "0 problems" line would be a permanent fixture
+        reporting the absence of an exceptional event, and a fixture is read
+        once and never again — which is how the one run in fifty that does
+        have something to say would go unread.
+      */}
+      {problems.length > 0 ? (
+        <>
+          <div className="artwork-problems-title">
+            {problems.length === 1
+              ? '1 file could not be looked at:'
+              : `${problems.length} files could not be looked at:`}
+          </div>
+          {/*
+            Every one of them, scrolling rather than cut off at ten with "and
+            94 more". A mount that drops mid-run fails files in the hundreds,
+            and the file somebody needs to see is as likely to be the
+            hundredth as the first.
+
+            Keyed and titled by the path because the name is not unique in a
+            library laid out by folder — two shows have an `S01E02.m4v` —
+            while the name is what somebody recognises, so the name is shown
+            and the path is there to settle it.
+          */}
+          <ul className="artwork-problems">
+            {problems.map((row) => (
+              <li key={row.path} title={row.path}>
+                <span className="artwork-problems-name">{row.fileName}</span>
+                {' \u2014 '}
+                {row.problem ?? 'no reason was recorded'}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
       <button className="ghost" style={{ marginLeft: 8 }} onClick={onDismiss}>
         Dismiss
       </button>

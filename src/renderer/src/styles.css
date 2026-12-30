@@ -673,6 +673,38 @@ button.primary.danger:hover:not(:disabled) {
   color: var(--text);
 }
 
+/*
+ * The files a bulk artwork run could not look at.
+ *
+ * Every one of them, scrolling rather than cut off with "and 94 more": a
+ * mount that drops partway through fails files in the hundreds, and the one
+ * somebody has to see is as likely to be the hundredth as the first. The box
+ * is bounded so that a bad run does not push the whole tab off the screen.
+ */
+.artwork-problems-title {
+  margin-top: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.artwork-problems {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.artwork-problems li {
+  margin-bottom: 4px;
+}
+
+/* The name is what somebody recognises in a list of reasons, so it is the
+   part that is not dimmed. */
+.artwork-problems-name {
+  color: var(--text);
+}
+
 /* ---------- drop zone ---------- */
 
 .dropzone {

@@ -680,7 +680,30 @@ export function artworkRunQueued(report: ArtworkRunReport): ArtworkRunRow[] {
   return report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)
 }
 
-/** The rows that are a failure, which is only ever the one kind. */
+/**
+ * The rows that are a failure, which is only ever the one kind.
+ *
+ * `ArtworkRunBanner` lists these, one line each, and it is the only list the
+ * run has. The question that keeps being asked of this filter is whether the
+ * two refusals belong in it, since they are the other rows carrying a
+ * `problem` somebody can read. They do not, and the reason is what a list is
+ * for rather than what a row contains.
+ *
+ * A refusal is run-wide by construction: `cannotWriteInPlace` asks where the
+ * library is and where repairs are written, and neither is a fact about any
+ * one file. So every row of a refused run carries the same sentence, and
+ * naming the files it applies to names the whole selection — four hundred
+ * lines conveying nothing the one-line count above them did not. That
+ * sentence is said once per run instead, in the banner.
+ *
+ * `could-not-look` is the opposite: it is a file that could not be read, for
+ * a reason the file carries, and over a library of this size the reasons do
+ * not agree. Which files those were is the whole of the information, and
+ * there is nowhere else to get it.
+ *
+ * The other five outcomes are ordinary answers about an ordinary file and
+ * are not listed at all — see `ArtworkRunOutcome`.
+ */
 export function artworkRunProblems(report: ArtworkRunReport): ArtworkRunRow[] {
   return report.rows.filter((row) => row.outcome === 'could-not-look')
 }

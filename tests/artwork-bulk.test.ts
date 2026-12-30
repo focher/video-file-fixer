@@ -1417,9 +1417,8 @@ describe('giving a whole selection its artwork', () => {
      * `ArtworkRunBanner`, and with it out of a source-text assertion: that
      * each refusal is named by itself — so the one somebody can undo is not
      * counted in with the one they cannot — is now pressed on the rendered
-     * banner, which is now a component that can be mounted and asked —
-     * which a sentence buried four levels inside the Library tab could not
-     * be, and which is why it moved.
+     * banner in `tests/dom/artwork-run-banner.test.tsx`, which can tell a
+     * sentence on the screen from a sentence in the file.
      */
   })
 
@@ -1449,6 +1448,29 @@ describe('giving a whole selection its artwork', () => {
     // The original is untouched, picture and all.
     expect(await readArtwork(path, localHost())).toBeUndefined()
   }, 240_000)
+
+  /*
+   * The seam, which is the thing this task was for.
+   *
+   * `artworkRunProblems` was exported, had six tests of its own and was
+   * reviewed clean while nothing in `src/` called it — the second dead
+   * export in two releases. Its home is `ArtworkRunBanner`, whose own tests
+   * live in `tests/dom/artwork-run-banner.test.tsx` and press on the
+   * rendered list; what a document test cannot answer is whether the app
+   * ever mounts the component, which is the half that was wrong. So that is
+   * asserted here, and only as identifiers — which a reformat cannot move
+   * and a deletion cannot leave behind.
+   */
+  it('mounts the banner that lists them, so the list is on a screen somebody sees', async () => {
+    const source = await readFile(app, 'utf8')
+    expect(source, 'the Library imports the banner').toContain("from './components/ArtworkRunBanner.js'")
+    expect(source, 'and renders it').toContain('<ArtworkRunBanner')
+    const banner = await readFile(
+      fileURLToPath(new URL('../src/renderer/src/components/ArtworkRunBanner.tsx', import.meta.url)),
+      'utf8'
+    )
+    expect(banner, 'and the banner is what calls the extractor').toContain('artworkRunProblems(report)')
+  })
 
   /*
    * Not that the `Record` has a key for every outcome — the compiler says
