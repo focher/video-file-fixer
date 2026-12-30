@@ -101,6 +101,38 @@ function u32(bytes: Uint8Array, at: number): number {
   return ((bytes[at] << 24) >>> 0) + (bytes[at + 1] << 16) + (bytes[at + 2] << 8) + bytes[at + 3]
 }
 
+/**
+ * A box's 64-bit size, or nothing when it is not a length this can count in.
+ *
+ * The extended size field is the one every film over four gigabytes uses: a
+ * single `mdat` past `0xffffffff` bytes cannot say so in the 32-bit field, so
+ * it writes `1` there and the real length as sixty-four bits after the type.
+ *
+ * This used to refuse any size whose high word was set, on the reasoning that
+ * nothing needing one could be a header. True of the box being *read* and
+ * false of the box being *stepped over*, which is the whole of what the walk
+ * does: `mdat` is exactly such a box, and refusing it stopped the walk dead
+ * before `moov`. On a file with its header at the back — which is every file
+ * `mp4tags` has touched, and ffmpeg's own output without faststart — that
+ * made `readArtwork` and `readFreeformTags` answer "nothing" for every film
+ * over four gigabytes. ffprobe reads the whole file and had no such trouble,
+ * so the panes showed a cover-art stream and no picture beside it.
+ *
+ * `mp4-patch.ts`'s own walk has always read the field properly; this is the
+ * same reading, and the two are meant to stay the same.
+ *
+ * Above `Number.MAX_SAFE_INTEGER` a byte count stops being exact, and a box
+ * claiming one is a corrupt header rather than a very large film. That is a
+ * refusal, not a clamp: walking on from a length we cannot represent would
+ * land the next read at an offset that is off by an unknowable amount.
+ */
+function sixtyFour(bytes: Uint8Array, at: number): number | undefined {
+  const high = u32(bytes, at)
+  const low = u32(bytes, at + 4)
+  const size = high * 0x1_0000_0000 + low
+  return Number.isSafeInteger(size) ? size : undefined
+}
+
 function putU32(bytes: Uint8Array, at: number, value: number): void {
   bytes[at] = (value >>> 24) & 0xff
   bytes[at + 1] = (value >>> 16) & 0xff
@@ -116,10 +148,10 @@ export function boxesIn(bytes: Uint8Array, start: number, end: number): Box[] {
     let size = u32(bytes, at)
     let header = 8
     if (size === 1) {
-      // A 64-bit size. Anything needing the high word is far larger than a
-      // header, so a file claiming one here is not one this will touch.
-      if (at + 16 > end || u32(bytes, at + 8) !== 0) return found
-      size = u32(bytes, at + 12)
+      if (at + 16 > end) return found
+      const large = sixtyFour(bytes, at + 8)
+      if (large === undefined) return found
+      size = large
       header = 16
     } else if (size === 0) {
       size = end - at
@@ -616,8 +648,13 @@ async function boxesBetween(
     let size = u32(header, 0)
     let headerSize = 8
     if (size === 1) {
-      if (header.length < 16 || u32(header, 8) !== 0) break
-      size = u32(header, 12)
+      if (header.length < 16) break
+      // The extended size, read whole. See `sixtyFour`: refusing the high
+      // word here is what hid every tag and every poster on a film over
+      // four gigabytes whose header sits behind the film.
+      const large = sixtyFour(header, 8)
+      if (large === undefined) break
+      size = large
       headerSize = 16
     } else if (size === 0) {
       size = end - at
