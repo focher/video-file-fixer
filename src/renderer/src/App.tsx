@@ -39,7 +39,13 @@ import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
 import { looksLikeEpisode } from '@shared/plex/naming.js'
 import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
-import { describeArtworkRun, type ArtworkRunReport } from '@shared/plex/library-artwork.js'
+import {
+  ARTWORK_REFUSAL_WORDS,
+  describeArtworkRun,
+  isArtworkRefusal,
+  type ArtworkRefusal,
+  type ArtworkRunReport
+} from '@shared/plex/library-artwork.js'
 import {
   anythingAskable,
   howToSetUpNaming,
@@ -151,6 +157,21 @@ function readArrivalSort(): IntakeSortState {
   } catch {
     return DEFAULT_INTAKE_SORT
   }
+}
+
+/**
+ * How many files one refusal skipped, and why, or nothing if it skipped none.
+ *
+ * One sentence for the whole run rather than one per row: the reason is the
+ * same for every file it refused — a setting, or where the library is — and
+ * four hundred copies of it is a wall of text saying one thing four hundred
+ * times. The rows keep their own copy for anything that lists them.
+ */
+function artworkSkipped(report: ArtworkRunReport, outcome: ArtworkRefusal): string {
+  const skipped = report.rows.filter((row) => row.outcome === outcome).length
+  if (skipped === 0) return ''
+  const them = skipped === 1 ? '1 file was' : `${skipped} files were`
+  return `${them} skipped rather than copied. ${ARTWORK_REFUSAL_WORDS[outcome]} `
 }
 
 /** The folders to re-scan for "Refresh all": every scan root, minus any inside another. */
@@ -1567,7 +1588,12 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'artwork',
                       label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
-                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film',
+                      // What it will not do, as well as what it will. The
+                      // second half of this sentence is a promise, and a
+                      // file that cannot take a header edit — on another
+                      // machine, not an MP4, repairs written somewhere else
+                      // — is skipped rather than quietly copied to keep it.
+                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. Any file that could only take one by being copied is skipped, and the run says which and why',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which
@@ -1720,9 +1746,21 @@ export default function App(): React.JSX.Element {
                     {artworkReport.rows.some((row) => row.outcome === 'given')
                       ? 'Each file given one has a repair on the Jobs tab, which writes the picture into the header without copying the film. '
                       : ''}
-                    {artworkReport.rows.some((row) => row.outcome !== 'given')
+                    {artworkReport.rows.some((row) => row.outcome !== 'given' && !isArtworkRefusal(row.outcome))
                       ? 'The rest were left exactly as they were. Nothing found and nothing to put it in are not faults \u2014 those files are fine and are missing only a picture. '
                       : ''}
+                    {/*
+                      The refusals, which are not about the files at all.
+                      Said separately from the line above because they are
+                      not "nothing to do": the picture was there to be
+                      written, and the only way left to write it was to copy
+                      the film — which is the one thing this app will not do
+                      for a poster, over a selection, however many files it
+                      is. Each row carries the same sentence; it is said once
+                      here rather than four hundred times.
+                    */}
+                    {artworkSkipped(artworkReport, 'another-machine')}
+                    {artworkSkipped(artworkReport, 'not-in-place')}
                     {/*
                       Said only when it is both true and worth acting on: a
                       file nobody is beside can only be given a picture once

@@ -1209,6 +1209,32 @@ describe('giving a whole selection its artwork', () => {
   })
 
   /*
+   * The two sentences that made this a bug rather than a surprise.
+   *
+   * "Without copying the film" was printed on the button and in the banner
+   * while the run behind them queued repairs that copied films — the refusal
+   * fell through to the ordinary remux and nothing said so. A user-visible
+   * string that asserts more than the code does is the shape this defect
+   * keeps coming back in, so both halves are held here: the promise stays,
+   * and beside it the sentence that makes it true.
+   */
+  it('says on the button and in the banner what the run will not do', async () => {
+    const source = await readFile(app, 'utf8')
+    const item = source.slice(source.indexOf("key: 'artwork'"), source.indexOf("key: 'metadata'"))
+    // The hint itself, not the comment above it: a comment explaining the
+    // promise is not the promise, and a test that reads one passes while the
+    // sentence on the screen says something else.
+    const hint = /hint: '([^']*)'/.exec(item)?.[1]
+    expect(hint, 'the artwork item has a hint').toBeDefined()
+    expect(hint, 'the promise is still made, because it is now kept').toContain('without copying the film')
+    expect(hint, 'and the hint says what is given up to keep it').toContain('is skipped')
+    // The banner names each refusal by itself, so the one somebody can undo
+    // is not counted in with the one they cannot.
+    expect(source).toContain("artworkSkipped(artworkReport, 'another-machine')")
+    expect(source).toContain("artworkSkipped(artworkReport, 'not-in-place')")
+  })
+
+  /*
    * And the other half of the rule, which is the half that keeps it from
    * being a loss of function.
    *
