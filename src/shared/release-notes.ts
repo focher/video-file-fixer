@@ -74,6 +74,13 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           'instead of replacing it, and takes them out again when everything on screen is ticked. A filter can ' +
           'hide rows you ticked; each list now says how many, so the count on the Actions menu and the rows you ' +
           'can see agree about what it will touch.'
+      },
+      {
+        title: 'A repair cancelled while its file was being looked at now says cancelled',
+        body:
+          'Before a repair starts work on a file it looks at it first, and a repair cancelled during that look ' +
+          'used to leave its row saying running for a repair that no longer existed \u2014 so Cancel all could ' +
+          'leave a row stuck there. The row now says cancelled.'
       }
     ]
   },
