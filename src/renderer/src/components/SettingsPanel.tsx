@@ -855,7 +855,7 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
       <Field
         setting="preferredAudioLanguage"
         label="Preferred audio language"
-        hint="Video File Fixer treats the video track’s own language tag as the file’s primary language; when the video track has no tag, this decides. Every rule that asks what language a file is in reads the answer, so it is not on any one rule’s card."
+        hint="A file’s primary language is, in order: a language you set by hand on its video track, then the video track’s own tag. Only when neither is there is this language used, and then only if a tagged audio track (commentary left out) is in it. Otherwise the language most audio tracks share is used, then the first tagged audio track’s, then the setting for untagged audio. Every rule that asks what language a file is in reads the answer, so it is not on any one rule’s card."
       >
         <LanguageSelect
           label="Preferred audio language"

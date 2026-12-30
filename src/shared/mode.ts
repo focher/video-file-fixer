@@ -76,8 +76,8 @@ export function effectiveMode(path: string, overrides: ModeOverrides, fallback: 
 /**
  * The mode a repair actually runs in.
  *
- * `explicit` is a mode chosen for this one repair — the "Force transcode
- * selected" buttons — and wins over the file's own, with one exception:
+ * `explicit` is a mode chosen for this one repair — a choice made inside the
+ * Repair dialog — and wins over the file's own, with one exception:
  * report-only. A file, or a folder, set to report-only is never written to,
  * however the repair was started; otherwise the setting would only be a
  * suggestion.
