@@ -472,7 +472,7 @@ It was checked by reading, and no test pins it (see the last paragraph).
 
 - **Every place that reads the setting is a search.** The finder
   (`artwork-source.ts:620`), the run over a selection's staging step
-  (`library-artwork.ts:234`) and its start (`library-artwork.ts:538`), the
+  (`library-artwork.ts:234`) and its start (`library-artwork.ts:541`), the
   conveyor's lookup (`intake/run.ts:683`), and the greyed *Give artwork*
   menu item (`App.tsx:1625`). Those are the only reads of `settings.artwork`
   outside the Settings screen itself.
@@ -509,6 +509,62 @@ the first of these in its own words.
 No test pins a paste with the setting off, so nothing would fail if a read of
 `settings.artwork` were added to the write path. Anyone adding one should check
 which side of `library-artwork.ts:233` it is on.
+
+### 8.2 Known limitation: *Give artwork* overrides Report only for staging but not for writing
+
+**This is a gap, not a decision. It is recorded here so the next audit finds a
+decision to make rather than a bug to rediscover. The behaviour was left alone
+in 0.8.13 deliberately — refusing a Report-only file would be a new outcome in
+a release that was shipping — and the strings that asserted the write were
+corrected instead.**
+
+A run over a selection has two halves, and they disagree about what pressing
+the button means for a file whose mode is Report only.
+
+- **The staging half ignores Report only.** `oneFileInTheRun` hands
+  `mode: 'safe-remux'` to `stage` as a literal (`library-artwork.ts:688`),
+  whatever the file's own mode is, with a comment above it saying pressing the
+  button is the instruction. So the guard at `library-artwork.ts:247` — the
+  one that exists to stop a hidden poster being written beside a Report-only
+  film — can never fire on this path. A picture is found, staged on disk, and
+  the row comes out `given`.
+- **The queue half does not ignore it.** `App.tsx` enqueues each `given` row
+  with an explicit `'safe-remux'`, and the bridge puts that through
+  `repairModeFor` (`bridge/tauri.ts:1881`), whose first line is
+  `if (own === 'report') return 'report'` (`shared/mode.ts:92`) — report-only
+  wins over an explicit mode on purpose. The job then takes the early return
+  in `RepairRunner.enqueue` (`runner.ts:1230`) and finishes
+  `skipped / Report-only mode — nothing was written`.
+
+So: set a folder to Report only, select forty files in it, press **Give
+artwork**. The banner says forty were given a picture. Nothing is written into
+any of them. The staged posters are not left behind — a skipped job has ended,
+so `posterStore.noteJob` removes the picture it held (`library-artwork.ts:103-107`)
+— so there is no litter and nothing is damaged. The report is simply false.
+
+**What closing it properly requires a decision about:** whether a Report-only
+file should be refused by the run outright. The two coherent answers are:
+
+1. **Refuse it.** Give `ArtworkRunOutcome` a ninth member for "this file is
+   Report only", decided in `oneFileInTheRun` beside the other per-file
+   answers, so the picture is never fetched and the row says why. This is the
+   honest report and costs a new outcome, new words in `ARTWORK_RUN_WORDS`,
+   and a sentence in the banner. It also needs the run to *know* the modes:
+   `LibraryArtworkDeps` carries `AppSettings` but not `ModeOverrides`, which
+   live in renderer state and are passed to the bridge separately — so the
+   overrides have to reach `artworkForSelection`, and that is the real cost.
+2. **Honour the button in both halves.** Make the queued repair run as
+   `safe-remux` for a file this run staged a picture for, on the argument
+   already written at `library-artwork.ts:657-662`: pressing the button is the
+   instruction, exactly as pressing Save on the metadata screen is. This
+   contradicts the promise `repairModeFor` was written to keep ("otherwise the
+   setting would only be a suggestion") and should not be taken lightly.
+
+Neither is right by default, and nobody has asked for either. Until one is
+chosen, the behaviour above is what the app does, and
+`tests/artwork-bulk.test.ts` pins it — *'counts a Report-only file as given a
+picture, and then writes nothing into it'* — so whichever answer is taken, that
+test is the one that goes red and has to be rewritten rather than deleted.
 
 ---
 
