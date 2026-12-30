@@ -150,8 +150,8 @@ export const trackOrder: CheckModule = {
       )
       const wanted =
         subtitleTracks.find((s) => s.index === state.defaultSubtitleIndex) ??
-        readable.find((s) => !looksForced(s) && !looksSdh(s)) ??
-        readable.find((s) => !looksForced(s)) ??
+        readable.find((s) => !looksForced(s, subtitles) && !looksSdh(s)) ??
+        readable.find((s) => !looksForced(s, subtitles)) ??
         readable[0]
 
       if (wanted && wanted.index !== firstSubtitle.index) {

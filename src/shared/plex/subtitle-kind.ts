@@ -248,8 +248,8 @@ function forcedCeiling(largest: number): number {
 }
 
 /**
- * Whether a `forced` verdict was reached by measuring this track against a
- * larger one, rather than by the floor alone.
+ * Whether this track is far shorter than the largest subtitle track in the
+ * same file — the share half of the forced test, asked on its own.
  *
  * The forced test is `count < max(FORCED_FLOOR, FORCED_SHARE × largest)`, and
  * the two halves of that maximum are not equally trustworthy. The share is a
@@ -264,15 +264,29 @@ function forcedCeiling(largest: number): number {
  * Which matters because of what is done with the answer. Writing `forced` on
  * what is really the file's only subtitle track makes Plex hide it by
  * default, and the viewer loses their subtitles with nothing on screen to say
- * why. That is a file made worse by this app, and it is far worse than a
- * track left unnamed and unflagged — the state every one of these files is
+ * why. Choosing that same track as the default subtitle is the identical harm
+ * from the other side — full English subtitles over English dialogue — and it
+ * is the cheaper of the two to inflict, because a default flag is a
+ * fixed-width field and a whole library of them can be written in an
+ * afternoon. That is a file made worse by this app, and it is far worse than
+ * a track left unnamed and unflagged — the state every one of these files is
  * in today.
  *
- * So this is asked wherever a forced verdict is about to be *written into a
- * file*, and nowhere else. The classification itself is untouched: the panel
- * still says `forced`, because that is what the measurement says, and
- * `looksForced` still honours it for the questions that only choose between
- * tracks already in the file.
+ * The name says the strong thing this tests rather than the weak thing it
+ * could be read as. It is not "the file holds something larger"; it is "this
+ * track is under a seventh of the largest", which is a claim about this
+ * track's size and not about the company it keeps. An earlier name promised
+ * the weaker reading, and the gap between the two is where a 120-cue track
+ * beside a 600-cue one lived: forced enough to be chosen as somebody's
+ * default subtitle, not forced enough to have the flag written on it.
+ *
+ * So this is asked once, inside `whyForced`, rather than by each rule that
+ * acts on a forced verdict. Both of those rules used to ask it for
+ * themselves and `looksForced` did not ask it at all, which is two predicates
+ * disagreeing about one track — the shape of bug this release has already
+ * paid for once. The classification itself is untouched: the panel still says
+ * `forced`, because that is what the measurement says and the panel acts on
+ * nothing.
  *
  * It answers from the container's own counts, which is all a check can see —
  * the parsed sizes the ladder may have used are not kept anywhere. A file
@@ -281,7 +295,7 @@ function forcedCeiling(largest: number): number {
  * a line in a panel, and a wrong one survives into Plex and is read back as
  * truth by the next scan.
  */
-export function forcedAgainstALargerTrack(
+export function farShorterThanTheLargestTrack(
   stream: SubtitleStream,
   fileSubtitles: readonly SubtitleStream[]
 ): boolean {

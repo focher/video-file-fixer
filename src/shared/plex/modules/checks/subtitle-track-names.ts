@@ -33,7 +33,7 @@
 import type { CheckModule } from '../framework.js'
 import { isKnownLanguage, isUndefinedLanguage, languageName, normalizeLanguage } from '../../../languages.js'
 import { isTextSubtitle } from '../../rules.js'
-import { forcedAgainstALargerTrack } from '../../subtitle-kind.js'
+import { farShorterThanTheLargestTrack } from '../../subtitle-kind.js'
 import { effectiveLanguage } from './track-language.js'
 import type { Finding, SubtitleStream, SubtitleTrackKind, TrackPlanChange } from '../../../types.js'
 
@@ -165,9 +165,9 @@ export const subtitleTrackNames: CheckModule = {
        */
       if (!isKnownLanguage(language)) continue
 
-      if (identity === 'forced' && !stream.disposition.forced && !forcedAgainstALargerTrack(stream, subtitles)) {
-        // Nothing larger in the file to have measured it against, so the
-        // floor answered on its own. See `forcedAgainstALargerTrack`: that is
+      if (identity === 'forced' && !stream.disposition.forced && !farShorterThanTheLargestTrack(stream, subtitles)) {
+        // Nothing in the file this track is far shorter than, so the floor
+        // answered on its own. See `farShorterThanTheLargestTrack`: that is
         // the one count-confident answer that can cost a viewer their only
         // subtitle track, and it is not written.
         continue

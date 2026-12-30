@@ -228,6 +228,11 @@ describe('the names it writes', () => {
 describe('the app can read back what it writes', () => {
   /** The track as it will be once the repair has written the name. */
   const asWritten = (name: string | undefined): SubtitleStream => subtitle({ index: 9, title: name })
+  /** Read back on its own, which is how the next scan meets it: title only. */
+  const readBack = (name: string | undefined): boolean => {
+    const stream = asWritten(name)
+    return looksForced(stream, [stream])
+  }
 
   it('reads its own forced and SDH names back correctly', () => {
     const forced = analyse([
@@ -237,18 +242,18 @@ describe('the app can read back what it writes', () => {
     const sdh = analyse([subtitle({ index: 2, cueCount: 2_000, identity: 'sdh', identityConfidence: 'read' })])
     const full = analyse([subtitle({ index: 2, cueCount: 2_000, identity: 'full', identityConfidence: 'read' })])
 
-    expect(looksForced(asWritten(nameOf(forced, 2)))).toBe(true)
+    expect(readBack(nameOf(forced, 2))).toBe(true)
     expect(looksSdh(asWritten(nameOf(forced, 2)))).toBe(false)
 
     expect(looksSdh(asWritten(nameOf(sdh, 2)))).toBe(true)
-    expect(looksForced(asWritten(nameOf(sdh, 2)))).toBe(false)
+    expect(readBack(nameOf(sdh, 2))).toBe(false)
 
     // And the plain name says neither, which is the whole of what it claims.
     // Asserted present first: both predicates answer no to a track with no
     // name at all, so without this the half that matters passes vacuously.
     const plain = nameOf(full, 2)
     expect(plain).toBe('English')
-    expect(looksForced(asWritten(plain))).toBe(false)
+    expect(readBack(plain)).toBe(false)
     expect(looksSdh(asWritten(plain))).toBe(false)
   })
 })

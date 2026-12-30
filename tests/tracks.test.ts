@@ -8,6 +8,7 @@ import {
   resolvePrimaryLanguage
 } from '@shared/plex/tracks.js'
 import { resolveTracks } from '@shared/plex/modules/track-resolution.js'
+import type { SubtitleStream } from '@shared/types.js'
 import { audio, flags, mainAudio, mkv, subtitle, video } from './fixtures.js'
 
 const settings = DEFAULT_SETTINGS
@@ -246,6 +247,46 @@ describe('resolveTracks — subtitles', () => {
     expect(resolution.defaultSubtitleIndex).toBe(2)
   })
 
+  it('does not make the only English track the default over English dialogue', () => {
+    /*
+     * The whole reason the floor-only guard exists, asked of the rules
+     * rather than of the predicate.
+     *
+     * `preferForcedSubtitles` and a preferred subtitle language of English
+     * are both defaults, so on an English film this branch runs over every
+     * file in the library. A 140-cue English track with nothing larger
+     * beside it is `forced` by the floor alone; acting on that writes a
+     * default flag — a fixed-width header edit, so fast and cheap across a
+     * bulk run — and the viewer gets full English subtitles over English
+     * dialogue. Nothing on screen says why.
+     */
+    const file = mkv([
+      video({ language: 'eng' }),
+      audio({ index: 1, language: 'eng' }),
+      subtitle({ index: 2, language: 'eng', cueCount: 140, identity: 'forced', identityConfidence: 'counted' })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+
+    expect(settings.preferForcedSubtitles, 'the branch under test ships on').toBe(true)
+    expect(resolution.defaultSubtitleIndex).toBeUndefined()
+    expect(resolution.changes).not.toContainEqual(expect.objectContaining({ streamIndex: 2, setDefault: true }))
+    // And the flag the other rule would write is withheld for the same reason.
+    expect(resolution.changes).not.toContainEqual(expect.objectContaining({ streamIndex: 2, setForced: true }))
+  })
+
+  it('still brings up a forced track that a larger one in the file measured it against', () => {
+    // The other half: with a full track beside it the share answers, and
+    // the signs track is the one that belongs on screen.
+    const file = mkv([
+      video({ language: 'eng' }),
+      audio({ index: 1, language: 'eng' }),
+      subtitle({ index: 2, language: 'eng', cueCount: 140, identity: 'forced', identityConfidence: 'counted' }),
+      subtitle({ index: 3, language: 'eng', cueCount: 3_000 })
+    ])
+    const resolution = resolveTracks(file, settings, resolvePrimaryLanguage(file, settings))
+    expect(resolution.defaultSubtitleIndex).toBe(2)
+  })
+
   it('sets the forced flag on a track whose title says it is forced', () => {
     const file = mkv([
       video({ language: 'eng' }),
@@ -281,13 +322,50 @@ describe('defaultAudioStream', () => {
  * fall-through: a classification the scan declined to make must leave the
  * flag and the title answering as they always did, because the files that do
  * carry a title are the only files these rules have ever worked on.
+ *
+ * `looksForced` takes the file's subtitle tracks as well, because a `forced`
+ * classification counts only where the track was measured against a larger
+ * one. A lone short track is the floor answering on its own, and the tests
+ * below pin both halves of that.
  */
 describe('looksForced and looksSdh — the flag, then the classification, then the title', () => {
+  /** One track, with no siblings to be measured against. */
+  const alone = (stream: SubtitleStream): readonly SubtitleStream[] => [stream]
+
   it('calls a track classified forced forced, with no flag and no title to go on', () => {
-    const stream = subtitle({ identity: 'forced', identityConfidence: 'counted' })
+    const stream = subtitle({ index: 2, cueCount: 120, identity: 'forced', identityConfidence: 'counted' })
+    const full = subtitle({ index: 3, cueCount: 3_000 })
     expect(stream.disposition.forced).toBe(false)
     expect(stream.title).toBeUndefined()
-    expect(looksForced(stream)).toBe(true)
+    expect(looksForced(stream, [stream, full])).toBe(true)
+  })
+
+  it('refuses a forced classification the floor reached on its own', () => {
+    /*
+     * The trap this guard exists for. With the preferred subtitle language
+     * matching the audio, `track-default-subtitle` makes the first forced
+     * track the default one — so a 140-cue English track that is the file's
+     * only English subtitle track would be brought up over English dialogue,
+     * on a header edit cheap enough to run across a whole library.
+     */
+    const only = subtitle({ index: 2, cueCount: 140, identity: 'forced', identityConfidence: 'counted' })
+    expect(looksForced(only, alone(only))).toBe(false)
+  })
+
+  it('refuses it in the band where the floor and the share disagree', () => {
+    // 15% of 600 is 90, so a 120-cue track clears the share and is caught by
+    // the floor. The classification says forced; nothing may act on it.
+    const short = subtitle({ index: 2, cueCount: 120, identity: 'forced', identityConfidence: 'counted' })
+    const full = subtitle({ index: 3, cueCount: 600 })
+    expect(looksForced(short, [short, full])).toBe(false)
+  })
+
+  it('still reads a floor-only forced track from its own title', () => {
+    // The classification gets out of the way rather than answering no: a
+    // title saying forced was written by somebody, and it is the evidence
+    // this rule has always acted on.
+    const only = subtitle({ index: 2, cueCount: 140, identity: 'forced', identityConfidence: 'counted', title: 'Forced' })
+    expect(looksForced(only, alone(only))).toBe(true)
   })
 
   it('calls a track classified sdh SDH, with no flag and no title to go on', () => {
@@ -306,7 +384,9 @@ describe('looksForced and looksSdh — the flag, then the classification, then t
   })
 
   it('lets a classification answer no as well as yes, so a junk track is not forced for its name', () => {
-    expect(looksForced(subtitle({ identity: 'junk', identityConfidence: 'counted', title: 'Forced' }))).toBe(false)
+    const junk = subtitle({ identity: 'junk', identityConfidence: 'counted', title: 'Forced', cueCount: 3 })
+    const full = subtitle({ index: 3, cueCount: 2_000 })
+    expect(looksForced(junk, [junk, full])).toBe(false)
   })
 
   it("lets the file's own hearing-impaired flag beat a classification of full, not the other way round", () => {
@@ -329,24 +409,28 @@ describe('looksForced and looksSdh — the flag, then the classification, then t
       identityConfidence: 'read',
       disposition: flags({ forced: true })
     })
-    expect(looksForced(stream)).toBe(true)
+    expect(looksForced(stream, alone(stream))).toBe(true)
   })
 
   it('still answers an unclassified track from its title, exactly as before', () => {
-    expect(looksForced(subtitle({ title: 'Signs & Songs' }))).toBe(true)
+    const signs = subtitle({ title: 'Signs & Songs' })
+    const plain = subtitle({ title: 'English' })
+    expect(looksForced(signs, alone(signs))).toBe(true)
     expect(looksSdh(subtitle({ title: 'English (SDH)' }))).toBe(true)
-    expect(looksForced(subtitle({ title: 'English' }))).toBe(false)
-    expect(looksSdh(subtitle({ title: 'English' }))).toBe(false)
+    expect(looksForced(plain, alone(plain))).toBe(false)
+    expect(looksSdh(plain)).toBe(false)
   })
 
   it("still answers an unclassified track from the file's flags, exactly as before", () => {
-    expect(looksForced(subtitle({ disposition: flags({ forced: true }) }))).toBe(true)
+    const flagged = subtitle({ disposition: flags({ forced: true }) })
+    expect(looksForced(flagged, alone(flagged))).toBe(true)
     expect(looksSdh(subtitle({ disposition: flags({ hearingImpaired: true }) }))).toBe(true)
   })
 
   it('says no to a track with no classification, no flag and no title, rather than guessing', () => {
-    expect(looksForced(subtitle())).toBe(false)
-    expect(looksSdh(subtitle())).toBe(false)
+    const bare = subtitle()
+    expect(looksForced(bare, alone(bare))).toBe(false)
+    expect(looksSdh(bare)).toBe(false)
   })
 })
 

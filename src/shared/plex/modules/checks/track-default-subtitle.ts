@@ -25,7 +25,10 @@ export const trackDefaultSubtitle: CheckModule = {
     'track is brought up if "Default subtitles for foreign audio" is on, preferring an ordinary track over a ' +
     'hearing-impaired one. What makes a track forced or hearing-impaired is asked of three things in order: ' +
     'the flag the file itself carries, then what the app worked out from the track’s own cues, then the ' +
-    'track’s title. A track whose cues turn out to be a handful of strays, or a second copy of another ' +
+    'track’s title. The cue count only counts as forced where the track is far shorter than the largest ' +
+    'subtitle track in the same file: the only subtitle track on a short episode is short as well, and ' +
+    'bringing that one up as a forced track would put full subtitles over dialogue the viewer understands. ' +
+    'A track whose cues turn out to be a handful of strays, or a second copy of another ' +
     'track, is never brought up at all. Image subtitles are never chosen, whatever else is true.',
   ifDisabled:
     'Subtitle default flags are left as the file has them, including an image track flagged as default, which ' +
@@ -66,13 +69,13 @@ export const trackDefaultSubtitle: CheckModule = {
       // Audio is already in the viewer's language — only forced/signs subtitles
       // belong on screen, and only if the user asked for them.
       if (settings.preferForcedSubtitles) {
-        const forced = offerable.filter((s) => looksForced(s))
+        const forced = offerable.filter((s) => looksForced(s, subtitles))
         if (forced.length > 0) defaultSubtitleIndex = forced[0].index
       }
     } else if (settings.defaultSubtitleWhenForeignAudio) {
       // Audio is in another language — a full subtitle track should come up.
-      const full = offerable.filter((s) => !looksForced(s) && !looksSdh(s))
-      const fallback = offerable.filter((s) => !looksForced(s))
+      const full = offerable.filter((s) => !looksForced(s, subtitles) && !looksSdh(s))
+      const fallback = offerable.filter((s) => !looksForced(s, subtitles))
       // `inPreferred[0]` stays the last resort rather than `offerable[0]`:
       // when every track in the language is junk there is no good answer,
       // and today's answer — bring up the first one — is no worse than
@@ -109,7 +112,7 @@ export const trackDefaultSubtitle: CheckModule = {
             'the default flag restores direct play.',
           streamIndexes: [stream.index]
         })
-      } else if (audioMatchesSubPreference && !looksForced(stream)) {
+      } else if (audioMatchesSubPreference && !looksForced(stream, subtitles)) {
         findings.push({
           code: 'default-subtitle-unwanted',
           severity: 'info',

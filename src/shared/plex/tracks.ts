@@ -19,6 +19,7 @@ import type {
 import type { MetadataEdit } from './metadata.js'
 import { UNDEFINED_LANGUAGE, isUndefinedLanguage, normalizeLanguage } from '../languages.js'
 import { audioCodecTier } from './rules.js'
+import { farShorterThanTheLargestTrack } from './subtitle-kind.js'
 
 export type PrimaryLanguageSource =
   | 'set-by-hand'
@@ -150,18 +151,44 @@ export function isCommentaryTrack(stream: AudioStream | SubtitleStream): boolean
  * module deciding whether a measurement is safe to write has to know it was
  * a measurement. Both used to assume the title, and on a library with no
  * track titles both said so in an empty pair of quotes.
+ *
+ * Both take the file's subtitle tracks as well as the one being asked about,
+ * because one of the three answers cannot be given from a track alone. A
+ * `forced` classification can be reached by measuring the track against the
+ * largest subtitle track in the file, or by the bare floor of 150 cues with
+ * nothing to compare against — and only the first is worth acting on. The
+ * siblings are what tell the two apart, so they are a parameter rather than
+ * something each caller remembers to check afterwards. A caller holding one
+ * track and no file passes `[stream]`, which means "no siblings" and is an
+ * honest answer rather than a convenience.
  */
 export type ForcedEvidence = 'flag' | 'classification' | 'title'
 
-export function whyForced(stream: SubtitleStream): ForcedEvidence | undefined {
+export function whyForced(
+  stream: SubtitleStream,
+  fileSubtitles: readonly SubtitleStream[]
+): ForcedEvidence | undefined {
   if (stream.disposition.forced) return 'flag'
-  if (stream.identity != null) return stream.identity === 'forced' ? 'classification' : undefined
+  if (stream.identity === 'forced') {
+    if (farShorterThanTheLargestTrack(stream, fileSubtitles)) return 'classification'
+    /*
+     * The floor answered on its own, which is not evidence anything may act
+     * on: see `farShorterThanTheLargestTrack`. So the classification gets
+     * out of the way and the track falls through to its title, which is
+     * where it stood before the classifier existed. A title saying `forced`
+     * was written by somebody and has never needed this check; what must not
+     * happen is a track with no title at all being called forced because it
+     * is short and alone.
+     */
+  } else if (stream.identity != null) {
+    return undefined
+  }
   const title = stream.title ?? ''
   return FORCED_TITLE_PATTERNS.some((pattern) => pattern.test(title)) ? 'title' : undefined
 }
 
-export function looksForced(stream: SubtitleStream): boolean {
-  return whyForced(stream) != null
+export function looksForced(stream: SubtitleStream, fileSubtitles: readonly SubtitleStream[]): boolean {
+  return whyForced(stream, fileSubtitles) != null
 }
 
 export function looksSdh(stream: SubtitleStream): boolean {

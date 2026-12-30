@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
 import {
   SUBTITLE_KIND_THRESHOLDS,
   classifyByCueCount,
-  forcedAgainstALargerTrack,
+  farShorterThanTheLargestTrack,
   largestSubtitleCueCount
 } from '@shared/plex/subtitle-kind.js'
 import type { SubtitleStream, SubtitleTrackKind } from '@shared/types.js'
@@ -85,9 +85,9 @@ describe("forced, measured against the file's largest subtitle track", () => {
     const full = track(3_000, { index: 3 })
 
     expect(kindOf(short, [short, modest]), 'the floor still answers').toBe('forced')
-    expect(forcedAgainstALargerTrack(short, [short, modest])).toBe(false)
-    expect(forcedAgainstALargerTrack(short, [short])).toBe(false)
-    expect(forcedAgainstALargerTrack(short, [short, full])).toBe(true)
+    expect(farShorterThanTheLargestTrack(short, [short, modest])).toBe(false)
+    expect(farShorterThanTheLargestTrack(short, [short])).toBe(false)
+    expect(farShorterThanTheLargestTrack(short, [short, full])).toBe(true)
   })
 
   it('ignores tracks whose count is unknown when taking the largest', () => {

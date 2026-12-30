@@ -4,7 +4,6 @@
 
 import type { CheckModule } from '../framework.js'
 import { whyForced, type ForcedEvidence } from '../../tracks.js'
-import { forcedAgainstALargerTrack } from '../../subtitle-kind.js'
 import type { SubtitleStream, TrackPlanChange } from '../../../types.js'
 
 /** A track that should be flagged forced, and what said so. */
@@ -40,20 +39,19 @@ export const trackForcedSubtitle: CheckModule = {
     // offer "forced subtitles only", so set it.
     const candidates: Candidate[] = []
     for (const stream of subtitles) {
-      const evidence = whyForced(stream)
+      /*
+       * The file's own subtitle tracks go in as well, because `classification`
+       * is an answer `whyForced` may only give where the track was measured
+       * against the largest of them. Below the floor a count calls a track
+       * forced on its own size alone, and writing the flag on that would hide
+       * the only subtitle track of a twenty-minute episode. That check used to
+       * live here, which left `looksForced` — the predicate choosing default
+       * subtitles — acting on the answer this rule refused.
+       */
+      const evidence = whyForced(stream, subtitles)
       // `flag` means the file already says so, and there is nothing here to
       // write; `undefined` means nothing says so at all.
       if (evidence == null || evidence === 'flag') continue
-      /*
-       * A classification is a measurement against thresholds taken off a
-       * couple of files, and one of its answers is confident with nothing to
-       * check itself against: below the floor, a track is called forced on
-       * its own size alone. Writing the flag on that would hide the only
-       * subtitle track of a twenty-minute episode, and the viewer would lose
-       * their subtitles with nothing on screen to say why. A title says
-       * `forced` because somebody wrote it, so it needs no such check.
-       */
-      if (evidence === 'classification' && !forcedAgainstALargerTrack(stream, subtitles)) continue
       candidates.push({ stream, evidence })
     }
     if (candidates.length === 0) return {}
