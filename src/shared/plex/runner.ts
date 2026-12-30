@@ -3489,7 +3489,7 @@ export class RepairRunner {
       // be to run a build script, which is no use inside an installed copy.
       throw new Error(
         'Converting Dolby Vision profile 7 needs dovi_tool, which this build does not have. ' +
-          'Turn the conversion off under Settings \u2192 Compatibility to repair the file as it is, ' +
+          'Turn the conversion off in Settings \u2192 Rules (on the \u201CDolby Vision fallback\u201D rule) to repair the file as it is, ' +
           'or update to a build that ships it.'
       )
     }
@@ -3498,7 +3498,7 @@ export class RepairRunner {
       throw new Error(
         `The file is on ${this.host.label}, and converting Dolby Vision profile 7 needs two programs piped ` +
           'together — which only runs on this machine. Copy the file here, or turn the conversion off ' +
-          'under Compatibility.'
+          'in Settings \u2192 Rules (on the \u201CDolby Vision fallback\u201D rule).'
       )
     }
 

@@ -16,7 +16,7 @@ export const transcodeVideo: RepairModule = {
   howItWorks:
     'Runs when a check has concluded the video cannot be played as it is: an undecodable codec, a profile no ' +
     'hardware implements, a level too high to relabel, 4:2:2 colour, or interlaced fields. The target codec ' +
-    'and quality come from Transcoding, and hardware encoding is used where the machine has it. Everything ' +
+    'and quality, and the hardware encoder, come from the settings on this card, and hardware encoding is used where the machine has it. Everything ' +
     'the checks asked for happens in the same pass — deinterlacing, downscaling, converting to 8-bit — ' +
     'because a second pass would mean encoding twice. Dolby Vision profile 5 is the exception that names its ' +
     'own codec: it has to come out as 10-bit HEVC or the conversion would be pointless.',

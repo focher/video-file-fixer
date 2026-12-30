@@ -17,10 +17,10 @@ export const videoDolbyVision: CheckModule = {
   howItWorks:
     'Reads the Dolby Vision profile number and compares it against the ones that fall back cleanly (8.1 and ' +
     '8.4). Profile 5 can be converted: the Dolby Vision layer is applied to the picture and the result written ' +
-    'as plain HDR10, which looks right everywhere — switched on under Compatibility. Profile 7 carries a ' +
+    'as plain HDR10, which looks right everywhere — switched on with the profile 5 setting on this card. Profile 7 carries a ' +
     'second enhancement layer, and converting it to 8.1 is a different job again: the layer is discarded and ' +
     'the Dolby Vision metadata rewritten, with the picture copied through untouched. ffmpeg cannot do that, ' +
-    'so it needs the bundled dovi_tool — also switched on under Compatibility.',
+    'so it needs the bundled dovi_tool — also switched on with the profile 7 setting on this card.',
   ifDisabled:
     'A profile 5 file will be reported as ordinary HEVC, and will keep showing badly skewed colours on every ' +
     'client without a Dolby Vision decoder. A profile 7 file will not be reported either.',
@@ -71,14 +71,14 @@ export const videoDolbyVision: CheckModule = {
                 (converting
                   ? 'A repair re-encodes it to plain HDR10 through libplacebo: the Dolby Vision layer goes, and ' +
                     'the picture looks right everywhere.'
-                  : 'Converting to plain HDR10 is the reliable fix — turn it on under Compatibility.')
+                  : 'Converting to plain HDR10 is the reliable fix — turn it on in Settings → Rules, on the "Dolby Vision fallback" rule.')
               : 'This Dolby Vision profile carries an enhancement layer that most clients ignore or mis-handle. ' +
                 'Profiles 8.1 and 8.4 degrade cleanly; this one does not. ' +
                 (convertingTo81
                   ? 'A repair converts it to profile 8.1: the enhancement layer is discarded and the metadata ' +
                     'rewritten, with the picture copied through rather than re-encoded.'
                   : 'Converting to profile 8.1 keeps the picture exactly as it is and makes it play everywhere ' +
-                    '— turn it on under Compatibility.'),
+                    '— turn it on in Settings → Rules, on the "Dolby Vision fallback" rule.'),
           streamIndexes: [stream.index]
         }
       ]

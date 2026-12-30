@@ -16,8 +16,8 @@ export const subtitleImage: CheckModule = {
   howItWorks:
     'Identifies tracks in the picture-based subtitle formats (PGS from Blu-ray, VobSub from DVD). They are ' +
     'harmless while nobody selects them, which is why this is a warning rather than a blocker — but they are ' +
-    'one click away from costing a transcode. When the file is headed for MP4 and "Drop image subtitles" is on ' +
-    'under Compatibility, they are left out of the repaired file.',
+    'one click away from costing a transcode. When the file is headed for MP4 and "Image subtitles" is ' +
+    'ticked on this card, they are left out of the repaired file.',
   ifDisabled:
     'Image subtitle tracks are not mentioned and never dropped, so the burn-in transcode stays one selection ' +
     'away.',

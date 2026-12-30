@@ -12,8 +12,9 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { RulesSection, type SettingsPanelProps } from '../../src/renderer/src/components/SettingsPanel.js'
+import SettingsPanel, { RulesSection, type SettingsPanelProps } from '../../src/renderer/src/components/SettingsPanel.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
+import { RULE_DIALS } from '@shared/settings-homes.js'
 import { CHECK_MODULES, REPAIR_MODULES } from '@shared/plex/modules/registry.js'
 import type { AppSettings } from '@shared/types.js'
 
@@ -122,5 +123,56 @@ describe('Rules', () => {
     const card = await expand('check.video-resolution')
     await user.selectOptions(card.querySelector('[data-setting="maxHeight"] select') as HTMLElement, '2160')
     expect(onChange).toHaveBeenCalledWith({ maxHeight: 2160 })
+  })
+
+  it('every key a rule is listed as reading is drawn on that rule\'s card', async () => {
+    render(<Harness />)
+    for (const [id, keys] of Object.entries(RULE_DIALS)) {
+      const card = await expand(id)
+      for (const key of keys) {
+        expect(card.querySelector(`[data-setting="${key}"]`), `${id} should draw ${key}`).not.toBeNull()
+      }
+    }
+  })
+
+  it('a listed key with nothing to draw leaves no heading over an empty box', async () => {
+    const table = RULE_DIALS as Record<string, readonly (keyof AppSettings)[]>
+    const before = table['check.mp4-faststart']
+    table['check.mp4-faststart'] = ['noSuchSetting' as keyof AppSettings]
+    try {
+      render(<Harness />)
+      const card = await expand('check.mp4-faststart')
+      expect(card.textContent).not.toContain('What you can set')
+      expect(card.querySelector('.module-dials')).toBeNull()
+    } finally {
+      if (before === undefined) delete table['check.mp4-faststart']
+      else table['check.mp4-faststart'] = before
+    }
+  })
+
+  it('the lists that write the rule switches and your own rules carry their settings', () => {
+    render(<Harness />)
+    for (const key of ['disabledModules', 'enabledModules', 'userModules']) {
+      expect(document.querySelector(`[data-setting="${key}"]`), key).not.toBeNull()
+    }
+    // The switches are inside the element that names the setting they write.
+    const faststart = document.querySelector('button[aria-controls="check.mp4-faststart-body"]') as HTMLElement
+    expect(faststart.closest('[data-setting="disabledModules"]')).not.toBeNull()
+    expect(faststart.closest('[data-setting="enabledModules"]')).not.toBeNull()
+  })
+})
+
+describe('the Settings panel', () => {
+  it('reaches the Rules section from its own dispatch', async () => {
+    const props = {
+      settings: { ...DEFAULT_SETTINGS },
+      overrides: {},
+      openSection: 'rules',
+      onChange: vi.fn()
+    } as unknown as SettingsPanelProps
+    render(<SettingsPanel {...props} />)
+    // A control only Rules draws, and only once a card is open.
+    expect(document.querySelector('[data-setting="preferredAudioLanguage"]')).not.toBeNull()
+    expect(screen.getByRole('heading', { name: 'Rules' })).toBeTruthy()
   })
 })

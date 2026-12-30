@@ -14,14 +14,14 @@ export const containerTarget: CheckModule = {
     'because it plays everywhere, but not every file can get there: MP4 simply cannot store some codecs. This ' +
     'module decides, and says so when the answer is no.',
   howItWorks:
-    'Starts from the target container under Compatibility, then applies two limits. A Matroska file is only ' +
-    'converted when "Remux MKV to MP4" is on. And if a track could not survive the move — lossless audio, ' +
+    'Starts from the target container set on this card, then applies two limits. A Matroska file is only ' +
+    'converted when "MKV files" is ticked on this card. And if a track could not survive the move — lossless audio, ' +
     'usually, or a video codec MP4 cannot hold — the file stays MKV rather than losing it. A video codec only ' +
     'blocks the move when the video is being copied: a re-encode produces H.264 or HEVC, which MP4 takes ' +
     'happily. Audio is treated more carefully than video, because dropping a lossless track to satisfy the ' +
     'container would destroy something you may well want.',
   ifDisabled:
-    'The target container is whatever Compatibility says, with no sanity check. A file whose audio MP4 cannot ' +
+    'The target container is whatever the Target container setting says, with no sanity check. A file whose audio MP4 cannot ' +
     'store will have the repair attempted into MP4 anyway.',
   raises: ['container-blocked-by-stream'],
 

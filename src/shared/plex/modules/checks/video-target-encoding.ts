@@ -17,7 +17,7 @@ export const videoTargetEncoding: CheckModule = {
   title: 'Preferred video encoding',
   summary: 'Video that is not in the encoding you chose as the final one',
   whatItDoes:
-    'Compares the video with the final encoding chosen under Compatibility. A file in some other encoding ' +
+    'Compares the video with the final encoding chosen on this card. A file in some other encoding ' +
     'still plays, so this is a preference rather than a fault: it is reported, and the re-encode is only ' +
     'started on a machine with a hardware encoder.',
   howItWorks:

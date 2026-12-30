@@ -15,7 +15,7 @@ export const videoH264Level: CheckModule = {
     'highest level they support and simply refuse anything above it, rather than playing it badly. Older Apple ' +
     'TVs, Rokus and smart TVs commonly stop at Level 4.1.',
   howItWorks:
-    'Compares the level inside the stream with the ceiling set under Compatibility. When it is too high, it ' +
+    'Compares the level inside the stream with the ceiling set on this card. When it is too high, it ' +
     'then works out whether the stream genuinely needs that level: resolution, frame rate, reference frames and ' +
     'bitrate are each checked against the lower level’s limits. If they all fit, the label is simply wrong ' +
     'and can be corrected without touching a single frame. If they do not, only a re-encode will do.',

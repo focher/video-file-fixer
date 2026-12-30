@@ -15,8 +15,8 @@ export const audioCompatibleTrack: CheckModule = {
     'one ordinary track sits beside them. Having none is what forces a transcode.',
   howItWorks:
     'Looks for a single track that is both in a format everything decodes and at 5.1 channels or fewer. If ' +
-    'none exists, the file is flagged, and what happens next is the "Compatible audio" choice under ' +
-    'Compatibility: add one AAC track alongside the originals, re-encode the offending tracks in place of ' +
+    'none exists, the file is flagged, and what happens next is the "Compatible audio" choice on ' +
+    'this card: add one AAC track alongside the originals, re-encode the offending tracks in place of ' +
     'themselves, or neither — in which case the finding stays on the report as something nothing will fix.',
   ifDisabled:
     'A file whose every audio track needs converting will not be flagged, and no companion track will be ' +

@@ -19,8 +19,8 @@ export const replaceIncompatibleAudio: RepairModule = {
   howItWorks:
     'Only the named tracks are encoded. The video is copied, every other audio track is copied, and the ' +
     'subtitles are copied, so the cost is one audio encode and a file copy rather than anything resembling a ' +
-    'transcode. Channel count follows the source up to 5.1, and bitrate follows the per-channel figure under ' +
-    'Transcoding. A track that is merely exotic is left alone: this only touches the ones that made the file ' +
+    'transcode. Channel count follows the source up to 5.1, and bitrate follows the per-channel figure set ' +
+    'on this card. A track that is merely exotic is left alone: this only touches the ones that made the file ' +
     'unplayable, which is what keeps it to the minimum work that produces a file every client can play.',
   ifDisabled:
     'Nothing is re-encoded in place. A file whose every audio track needs converting keeps them, and the ' +

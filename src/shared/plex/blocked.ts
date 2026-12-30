@@ -45,12 +45,12 @@ type Explain = Explanation | ((result: AnalysisResult) => Explanation)
 
 const DOLBY_VISION_5: Explanation = {
   why: 'Profile 5 keeps its picture in IPT-PQ-C2 with no HDR10 base layer, so no amount of relabelling helps — a file rewritten as 8.1 still shows the wrong colours. Only rebuilding the picture fixes it, and that is a full re-encode.',
-  youCan: 'Set Dolby Vision profile 5 to "Convert to HDR10" under Compatibility if it is not already on, then repair the file in Force transcode; it needs an ffmpeg with a working libplacebo, which Settings will tell you about. Otherwise keep the file and accept that only Dolby Vision clients render it correctly.'
+  youCan: 'Set Dolby Vision profile 5 to "Convert to HDR10" in Settings → Rules (on the "Dolby Vision fallback" rule) if it is not already on, then repair the file in Force transcode; it needs an ffmpeg with a working libplacebo, which Settings will tell you about. Otherwise keep the file and accept that only Dolby Vision clients render it correctly.'
 }
 
 const DOLBY_VISION_7: Explanation = {
   why: 'Profile 7 carries a second enhancement layer on top of the base picture. Nothing in ffmpeg reads that layer or writes the metadata beside it, so Force transcode re-encodes the base layer and throws the Dolby Vision away — which is not a repair. Converting to HDR10 is a profile 5 setting and does not apply here.',
-  youCan: 'Set Dolby Vision profile 7 to "Convert to profile 8.1" under Compatibility, then repair the file. The enhancement layer is discarded and the metadata rewritten; the picture itself is copied, not re-encoded, so it costs one pass over the file rather than hours. It needs the bundled dovi_tool, which Settings will tell you about.'
+  youCan: 'Set Dolby Vision profile 7 to "Convert to profile 8.1" in Settings → Rules (on the "Dolby Vision fallback" rule), then repair the file. The enhancement layer is discarded and the metadata rewritten; the picture itself is copied, not re-encoded, so it costs one pass over the file rather than hours. It needs the bundled dovi_tool, which Settings will tell you about.'
 }
 
 /** Profile 8.2, and anything else that is neither 5 nor 7. */

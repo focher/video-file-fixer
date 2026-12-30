@@ -206,7 +206,7 @@ export interface FixOption {
 export const FIXES: readonly FixOption[] = [
   {
     name: 'transcode-video',
-    describe: 'Re-encode the video, using the codec and quality set under Transcoding'
+    describe: 'Re-encode the video, using the codec and quality set on the "Re-encode video" rule in Settings → Rules'
   },
   { name: 'remux', describe: 'Rewrite the file with every stream copied — no re-encoding' },
   {

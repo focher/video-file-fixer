@@ -17,7 +17,7 @@ export const trackLanguageMissing: CheckModule = {
     'another.',
   howItWorks:
     'Looks for tracks tagged as undefined or not tagged at all. Audio and subtitle tracks are given the ' +
-    'language set as "Assume untagged tracks are" under Languages; a video track is given the film’s own ' +
+    'language set as "Treat untagged tracks as" on this card; a video track is given the film’s own ' +
     'language, so the file states what it is.',
   ifDisabled:
     'Untagged tracks stay untagged, and track selection stays dependent on the order tracks happen to sit in.',

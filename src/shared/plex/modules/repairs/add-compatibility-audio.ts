@@ -19,7 +19,7 @@ export const addCompatibilityAudio: RepairModule = {
   howItWorks:
     'The new track is derived from the audio a viewer would actually have heard — the track chosen as the ' +
     'default — so it comes out in the right language. Its channel count follows the source up to 5.1, and its ' +
-    'bitrate follows the per-channel figure under Transcoding. It then becomes the default itself, and the ' +
+    'bitrate follows the per-channel figure set on this card. It then becomes the default itself, and the ' +
     'original tracks give up the flag: two tracks both claiming to be the default is exactly the ambiguity ' +
     'this app exists to remove. Encoding one audio track is quick — the video is copied, not re-encoded.',
   ifDisabled:

@@ -17,9 +17,9 @@ export const videoCodec: CheckModule = {
   howItWorks:
     'Each codec sits in one of three groups: decoded everywhere (H.264), decoded by recent hardware (HEVC, ' +
     'VP9, AV1), or decoded by essentially nothing (MPEG-2, VC-1, DivX and the rest). HEVC raises no warning ' +
-    'when HEVC is the Preferred final encoding, or when "Do not warn about HEVC" is on under Compatibility, ' +
+    'when HEVC is the Preferred final encoding, or when "Do not warn about HEVC" is ticked on this card, ' +
     'which it is by default. The warning is advice only: nothing is re-encoded because of it. To have the app ' +
-    're-encode, set the Preferred final encoding to H.264.',
+    're-encode, set Preferred final encoding, on this card, to H.264.',
   ifDisabled:
     'Nothing is said about the codec, so a library full of MPEG-2 or VC-1 will look healthy while the server ' +
     'transcodes every play.',

@@ -18,8 +18,8 @@ export const trackDefaultAudio: CheckModule = {
     'the director’s commentary. A file can be flawlessly compatible and still do this.',
   howItWorks:
     'Works out the film’s own language, then looks for the best audio track in it — falling back through ' +
-    'the languages listed under Languages, and then to anything at all. Commentary and descriptive-audio ' +
-    'tracks are passed over when "Never default to commentary" is on. Among the candidates, a track already ' +
+    'the fallback audio language set on this card, and then to anything at all. Commentary and descriptive-audio ' +
+    'tracks are passed over when "Commentary tracks" is ticked on this card. Among the candidates, a track already ' +
     'flagged as the default keeps the flag rather than being churned for no reason; otherwise the most ' +
     'compatible track wins, with more channels as the tie-break. Three separate complaints come out of this: ' +
     'no track is flagged, several are, or the flagged one is in the wrong language.',

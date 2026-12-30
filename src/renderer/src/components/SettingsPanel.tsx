@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import type { AppSettings, ArtworkShape, EnvironmentInfo, ModeOverrides, RemoteCheck, RepairMode } from '@shared/types.js'
 import { compareNames } from '@shared/natural-order.js'
 import { languageName } from '@shared/languages.js'
@@ -418,7 +418,7 @@ function RuleDial({
           note={note}
           label="HEVC / H.265"
           inline
-          hint="Untick this if any client is a browser or a streaming box older than about 2017, to be warned about HEVC files. It only warns and never re-encodes by itself, and it is independent of Preferred final encoding. Unticking it on an older settings file may already have set an H.264 target below; ticking it again does not undo that."
+          hint="Untick this if any client is a browser or a streaming box older than about 2017, to be warned about HEVC files. It only warns and never re-encodes by itself, and it is independent of Preferred final encoding. Unticking it on an older settings file may already have set an H.264 target in Preferred final encoding; ticking it again does not undo that."
         >
           <input
             type="checkbox"
@@ -651,15 +651,24 @@ function RuleDial({
   }
 }
 
-/** Every dial a rule reads, for its card; nothing at all for a rule that reads none. */
+/**
+ * Every dial a rule reads, for its card; nothing at all for a rule that reads none.
+ *
+ * "Reads none" is decided by what actually gets drawn, not by what the table
+ * lists: a key `RuleDial` has no case for draws nothing, and counting it would
+ * put a heading over an empty box. A test holds the two in step as well, so
+ * that case is a failure rather than something quietly absent.
+ */
 function dialsFor(moduleId: string, panel: SettingsPanelProps): React.ReactNode {
   const keys = RULE_DIALS[moduleId] ?? []
-  if (keys.length === 0) return undefined
+  const drawn = keys.flatMap((key) => {
+    const dial = RuleDial({ setting: key, moduleId, panel })
+    return dial ? [<Fragment key={key}>{dial}</Fragment>] : []
+  })
+  if (drawn.length === 0) return undefined
   return (
     <>
-      {keys.map((key) => (
-        <RuleDial key={key} setting={key} moduleId={moduleId} panel={panel} />
-      ))}
+      {drawn}
       {keys.includes('movieTemplate') || keys.includes('episodeTemplate') ? (
         <TemplateTokensNote settings={panel.settings} />
       ) : null}
@@ -895,6 +904,7 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
         </button>
       </div>
 
+      <div data-setting="userModules">
       <h4 className="modules-heading">Your own rules</h4>
       <p className="section-hint">
         Rules you write yourself, in a few lines each. They run after everything below and can report what they find
@@ -930,7 +940,11 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
       <div className="modules-actions">
         <button onClick={() => setEditing({ script: NEW_RULE_TEMPLATE })}>New rule</button>
       </div>
+      </div>
 
+      {/* Both lists write the same pair of settings: a switch lands in one or the other depending on the rule's default. */}
+      <div data-setting="disabledModules">
+      <div data-setting="enabledModules">
       <h4 className="modules-heading">Checks — what the app looks for</h4>
       <div className="modules">
         {CHECK_MODULES.map((module) => (
@@ -957,6 +971,9 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
             dials={dialsFor(module.id, props)}
           />
         ))}
+      </div>
+
+      </div>
       </div>
 
       <p className="muted modules-footnote">
