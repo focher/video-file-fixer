@@ -363,7 +363,16 @@ export default function IntakePanel({
         <button onClick={onClearSettled} disabled={settled === 0} title="Remove the finished rows from this list">
           Clear finished
         </button>
-        <button onClick={onOpenSettings}>Settings…</button>
+        {/*
+          No "Settings…" button here. There was one, and it went to the same
+          place as the Settings tab three centimetres above it — a second door
+          onto the same room, taking space on a toolbar whose other buttons all
+          do something to this list.
+
+          The one on the empty state below stays, and is not the same thing: it
+          is the only instruction on a panel that cannot show anything yet, and
+          it names the section it opens rather than the screen.
+        */}
       </div>
 
       {items.length === 0 ? (
