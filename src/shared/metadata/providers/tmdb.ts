@@ -68,7 +68,7 @@ function searchFor(
   year: string | undefined
 ): HttpRequest | ProviderProblem {
   const key = readCredential(credential.apiKey ?? '')
-  if (!key) return { problem: 'No TMDB key.', hint: 'Paste one under Metadata in Settings.', needsLogin: true }
+  if (!key) return { problem: 'No TMDB key.', hint: 'Paste one under Connections in Settings.', needsLogin: true }
   if (!query.title) return { problem: 'Nothing to search TMDB for — no title could be read from the file name.' }
   return {
     url: searchUrl(key, query.kind, query.title, year),
@@ -118,7 +118,7 @@ export const tmdb: MetadataProvider = {
 
   readSearch(reply, query) {
     if (reply.status === 401) {
-      return { problem: 'TMDB rejected the key.', hint: 'Check it under Metadata in Settings.', needsLogin: true }
+      return { problem: 'TMDB rejected the key.', hint: 'Check it under Connections in Settings.', needsLogin: true }
     }
     if (reply.status >= 400) return { problem: `TMDB answered ${reply.status}.` }
     /*

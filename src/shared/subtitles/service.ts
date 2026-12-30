@@ -898,8 +898,8 @@ async function transcribeLocally(
     return {
       problem: 'Local transcription needs a Whisper build and a model file.',
       hint: !binary
-        ? `Settings → Subtitles can install a build and fetch a model, or point it at a ${WHISPER_BINARY_NAMES[0]} of your own.`
-        : 'Settings → Subtitles can fetch a model, or point it at a ggml file of your own.'
+        ? `Settings → Advanced can install a build and fetch a model, or point it at a ${WHISPER_BINARY_NAMES[0]} of your own.`
+        : 'Settings → Advanced can fetch a model, or point it at a ggml file of your own.'
     }
   }
 

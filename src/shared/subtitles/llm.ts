@@ -129,7 +129,7 @@ export function joinEndpoint(endpoint: string, path: string): string {
  */
 export function checkEndpoint(endpoint: string): ProviderProblem | undefined {
   const trimmed = endpoint.trim()
-  if (trimmed === '') return { problem: 'No endpoint to talk to — fill one in under Settings → Subtitles.' }
+  if (trimmed === '') return { problem: 'No endpoint to talk to — fill one in under Settings → Connections.' }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
@@ -164,7 +164,7 @@ function needsKey(target: LlmTarget): ProviderProblem | undefined {
   if (engine?.needsKey && !target.apiKey) {
     return {
       problem: `${engine.name} needs an API token.`,
-      hint: 'Paste one into Settings → Subtitles, or switch to Ollama to run a model on this machine.'
+      hint: 'Paste one into Settings → Connections, or switch to Ollama to run a model on this machine.'
     }
   }
   return undefined

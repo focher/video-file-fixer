@@ -281,7 +281,7 @@ function TrackRow({
                 title={
                   target
                     ? `Translate this track into ${languageName(target)} and add it to the film`
-                    : 'Add the languages you want under Settings → Subtitles → Also look for'
+                    : 'Add the languages you want under Settings → Actions → Also look for'
                 }
               >
                 <TranslateIcon />

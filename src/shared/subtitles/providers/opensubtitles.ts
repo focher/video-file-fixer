@@ -160,7 +160,7 @@ export const openSubtitles: SubtitleProvider = {
     if (!credential.apiKey) {
       return {
         problem: 'OpenSubtitles needs an API key of your own.',
-        hint: 'They give one away for the asking; paste it into Settings → Subtitles.'
+        hint: 'They give one away for the asking; paste it into Settings → Connections.'
       }
     }
 
@@ -199,7 +199,7 @@ export const openSubtitles: SubtitleProvider = {
     if (reply.status === 401 || reply.status === 403) {
       return {
         problem: asText(body?.message) ?? 'OpenSubtitles did not accept that API key.',
-        hint: 'Check the key in Settings → Subtitles against the one on your account.'
+        hint: 'Check the key in Settings → Connections against the one on your account.'
       }
     }
     if (reply.status === 429) {

@@ -436,7 +436,7 @@ export function buildUpload(ask: AsrAsk, fileName: string): UploadRequest | Prov
   if (!ask.apiKey) {
     return {
       problem: `${ask.service.name} needs an API token.`,
-      hint: 'Paste one into Settings → Subtitles, or point this at a local Whisper instead.'
+      hint: 'Paste one into Settings → Connections, or point this at a local Whisper instead.'
     }
   }
 
@@ -496,7 +496,7 @@ export function readTranscription(reply: HttpReply, offsetSeconds = 0): Cue[] | 
   if (reply.status === 413) {
     return {
       problem: 'That piece of audio was too large for the endpoint.',
-      hint: 'Lower the chunk length under Settings → Subtitles.'
+      hint: 'Lower the chunk length under Settings → Actions.'
     }
   }
   if (reply.status >= 400) {

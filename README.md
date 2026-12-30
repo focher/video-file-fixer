@@ -233,7 +233,7 @@ any file tag, is text of any length** and cannot be slotted into the space the
 old one occupied, so setting one rewrites the file either way. The plan says so
 before you agree to it.
 
-**Looking a title up.** Settings → Metadata takes a credential for
+**Looking a title up.** Settings → Connections takes a credential for
 [themoviedb.org](https://www.themoviedb.org) and a key for
 [TheTVDB](https://thetvdb.com), and the search box on the metadata screen
 fills the tags in from a result. If you run Radarr or Sonarr, you can have
@@ -286,12 +286,12 @@ name — which is the step that gets a film wrong. A library manager is the thin
 that *put the file where it is*: it is only useful to somebody who runs it, and
 to that person it is right, because it is not guessing.
 
-Settings → Services takes an address and an API key for each. Nothing here is
+Settings → Connections takes an address and an API key for each. Nothing here is
 required, and with none of them set up everything works as it did.
 
 **Radarr and Sonarr** are told the file's path — that is how they know which
 film it is. They are asked once you have ticked them in the naming list under
-Settings → Metadata, and wherever you put them in it; a service that does not
+Settings → Actions, and wherever you put them in it; a service that does not
 know the file is skipped and the next is tried. Put them ahead of themoviedb.org
 and it is asked only about files they have never heard of, which is the
 ordinary case for anything imported by hand. A path match is stated as such on
@@ -337,7 +337,7 @@ as its poster. Video File Fixer can find one for a file that has none, from
 several places you choose and order, and over a selection it writes it in
 without copying the film.
 
-It is on or off with **Give files artwork** under Settings → Metadata, and it
+It is on or off with **Give files artwork** under Settings → Actions, and it
 ships on. With it off nothing is read and nothing is asked. Some
 files are not given one: a file on its way to Matroska, which has nowhere to
 hold a picture, and a file that already carries one. A repair set to Report
@@ -364,7 +364,7 @@ place, lists five sources:
 | **Apple TV** | Apple's catalogue. Needs no key and no account. |
 | **Radarr** | The picture Radarr already holds for the film, fetched from Radarr itself. Films only. Needs its address and key under Services. |
 | **Sonarr** | The picture Sonarr already holds for the series, fetched from Sonarr itself; every episode gets the series' own. Series only. Needs its address and key under Services. |
-| **themoviedb.org** | A poster or backdrop for almost anything. Needs the key from Settings → Metadata. |
+| **themoviedb.org** | A poster or backdrop for almost anything. Needs the key from Settings → Connections. |
 
 **The list is the order and the switch.** A ticked source is asked from the
 top down and the first with a picture for the file is used. A source that is not
@@ -387,7 +387,7 @@ Tick one to switch it on, and move it where you want it.
 
 **Who the file is.** Every source but the folder is asked about a particular
 film or series, so something has to say which it is. That is the same naming
-list as everywhere else (Settings → Metadata → *Who names a file*). It is
+list as everywhere else (Settings → Actions → *Who names a file*). It is
 consulted at most once for a file and only when the walk reaches a source that
 needs the answer, and a bulk run takes its answer only when it is confident: a
 wrong poster written into somebody's film is worse than none. With nothing in
@@ -495,7 +495,7 @@ text in them to compare against speech. Writing one from the audio produces a
 text track that can be. Anything loaded can be put into the film: over the track
 it came from, or as a new one.
 
-**Finding one.** Settings → Subtitles takes an OpenSubtitles API key, which is
+**Finding one.** Settings → Connections takes an OpenSubtitles API key, which is
 yours rather than one shipped with Video File Fixer for the same reason as the TMDB
 one. (If you run Bazarr, switch it on under Services instead and these fields
 stop being used — see **Your own services** above.) Searching needs only the key; *downloading* spends one of a daily
@@ -552,7 +552,7 @@ those are dropped rather than written out.
 Sending audio needs the audio on this machine, so a hosted transcription does
 not work with a remote host switched on. A local Whisper does.
 
-**Both files Video File Fixer will fetch.** On Windows, Settings → Subtitles offers
+**Both files Video File Fixer will fetch.** On Windows, Settings → Advanced offers
 the two whisper.cpp builds that matter — the CUDA one, which runs on the
 graphics card and is the difference between minutes and an afternoon on a
 feature film, and the processor-only one — downloads it, checks it against the
@@ -573,7 +573,7 @@ yourself is used as readily as one fetched here.
 The **model** Video File Fixer will fetch too. Nothing installs one,
 the file names say nothing about what is in them, and the obvious choice is a
 three-gigabyte download that transcribes a film slower than watching it, so
-Settings → Subtitles lists six of them with what each is for and downloads the
+Settings → Advanced lists six of them with what each is for and downloads the
 chosen one into the app's own folder. Each is pinned to the size and the
 SHA-256 published for it, hashed as it arrives, and thrown away if it does not
 match — the same discipline the bundled ffmpeg downloads are held to, and for

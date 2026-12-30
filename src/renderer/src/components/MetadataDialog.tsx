@@ -716,7 +716,7 @@ export default function MetadataDialog({
                 </label>
                 <p className="block-note">
                   Left unticked, the picture this file carries is kept as it is. Ticked, it is given one
-                  from the sources you ticked under Settings → Metadata, in the order you put them in.
+                  from the sources you ticked under Settings → Actions, in the order you put them in.
                 </p>
               </>
             ) : (
@@ -731,7 +731,7 @@ export default function MetadataDialog({
                 </label>
                 <p className="block-note">
                   This file carries no picture. Ticked, it is given one from the sources you ticked under
-                  Settings → Metadata, in the order you put them in.
+                  Settings → Actions, in the order you put them in.
                 </p>
               </>
             )}
@@ -852,7 +852,7 @@ export default function MetadataDialog({
             </p>
             <p className="block-note">
               {whyNoSearch ??
-                'Radarr and Sonarr, where they are ticked in the naming list under Settings → Metadata, are told the file’s path — that is how they know which film it is. themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'}
+                'Radarr and Sonarr, where they are ticked in the naming list under Settings → Actions, are told the file’s path — that is how they know which film it is. themoviedb.org and TheTVDB, where they are ticked, are sent the title you searched for and nothing else about the file.'}
             </p>
             {creditTvdb ? <TvdbCredit /> : null}
           </section>

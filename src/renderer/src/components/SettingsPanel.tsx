@@ -15,7 +15,6 @@ import { formatBytes, shortenPath } from '../format.js'
 import { CHECK_MODULES, REPAIR_MODULES } from '@shared/plex/modules/registry.js'
 import { isModuleEnabled, withModuleEnabled, type ModuleDescription, type ModuleSwitch } from '@shared/plex/modules/framework.js'
 import { newUserModuleId, readUserModules } from '@shared/plex/modules/script/module.js'
-import { readCredential } from '@shared/tmdb.js'
 import { LLM_ENGINES, llmEngine, type LlmModel } from '@shared/subtitles/llm.js'
 import { ASR_SERVICES, asrService } from '@shared/subtitles/asr.js'
 import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.js'
@@ -25,8 +24,6 @@ import { isSetUp } from '@shared/metadata/credentials.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER, type ArtworkSourceNeeds } from '@shared/plex/artwork-order.js'
 import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
 import TvdbCredit from './TvdbCredit.js'
-import WhisperBuild from './WhisperBuild.js'
-import WhisperModels from './WhisperModels.js'
 import {
   SUGGESTED_EPISODE_TEMPLATES,
   SUGGESTED_MOVIE_TEMPLATES,
@@ -222,7 +219,7 @@ export default function SettingsPanel(props: SettingsPanelProps): React.JSX.Elem
 
       <div className="settings-pane">
         {section === 'rules' ? <RulesSection {...props} /> : null}
-        {section === 'actions' ? <StubSection title="Actions" /> : null}
+        {section === 'actions' ? <ActionsSection {...props} /> : null}
         {section === 'modes' ? <ModesSection {...props} /> : null}
         {section === 'places' ? <StubSection title="Places" /> : null}
         {section === 'connections' ? <StubSection title="Connections" /> : null}
@@ -249,9 +246,7 @@ function StubSection({ title }: { title: string }): React.JSX.Element {
  * controls is built.
  */
 export const NOT_YET_MOVED = [
-  MetadataSection,
   ServicesSection,
-  SubtitlesSection,
   OutputSection,
   RemoteSection,
   FfmpegSection
@@ -1070,7 +1065,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
       <p className="section-hint">
         If you run Radarr or Sonarr, they already know what every file in your library is — they put it there.
         That is a better answer than the one Video File Fixer gets by reading a title out of a file name, and it is
-        why they are worth switching on under Metadata, where you choose the order they are asked in. Bazarr is the same idea for subtitles: it already
+        why they are worth switching on under Actions, where you choose the order they are asked in. Bazarr is the same idea for subtitles: it already
         has your accounts, your languages and your scoring. Nothing here is required; without any of them,
         titles come from themoviedb.org and subtitles from OpenSubtitles, as before.
       </p>
@@ -1079,7 +1074,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         name="Radarr"
         example="http://nas:7878"
         hint="Films. The address you open it at, and the key from Settings → General → Security inside Radarr."
-        where="Radarr identifies a film by where the file is, so it is right even when the file name is not. Whether to ask it, and before or after what, is switched on under Metadata."
+        where="Radarr identifies a film by where the file is, so it is right even when the file name is not. Whether to ask it, and before or after what, is switched on under Actions."
         url={settings.radarrUrl}
         apiKey={settings.radarrApiKey}
         onUrl={(radarrUrl) => set({ radarrUrl })}
@@ -1090,7 +1085,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         name="Sonarr"
         example="http://nas:8989"
         hint="Series. The address you open it at, and the key from Settings → General → Security inside Sonarr."
-        where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself. Whether to ask it, and before or after what, is switched on under Metadata."
+        where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself. Whether to ask it, and before or after what, is switched on under Actions."
         url={settings.sonarrUrl}
         apiKey={settings.sonarrApiKey}
         onUrl={(sonarrUrl) => set({ sonarrUrl })}
@@ -1123,21 +1118,16 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
 /**
  * What a row that is switched on but unfinished tells somebody to do.
  *
- * From what the source says it needs, never from its id. The version of this
- * that compared against `'tmdb'` sent every other provider to Services, which
- * was right for the two library managers and sent TheTVDB to a screen with
- * nothing on it for TheTVDB.
+ * From what the source says it needs, never from its id: the version that
+ * compared against `'tmdb'` sent every other provider to the wrong screen.
  *
- * One function for both lists, because three ids are in both: `tmdb`,
- * `radarr` and `sonarr` each name a file and offer a picture, and a service
- * told to go to Services in one list and to the field above in the other
- * would be two answers about one thing. `ArtworkSourceNeeds` is the same
- * three words as `MetadataProvider.needs` so that this can be one function.
- *
- * "Paste a key in the field above" is true of both services that need a key:
- * the database's field and TheTVDB's are both on this screen, above the two
- * lists. "It needs nothing set up" is reached only by the folder scan and
- * Apple, the two sources with no credential at all.
+ * One function for every card and both lists, because three ids are in both
+ * lists — `tmdb`, `radarr` and `sonarr` each name a file and offer a picture —
+ * and a service told one place in one list and another in the other would be
+ * two answers about one thing. Every key and address lives in Connections, so
+ * that is where a row that needs one points. "It needs nothing set up" is
+ * reached only by the folder scan and Apple, the two sources with no credential
+ * at all.
  *
  * Exported so that `tests/dom/source-order-list.test.tsx` can build the rows
  * this screen builds and read the sentence off a rendered row, rather than
@@ -1145,15 +1135,58 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
  * that folder exists to stop.
  */
 export function whereToSetUp(needs: ArtworkSourceNeeds): string {
-  if (needs === 'url-and-api-key') return 'Add its address and key under Services.'
-  if (needs === 'api-key') return 'Paste a key in the field above.'
+  if (needs === 'url-and-api-key') return 'Add its address and key under Connections.'
+  if (needs === 'api-key') return 'Paste a key under Connections.'
   return 'It needs nothing set up.'
 }
 
-function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
+/**
+ * What a card says when its engine needs a key that has not been given.
+ *
+ * Through `whereToSetUp`, so a missing key is told where to go in the words a
+ * row in the order lists already uses, and not in a second set of its own.
+ */
+function missingKey(needs: ArtworkSourceNeeds): React.JSX.Element {
+  return (
+    <p className="section-hint problem" data-needs-connection>
+      Not set up yet. {whereToSetUp(needs)}
+    </p>
+  )
+}
+
+/** One action, with the settings that say what it does by default. */
+function ActionCard({
+  id,
+  title,
+  children
+}: {
+  id: string
+  title: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="action-card" data-action={id}>
+      <h4>{title}</h4>
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Actions: what you can ask for on a file, and what each one does by default.
+ *
+ * One card per action. A card chooses an engine and its model and says how it
+ * behaves; it does not hold the key the engine signs in with. Keys and
+ * addresses are in Connections, and a card whose engine has none says so and
+ * says where. The programs and files a local Whisper runs from are in Advanced.
+ */
+export function ActionsSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
-  const credential = readCredential(settings.tmdbCredential)
+  const engine = llmEngine(settings.translationEngine)
+  const local = settings.transcriptionEngine === 'whisper-local'
+  const speech = asrService(settings.transcriptionEngine)
+  const viaBazarr = settings.subtitleProvider === BAZARR_ID
   // Through `savedOrder`, as every other reader of this setting is: a
   // hand-edited `"namingOrder": 7` must not take the whole window down, and
   // the attribution below is decided by what this says.
@@ -1180,171 +1213,283 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
 
   return (
     <section>
-      <h3>Metadata</h3>
+      <h3>Actions</h3>
       <p className="section-hint">
-        Changing what a file says about itself is done per file, from <strong>Edit metadata</strong> on any row.
-        Here you choose who names a file and where its artwork comes from, and give it the key it needs to look a title up.
+        Each of these is done per file, from the file’s own row. What is here is what it does when you do not say
+        otherwise. Keys and addresses are in <strong>Connections</strong>.
       </p>
 
-      <Field
-        label="themoviedb.org"
-        hint="Your own, not one shipped with Video File Fixer. TMDB gives these away for the asking and asks that they not be passed around — which rules out putting one inside a program anybody can open."
-      >
-        <input
-          type="password"
-          value={settings.tmdbCredential}
-          placeholder="API Key, or API Read Access Token"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => set({ tmdbCredential: event.target.value })}
-        />
-      </Field>
-
-      <p className="section-hint">
-        {credential === undefined
-          ? 'Either of the two will do, and Video File Fixer works out which you pasted. Without one, everything on the metadata screen still works — you just fill it in yourself.'
-          : credential.kind === 'token'
-            ? 'That is a read access token, and it is sent as a header rather than in the address. Searching sends the title you typed and nothing else about the file.'
-            : 'That is an API key, and it is sent in the address. Searching sends the title you typed and nothing else about the file.'}
-      </p>
-      <p className="section-hint">
-        Both are free, on <code>themoviedb.org</code> → your account → Settings → API, where they are listed as
-        <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
-        Video File Fixer is not endorsed by or affiliated with TMDB.
-      </p>
-
-      <Field
-        label="TheTVDB API key"
-        hint="Television, in depth: the episode’s own title, air date and summary, which is what a number read out of a file name usually gets wrong. Yours rather than one shipped inside this program, for the same reason as the key above — TheTVDB licenses by the revenue of whoever uses the key."
-      >
-        <input
-          type="password"
-          value={settings.tvdbApiKey}
-          placeholder="API Key"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => set({ tvdbApiKey: event.target.value })}
-        />
-      </Field>
-
-      <Field
-        label="TheTVDB subscriber PIN"
-        hint="Only for a user-supported key, which is the kind that comes with a TheTVDB subscription. Leave it empty otherwise: an empty PIN is not the same as a blank one, and TheTVDB’s own instruction is to leave the field out of the sign-in entirely when there is none."
-      >
-        <input
-          type="password"
-          value={settings.tvdbPin}
-          placeholder="Leave empty unless your key is user-supported"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => set({ tvdbPin: event.target.value })}
-        />
-      </Field>
-
-      <p className="section-hint">
-        A key is free to register at <code>thetvdb.com</code> → your account → API, under the revenue the project
-        using it earns. Video File Fixer is not endorsed by or affiliated with TheTVDB.
-      </p>
-
-      {/*
-        * The attribution, which is a licence term and not decoration.
-        *
-        * Written in `TvdbCredit` and shown here as well as on every screen
-        * that displays a TheTVDB answer — see the note on that component for
-        * why a desktop program does not get the about-page concession. This
-        * screen is the one place the condition is a setting rather than the
-        * provider a match came from, because no metadata is shown here at
-        * all: there is no match to ask. It is the screen somebody pastes the
-        * key on, so the credit belongs beside the field.
-        */}
-      {namesFiles.includes(TVDB_ID) ? <TvdbCredit className="section-hint" /> : null}
-
-      <Field
-        label="Who names a file"
-        hint="Ticked services are asked about a file from the top down, and the first to know it wins. Put the one you trust most first; a service that does not know the file is skipped, not treated as a failure."
-      >
-        <SourceOrderList
-          value={settings.namingOrder}
-          registry={METADATA_PROVIDERS.map((provider) => provider.id)}
-          rows={namingRows}
-          onChange={(namingOrder) => set({ namingOrder })}
-        />
-      </Field>
-
-      <Field
-        label="Artwork"
-        inline
-        hint="Switches the automatic search for artwork on or off. Where it looks, and in what order, is the list below. The search leaves a file that already has artwork alone unless you ask for it to be replaced. A picture you paste in yourself on a file’s metadata screen is not held back by this setting."
-      >
-        <input
-          type="checkbox"
-          checked={settings.artwork}
-          onChange={(event) => set({ artwork: event.target.checked })}
-        />
-        <span className="muted">Give files artwork</span>
-      </Field>
-
-      <Field
-        label="Shape to fetch"
-        hint="Applies to fetched images only. Artwork copied from a neighbouring file keeps whatever shape that neighbour has, so a folder stays consistent. Poster is the shape Plex cuts its tiles for; wide gets letterboxed there. It is the shape asked for, not a promise: each service is offered the choice and the nearest it has is taken, which for a tall poster is around 2:3 from some and noticeably taller from others."
-      >
-        <select
-          value={settings.artworkShape}
-          disabled={!settings.artwork}
-          onChange={(event) => set({ artworkShape: event.target.value as ArtworkShape })}
+      <ActionCard id="find-subtitles" title="Find subtitles">
+        <Field
+          label="Look for subtitles in Bazarr instead"
+          inline
+          setting="subtitleProvider"
+          hint="Bazarr already has your accounts, your languages and your scoring. Asking it is asking every provider you have set up in it, instead of asking OpenSubtitles directly."
         >
-          <option value="poster">Poster (tall)</option>
-          <option value="wide">Wide (16:9)</option>
-        </select>
-      </Field>
+          <input
+            type="checkbox"
+            checked={viaBazarr}
+            onChange={(event) => set({ subtitleProvider: event.target.checked ? BAZARR_ID : OPENSUBTITLES_ID })}
+          />
+          <span className="muted">Use Bazarr</span>
+        </Field>
+        {viaBazarr
+          ? settings.bazarrUrl.trim() === '' || settings.bazarrApiKey.trim() === ''
+            ? missingKey('url-and-api-key')
+            : null
+          : settings.openSubtitlesKey.trim() === ''
+            ? missingKey('api-key')
+            : null}
+        <Field
+          label="Also look for"
+          setting="subtitleSearchLanguages"
+          hint="Over and above your preferred subtitle language, which is always included."
+        >
+          <LanguageList
+            value={settings.subtitleSearchLanguages}
+            preferred={settings.preferredLanguages}
+            removeLabel={(language) => `Stop looking for ${languageName(language)} subtitles`}
+            onChange={(languages) => set({ subtitleSearchLanguages: languages })}
+          />
+        </Field>
+      </ActionCard>
 
-      <Field
-        label="Where artwork comes from"
-        hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the catalogues can answer for a file with nothing beside it to copy; Radarr and Sonarr answer for what is already in your library. It all works without a key: what a key — or a library manager’s address and key — adds is one more place to look."
-      >
-        <SourceOrderList
-          value={settings.artworkOrder}
-          registry={ARTWORK_SOURCE_ORDER}
-          rows={artworkRows}
-          disabled={!settings.artwork}
-          onChange={(artworkOrder) => set({ artworkOrder })}
+      <ActionCard id="time-subtitles" title="Time subtitles">
+        <Field
+          label="Close enough, in milliseconds"
+          setting="subtitleSyncToleranceMs"
+          hint="A subtitle inside this much of the speech is left alone. Past about a quarter of a second a person starts to notice; inside it, rewriting the file is churn."
+        >
+          <input
+            type="number"
+            min={0}
+            max={2000}
+            step={50}
+            value={settings.subtitleSyncToleranceMs}
+            onChange={(event) =>
+              set({ subtitleSyncToleranceMs: Math.max(0, Math.min(2000, Number(event.target.value) || 250)) })
+            }
+          />
+        </Field>
+      </ActionCard>
+
+      <ActionCard id="write-subtitles" title="Write subtitles from the audio">
+        <p className="section-hint">
+          This is Whisper’s job, not a language model’s. Chat endpoints take text, and Ollama has no speech-to-text
+          endpoint at all — so “local” here means a Whisper build on your own disk, and the hosted option is a speech
+          endpoint, which is a different address from the chat endpoint below even at the same vendor.
+        </p>
+        <Field label="Transcribe with" setting="transcriptionEngine">
+          <select
+            value={settings.transcriptionEngine}
+            onChange={(event) =>
+              set({ transcriptionEngine: event.target.value as AppSettings['transcriptionEngine'] })
+            }
+          >
+            <option value="whisper-local">Whisper, on this machine</option>
+            {ASR_SERVICES.map((service) => (
+              <option key={service.id} value={service.id}>
+                {service.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <p className="section-hint">
+          {local
+            ? 'Nothing leaves this machine, and there is nothing to pay for. It is slow in proportion to how good a model you give it, and much faster on a graphics card.'
+            : speech?.summary}
+        </p>
+        {local ? (
+          <>
+            <p className="section-hint" data-needs-advanced>
+              It wants two files — whisper.cpp itself and a model. Where they are is set under <strong>Advanced</strong>.
+            </p>
+            <Field label="Threads" setting="whisperThreads" hint="0 lets Whisper decide, which is usually right.">
+              <input
+                type="number"
+                min={0}
+                max={64}
+                value={settings.whisperThreads}
+                onChange={(event) => set({ whisperThreads: Math.max(0, Math.min(64, Number(event.target.value) || 0)) })}
+              />
+            </Field>
+          </>
+        ) : (
+          <>
+            {settings.subtitleTranscriptionCredential.trim() === '' ? missingKey('api-key') : null}
+            <Field
+              label="Model"
+              setting="subtitleTranscriptionModel"
+              hint={`Blank uses ${speech?.defaultModel ?? 'the service’s default'}.`}
+            >
+              <input
+                type="text"
+                value={settings.subtitleTranscriptionModel}
+                placeholder={speech?.defaultModel}
+                spellCheck={false}
+                onChange={(event) => set({ subtitleTranscriptionModel: event.target.value })}
+              />
+            </Field>
+            <Field
+              label="Audio per upload, in minutes"
+              setting="transcriptionChunkMinutes"
+              hint="A film goes up in pieces, cut at a silence rather than on the clock. Ten minutes fits inside the 25 MB these endpoints accept with room to spare."
+            >
+              <input
+                type="number"
+                min={1}
+                max={13}
+                value={settings.transcriptionChunkMinutes}
+                onChange={(event) =>
+                  set({ transcriptionChunkMinutes: Math.max(1, Math.min(13, Number(event.target.value) || 10)) })
+                }
+              />
+            </Field>
+            <p className="section-hint">
+              A hosted endpoint has to be sent the audio, so this needs the film on this machine. With a remote host
+              switched on, use a local Whisper instead.
+            </p>
+          </>
+        )}
+      </ActionCard>
+
+      <ActionCard id="translate-subtitles" title="Translate subtitles">
+        <p className="section-hint">
+          This is where a language model belongs, and it is genuinely good at it. Whisper can also translate to
+          English by itself in one pass, without any of this — that choice is on the subtitle screen, per file,
+          because the two produce different results and which is better depends on the film.
+        </p>
+        <Field label="Translate with" setting="translationEngine">
+          <select
+            value={settings.translationEngine}
+            onChange={(event) => set({ translationEngine: event.target.value as AppSettings['translationEngine'] })}
+          >
+            {LLM_ENGINES.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <p className="section-hint">{engine?.summary}</p>
+        {engine?.needsKey && settings.subtitleTranslationCredential.trim() === '' ? missingKey('api-key') : null}
+        <ModelField
+          settings={settings}
+          defaultModel={engine?.defaultModel}
+          onDetect={props.onDetectModels}
+          onChange={(model) => set({ subtitleTranslationModel: model })}
         />
-      </Field>
+        <Field
+          label="Lines per request"
+          setting="translationBatchSize"
+          hint="Forty is about two minutes of film — long enough that a scene holds together in one request, which is what makes pronouns and register come out right, and short enough that a request to redo is cheap."
+        >
+          <input
+            type="number"
+            min={5}
+            max={200}
+            value={settings.translationBatchSize}
+            onChange={(event) =>
+              set({ translationBatchSize: Math.max(5, Math.min(200, Number(event.target.value) || 40)) })
+            }
+          />
+        </Field>
+      </ActionCard>
 
-      {/*
-        * Where Apple's pictures come from, said beside the list that offers them.
-        *
-        * Not a licence term, and not written as one. TheTVDB's credit exists
-        * because its terms require it. For Apple the code knows only that this
-        * program reaches the catalogue service with no key and no account, so
-        * nothing the code knows obliges a notice. The reason for it is smaller and still enough: a
-        * person looking at a picture should be able to find out where it came
-        * from, as they can for the other two sources, and the disclaimer is
-        * true.
-        *
-        * Unconditional, like the TMDB one beside its field, rather than hung
-        * off the order, because a condition that happens to be false is how an
-        * attribution goes missing, and this one costs a line.
-        */}
-      <p className="section-hint">
-        Pictures from Apple TV come from Apple’s catalogue service. Video File Fixer is not endorsed by or affiliated with
-        Apple.
-      </p>
+      <ActionCard id="look-up-metadata" title="Look up metadata">
+        <p className="section-hint">
+          Changing what a file says about itself is done per file, from <strong>Edit metadata</strong> on any row.
+          Here you choose who names a file and where its artwork comes from.
+        </p>
+        <Field
+          label="Who names a file"
+          setting="namingOrder"
+          hint="Ticked services are asked about a file from the top down, and the first to know it wins. Put the one you trust most first; a service that does not know the file is skipped, not treated as a failure."
+        >
+          <SourceOrderList
+            value={settings.namingOrder}
+            registry={METADATA_PROVIDERS.map((provider) => provider.id)}
+            rows={namingRows}
+            onChange={(namingOrder) => set({ namingOrder })}
+          />
+        </Field>
 
+        {/*
+          * The attribution, which is a licence term and not decoration.
+          *
+          * Written in `TvdbCredit` and shown here as well as on every screen
+          * that displays a TheTVDB answer — see the note on that component for
+          * why a desktop program does not get the about-page concession. It
+          * stays with the naming list, the row that offers TheTVDB, because no
+          * metadata is shown on this screen: there is no match to ask.
+          */}
+        {namesFiles.includes(TVDB_ID) ? <TvdbCredit className="section-hint" /> : null}
+
+        <Field
+          label="Artwork"
+          inline
+          setting="artwork"
+          hint="Switches the automatic search for artwork on or off. Where it looks, and in what order, is the list below. The search leaves a file that already has artwork alone unless you ask for it to be replaced. A picture you paste in yourself on a file’s metadata screen is not held back by this setting."
+        >
+          <input
+            type="checkbox"
+            checked={settings.artwork}
+            onChange={(event) => set({ artwork: event.target.checked })}
+          />
+          <span className="muted">Give files artwork</span>
+        </Field>
+
+        <Field
+          label="Shape to fetch"
+          setting="artworkShape"
+          hint="Applies to fetched images only. Artwork copied from a neighbouring file keeps whatever shape that neighbour has, so a folder stays consistent. Poster is the shape Plex cuts its tiles for; wide gets letterboxed there. It is the shape asked for, not a promise: each service is offered the choice and the nearest it has is taken, which for a tall poster is around 2:3 from some and noticeably taller from others."
+        >
+          <select
+            value={settings.artworkShape}
+            disabled={!settings.artwork}
+            onChange={(event) => set({ artworkShape: event.target.value as ArtworkShape })}
+          >
+            <option value="poster">Poster (tall)</option>
+            <option value="wide">Wide (16:9)</option>
+          </select>
+        </Field>
+
+        <Field
+          label="Where artwork comes from"
+          setting="artworkOrder"
+          hint="Ticked places are tried from the top down, and the first with a picture for the file is used. Files next door keeps a folder looking alike; the catalogues can answer for a file with nothing beside it to copy; Radarr and Sonarr answer for what is already in your library. It all works without a key: what a key — or a library manager’s address and key — adds is one more place to look."
+        >
+          <SourceOrderList
+            value={settings.artworkOrder}
+            registry={ARTWORK_SOURCE_ORDER}
+            rows={artworkRows}
+            disabled={!settings.artwork}
+            onChange={(artworkOrder) => set({ artworkOrder })}
+          />
+        </Field>
+
+        {/*
+          * Where Apple's pictures come from, said beside the list that offers them.
+          *
+          * Not a licence term, and not written as one. For Apple the code knows
+          * only that this program reaches the catalogue service with no key and no
+          * account, so nothing the code knows obliges a notice. The reason for it is
+          * smaller and still enough: a person looking at a picture should be able to
+          * find out where it came from, and the disclaimer is true.
+          *
+          * Unconditional, rather than hung off the order, because a condition that
+          * happens to be false is how an attribution goes missing, and this one
+          * costs a line.
+          */}
+        <p className="section-hint">
+          Pictures from Apple TV come from Apple’s catalogue service. Video File Fixer is not endorsed by or affiliated with
+          Apple.
+        </p>
+      </ActionCard>
     </section>
   )
 }
 
-/**
- * Subtitles: finding them, timing them, and writing one from the audio.
- *
- * Four capabilities on one screen, and the screen's job is to make clear which
- * of them each field belongs to — because two of them want an API token and
- * they are not the same token, and the obvious assumption that one "AI
- * settings" block covers everything is exactly wrong. A speech endpoint and a
- * chat endpoint are different addresses at the same vendor, and the local
- * answers to the two are different programs.
- */
 /**
  * The model to translate with, and a way to find out what there is.
  *
@@ -1393,6 +1538,7 @@ function ModelField({
     <>
       <Field
         label="Model"
+        setting="subtitleTranslationModel"
         hint={
           settings.translationEngine === 'ollama'
             ? 'Detect asks this Ollama what it has pulled.'
@@ -1452,274 +1598,6 @@ function describeModel(model: LlmModel): string {
   if (model.quantisation) bits.push(model.quantisation)
   if (model.sizeBytes) bits.push(formatBytes(model.sizeBytes))
   return bits.join(' · ')
-}
-
-function SubtitlesSection(props: SettingsPanelProps): React.JSX.Element {
-  const { settings } = props
-  const set = props.onChange
-  const engine = llmEngine(settings.translationEngine)
-  const local = settings.transcriptionEngine === 'whisper-local'
-  const speech = asrService(settings.transcriptionEngine)
-
-  return (
-    <section>
-      <h3>Subtitles</h3>
-      <p className="section-hint">
-        Everything here is done per file, from <strong>Subtitles</strong> on any row. This is where the services it
-        talks to are set up.
-      </p>
-
-      <h4>Finding them</h4>
-      {settings.subtitleProvider === BAZARR_ID ? (
-        <p className="section-hint">
-          Subtitles are being looked for through <strong>Bazarr</strong>, set up under Services. These
-          OpenSubtitles fields are kept and are not being used; turning Bazarr off under Services brings them
-          back into play.
-        </p>
-      ) : null}
-      <Field
-        label="OpenSubtitles API key"
-        hint="Your own, like the TMDB one and for the same reason: they give these away for the asking and ask that they not be passed around, which rules out shipping one inside a program anybody can open."
-      >
-        <input
-          type="password"
-          value={settings.openSubtitlesKey}
-          placeholder="Api-Key from your consumer settings"
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => set({ openSubtitlesKey: event.target.value })}
-        />
-      </Field>
-      <Field label="Username" hint="Searching needs only the key. Downloading spends one of a daily allowance that belongs to an account, so it needs the account.">
-        <input
-          type="text"
-          value={settings.openSubtitlesUsername}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => set({ openSubtitlesUsername: event.target.value })}
-        />
-      </Field>
-      <Field label="Password">
-        <input
-          type="password"
-          value={settings.openSubtitlesPassword}
-          autoComplete="off"
-          onChange={(event) => set({ openSubtitlesPassword: event.target.value })}
-        />
-      </Field>
-      <p className="section-hint">
-        Worth knowing before you type it: this goes into <code>settings.json</code> in the clear, like every other
-        credential here, because Video File Fixer has no keychain integration. It is an account for downloading subtitles,
-        which is about the lowest-value password there is — and it is still a password. Leave it empty and
-        everything else on this screen still works; only downloading needs it.
-      </p>
-      <Field label="Also look for" hint="Over and above your preferred subtitle language, which is always included.">
-        <LanguageList
-          value={settings.subtitleSearchLanguages}
-          preferred={settings.preferredLanguages}
-          removeLabel={(language) => `Stop looking for ${languageName(language)} subtitles`}
-          onChange={(languages) => set({ subtitleSearchLanguages: languages })}
-        />
-      </Field>
-
-      <h4>Timing</h4>
-      <Field
-        label="Close enough, in milliseconds"
-        hint="A subtitle inside this much of the speech is left alone. Past about a quarter of a second a person starts to notice; inside it, rewriting the file is churn."
-      >
-        <input
-          type="number"
-          min={0}
-          max={2000}
-          step={50}
-          value={settings.subtitleSyncToleranceMs}
-          onChange={(event) =>
-            set({ subtitleSyncToleranceMs: Math.max(0, Math.min(2000, Number(event.target.value) || 250)) })
-          }
-        />
-      </Field>
-
-      <h4>Writing one from the audio</h4>
-      <p className="section-hint">
-        This is Whisper’s job, not a language model’s. Chat endpoints take text, and Ollama has no speech-to-text
-        endpoint at all — so “local” here means a Whisper build on your own disk, and the hosted option is a speech
-        endpoint, which is a different address from the chat endpoint below even at the same vendor.
-      </p>
-      <Field label="Transcribe with">
-        <select
-          value={settings.transcriptionEngine}
-          onChange={(event) =>
-            set({ transcriptionEngine: event.target.value as AppSettings['transcriptionEngine'] })
-          }
-        >
-          <option value="whisper-local">Whisper, on this machine</option>
-          {ASR_SERVICES.map((service) => (
-            <option key={service.id} value={service.id}>
-              {service.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <p className="section-hint">{local ? 'Nothing leaves this machine, and there is nothing to pay for. It wants two files — whisper.cpp itself and a model — and Video File Fixer will fetch both. It is slow in proportion to how good a model you give it, and much faster on a graphics card.' : speech?.summary}</p>
-
-      {local ? (
-        <>
-          <Field label="Build" hint="whisper.cpp itself. Video File Fixer will download and unpack one into its own folder — nothing is installed system-wide.">
-            <WhisperBuild
-              binaryPath={settings.whisperPath}
-              onChoose={(path) => set({ whisperPath: path })}
-            />
-          </Field>
-          <Field label="Whisper binary" hint="Where the chosen build is. Fill this in by hand to use a whisper-cli of your own; empty means whichever one Video File Fixer found.">
-            <input
-              type="text"
-              value={settings.whisperPath}
-              placeholder="/usr/local/bin/whisper-cli"
-              spellCheck={false}
-              onChange={(event) => set({ whisperPath: event.target.value })}
-            />
-            <button onClick={() => props.onPickBinary('whisper')}>Choose…</button>
-          </Field>
-          <Field label="Model" hint="Nothing installs one of these, so Video File Fixer will fetch it. The large models are markedly better at accents and at names, and markedly slower.">
-            <WhisperModels
-              modelPath={settings.whisperModelPath}
-              onChoose={(path) => set({ whisperModelPath: path })}
-            />
-          </Field>
-          <Field label="Model file" hint="Where the chosen model is. Fill this in by hand if you keep your models somewhere of your own.">
-            <input
-              type="text"
-              value={settings.whisperModelPath}
-              placeholder="ggml-large-v3-turbo-q5_0.bin"
-              spellCheck={false}
-              onChange={(event) => set({ whisperModelPath: event.target.value })}
-            />
-            <button onClick={() => props.onPickBinary('whisper-model')}>Choose…</button>
-          </Field>
-          <Field label="Threads" hint="0 lets Whisper decide, which is usually right.">
-            <input
-              type="number"
-              min={0}
-              max={64}
-              value={settings.whisperThreads}
-              onChange={(event) => set({ whisperThreads: Math.max(0, Math.min(64, Number(event.target.value) || 0)) })}
-            />
-          </Field>
-        </>
-      ) : (
-        <>
-          <Field label="API token">
-            <input
-              type="password"
-              value={settings.subtitleTranscriptionCredential}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => set({ subtitleTranscriptionCredential: event.target.value })}
-            />
-          </Field>
-          <Field label="Endpoint" hint={`Blank uses ${speech?.defaultEndpoint ?? 'the service’s own address'}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}>
-            <input
-              type="text"
-              value={settings.subtitleTranscriptionEndpoint}
-              placeholder={speech?.defaultEndpoint}
-              spellCheck={false}
-              onChange={(event) => set({ subtitleTranscriptionEndpoint: event.target.value })}
-            />
-          </Field>
-          <Field label="Model" hint={`Blank uses ${speech?.defaultModel ?? 'the service’s default'}.`}>
-            <input
-              type="text"
-              value={settings.subtitleTranscriptionModel}
-              placeholder={speech?.defaultModel}
-              spellCheck={false}
-              onChange={(event) => set({ subtitleTranscriptionModel: event.target.value })}
-            />
-          </Field>
-          <Field
-            label="Audio per upload, in minutes"
-            hint="A film goes up in pieces, cut at a silence rather than on the clock. Ten minutes fits inside the 25 MB these endpoints accept with room to spare."
-          >
-            <input
-              type="number"
-              min={1}
-              max={13}
-              value={settings.transcriptionChunkMinutes}
-              onChange={(event) =>
-                set({ transcriptionChunkMinutes: Math.max(1, Math.min(13, Number(event.target.value) || 10)) })
-              }
-            />
-          </Field>
-          <p className="section-hint">
-            A hosted endpoint has to be sent the audio, so this needs the film on this machine. With a remote host
-            switched on, use a local Whisper instead.
-          </p>
-        </>
-      )}
-
-      <h4>Translating one</h4>
-      <p className="section-hint">
-        This is where a language model belongs, and it is genuinely good at it. Whisper can also translate to English
-        by itself in one pass, without any of this — that choice is on the subtitle screen, per file, because the two
-        produce different results and which is better depends on the film.
-      </p>
-      <Field label="Translate with">
-        <select
-          value={settings.translationEngine}
-          onChange={(event) => set({ translationEngine: event.target.value as AppSettings['translationEngine'] })}
-        >
-          {LLM_ENGINES.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <p className="section-hint">{engine?.summary}</p>
-      {engine?.needsKey ? (
-        <Field label="API token">
-          <input
-            type="password"
-            value={settings.subtitleTranslationCredential}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => set({ subtitleTranslationCredential: event.target.value })}
-          />
-        </Field>
-      ) : null}
-      <Field
-        label="Endpoint"
-        hint={`Blank uses ${engine?.defaultEndpoint ?? ''}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
-      >
-        <input
-          type="text"
-          value={settings.subtitleTranslationEndpoint}
-          placeholder={engine?.defaultEndpoint}
-          spellCheck={false}
-          onChange={(event) => set({ subtitleTranslationEndpoint: event.target.value })}
-        />
-      </Field>
-      <ModelField
-        settings={settings}
-        defaultModel={engine?.defaultModel}
-        onDetect={props.onDetectModels}
-        onChange={(model) => set({ subtitleTranslationModel: model })}
-      />
-      <Field
-        label="Lines per request"
-        hint="Forty is about two minutes of film — long enough that a scene holds together in one request, which is what makes pronouns and register come out right, and short enough that a request to redo is cheap."
-      >
-        <input
-          type="number"
-          min={5}
-          max={200}
-          value={settings.translationBatchSize}
-          onChange={(event) =>
-            set({ translationBatchSize: Math.max(5, Math.min(200, Number(event.target.value) || 40)) })
-          }
-        />
-      </Field>
-    </section>
-  )
 }
 
 function ModesSection(props: SettingsPanelProps): React.JSX.Element {

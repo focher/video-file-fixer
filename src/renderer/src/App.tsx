@@ -1615,19 +1615,19 @@ export default function App(): React.JSX.Element {
                       // found for (`artworkRunQueued`), and the rename is
                       // that repair's, so the sentence is about those files
                       // and says what becomes of the rest.
-                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says how many of each and why. A file a picture is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
+                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Actions says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says how many of each and why. A file a picture is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which
                       // sources are asked, and in what order, is the list
-                      // under Settings \u2192 Metadata, and two of the five
+                      // under Settings \u2192 Actions, and two of the five
                       // in `ARTWORK_SOURCES` \u2014 the files next door and
                       // Apple TV, the two whose `needs` is `nothing` \u2014
                       // need nothing set up.
                       disabled: !settings || !settings.artwork || artworkRun !== undefined,
                       disabledHint: artworkRun
                         ? 'One run at a time \u2014 stop the one going before starting another'
-                        : 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Metadata first',
+                        : 'Switch \u201CGive files artwork\u201D on under Settings \u2192 Actions first',
                       onSelect: () =>
                         void giveArtwork(selectedPaths).catch((error: unknown) => {
                           // The one failure mode that is not one file's: no
@@ -1641,7 +1641,7 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'metadata',
                       label: 'Metadata lookup',
-                      hint: 'Look the files up in the order set under Settings → Metadata, and review the answers before writing',
+                      hint: 'Look the files up in the order set under Settings → Actions, and review the answers before writing',
                       disabled: !settings || (!anythingAskable(settings, 'movie') && !anythingAskable(settings, 'tv')),
                       // Disabled and silent was the one thing this must not
                       // be: it is disabled before the settings arrive too.

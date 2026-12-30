@@ -121,8 +121,8 @@ export function howToSetUpNaming(settings: AppSettings, about: NamingRemedyFor):
   const order = savedOrder(settings.namingOrder)
   const key =
     order.includes(TMDB_ID)
-      ? 'Paste a themoviedb.org key under Settings → Metadata'
-      : 'Paste a themoviedb.org key under Settings → Metadata and tick it in the naming list'
+      ? 'Paste a themoviedb.org key under Settings → Connections'
+      : 'Paste a themoviedb.org key under Settings → Connections and tick it in the naming list'
   const whose =
     about === 'movie' ? 'Radarr’s' : about === 'tv' ? 'Sonarr’s' : 'Radarr’s or Sonarr’s'
   // Named but unticked, for either of the two where both are named: the
@@ -131,8 +131,8 @@ export function howToSetUpNaming(settings: AppSettings, about: NamingRemedyFor):
   // stranding somebody on the other.
   const managers = about === 'movie' ? [RADARR_ID] : about === 'tv' ? [SONARR_ID] : [RADARR_ID, SONARR_ID]
   const services = managers.every((id) => order.includes(id))
-    ? `add ${whose} address and key under Settings → Services`
-    : `add ${whose} address and key under Settings → Services and tick it in the naming list under Settings → Metadata`
+    ? `add ${whose} address and key under Settings → Connections`
+    : `add ${whose} address and key under Settings → Connections and tick it in the naming list under Settings → Actions`
   return `${key}, or ${services}.`
 }
 

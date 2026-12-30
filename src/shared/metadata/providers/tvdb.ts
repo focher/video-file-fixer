@@ -53,7 +53,7 @@ const CAST_CAP = 25
 function noKey(): ProviderProblem {
   return {
     problem: 'No TheTVDB key.',
-    hint: 'Register one at thetvdb.com and paste it under Metadata in Settings.',
+    hint: 'Register one at thetvdb.com and paste it under Connections in Settings.',
     needsLogin: true
   }
 }
@@ -307,7 +307,7 @@ export const tvdb: MetadataProvider = {
     if (reply.status === 401) {
       return {
         problem: 'TheTVDB did not accept that key.',
-        hint: 'Check it, and the PIN if your key is a user-supported one, under Metadata in Settings.',
+        hint: 'Check it, and the PIN if your key is a user-supported one, under Connections in Settings.',
         needsLogin: true
       }
     }

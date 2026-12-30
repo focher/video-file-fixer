@@ -4,7 +4,7 @@
  *
  * The control half is a source assertion, in the manner of `list-controls.test.ts`:
  * the app has no DOM harness. What is pinned is placement and wiring — that both
- * controls sit inside `MetadataSection` and not somewhere else in a very large
+ * controls sit inside `ActionsSection` and not somewhere else in a very large
  * file, and that both shapes are offered — not the wording of the hints.
  */
 
@@ -17,9 +17,9 @@ import { DEFAULT_SETTINGS, withDefaults } from '../src/shared/defaults'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const panel = readFileSync(join(root, 'src/renderer/src/components/SettingsPanel.tsx'), 'utf8')
 
-/** The text of `MetadataSection`, from its declaration to the next top-level declaration. */
+/** The text of `ActionsSection`, from its declaration to the next top-level declaration. */
 function metadataSection(): string {
-  const start = panel.indexOf('function MetadataSection(')
+  const start = panel.indexOf('function ActionsSection(')
   expect(start).toBeGreaterThan(-1)
   const rest = panel.slice(start + 1)
   const next = rest.search(/\n(?:\/\*\*|function |const |export )/)
@@ -42,10 +42,8 @@ describe('artwork settings', () => {
     expect(old.artworkShape).toBe('poster')
   })
 
-  it('offers both on/off and both shapes inside the Metadata section', () => {
+  it('offers both on/off and both shapes inside the Actions section', () => {
     const section = metadataSection()
-    // After the themoviedb.org field, not before it.
-    expect(section.indexOf('settings.artwork}')).toBeGreaterThan(section.indexOf('settings.tmdbCredential'))
     expect(section).toMatch(/checked=\{settings\.artwork\}/)
     expect(section).toMatch(/set\(\{ artwork: event\.target\.checked \}\)/)
     expect(section).toMatch(/value=\{settings\.artworkShape\}/)

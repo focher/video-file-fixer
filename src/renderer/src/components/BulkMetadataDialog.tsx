@@ -422,10 +422,10 @@ export default function BulkMetadataDialog({
           */}
           <span className="block-note">
             {kind === 'tv'
-              ? 'Every service ticked in the naming list that answers about episodes, in the order set under Settings → Metadata. Sonarr knows the file by where it is; the rest are asked by series, season and number — never by the episode’s title.'
+              ? 'Every service ticked in the naming list that answers about episodes, in the order set under Settings → Actions. Sonarr knows the file by where it is; the rest are asked by series, season and number — never by the episode’s title.'
               : kind === 'movie'
-                ? 'Every service ticked in the naming list that answers about films, in the order set under Settings → Metadata. Radarr knows the file by where it is; the rest are asked by title and year.'
-                : 'Every service ticked in the naming list, in the order set under Settings → Metadata, asked about each file as its name reads. ' +
+                ? 'Every service ticked in the naming list that answers about films, in the order set under Settings → Actions. Radarr knows the file by where it is; the rest are asked by title and year.'
+                : 'Every service ticked in the naming list, in the order set under Settings → Actions, asked about each file as its name reads. ' +
                   'Radarr and Sonarr know a file by where it is; the rest are asked by what the name says.'}
           </span>
           <span className="spacer" />

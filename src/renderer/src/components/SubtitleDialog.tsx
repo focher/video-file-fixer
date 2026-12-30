@@ -699,7 +699,7 @@ export default function SubtitleDialog({
               {
                 key: 'online',
                 label: 'Find one online',
-                hint: 'Search the providers set up under Settings → Subtitles',
+                hint: 'Search the providers set up under Settings → Connections',
                 onSelect: search
               },
               {
@@ -730,7 +730,7 @@ export default function SubtitleDialog({
           />
         </div>
         <p className="section-hint">
-          Writing one from the audio goes through Whisper, set up under Settings → Subtitles, and is{' '}
+          Writing one from the audio goes through Whisper, set up under Settings → Actions, and is{' '}
           <strong>queued</strong> rather than run here: it takes tens of minutes, so it goes in the Queue beside the
           repairs, where it can be watched and stopped and where starting one for the next film does not disturb it.
           Translating in the same pass is Whisper’s own, which only ever produces English; translating a subtitle
