@@ -55,7 +55,15 @@ import { judge } from '../plex/bulk-metadata.js'
 import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, readiness, sight, type Sighting } from './watch.js'
 import { placementFor, type Placement } from './place.js'
 import { complianceOf } from './compliance.js'
-import { isDismissed, isSettled, moveTo, noted, type IntakeItem, type IntakeNote } from './types.js'
+import {
+  canBeDismissedByRule,
+  isDismissed,
+  isSettled,
+  moveTo,
+  noted,
+  type IntakeItem,
+  type IntakeNote
+} from './types.js'
 import { dismissRuleFor } from './dismiss-rules.js'
 
 /**
@@ -421,11 +429,27 @@ export class IntakeRun {
   /**
    * Dismiss what the rules say is somebody else's, and say which rule did it.
    *
-   * Only files nothing has started on. A rule typed while a conversion is
-   * running is about the next one, not about the one half-written to the
-   * staging folder — stopping that in the middle would leave a part file
-   * nobody asked for and a row that cannot explain itself. Everything settled
-   * is left alone too: a file already in the library is past dismissing.
+   * Nothing with work in flight. A rule typed while a conversion is running
+   * is about the next one, not about the one half-written to the staging
+   * folder — stopping that in the middle would leave a part file nobody
+   * asked for and a row that cannot explain itself. A file already in the
+   * library is past dismissing for the opposite reason: it is somewhere, and
+   * a dismissal only ever says to leave what arrived where it is.
+   *
+   * Everything else is fair game, and `waiting` alone was not.
+   *
+   * That was the whole of the rule for one release, and it made the feature
+   * look broken from the only angle anybody uses it from. Nobody writes a
+   * rule for a programme they have not seen arrive; they write it after four
+   * nights of the thing turning up, by which time all four rows are sitting
+   * at **held** — and nothing happened, with no way to tell whether the
+   * pattern was wrong. Which is the reading somebody naturally takes, and
+   * then they go and rewrite a rule that was right all along.
+   *
+   * `held` and `failed` are the two that matter here, and both are safe for
+   * the same reason: the source has not been touched and is not about to be.
+   * What a dismissal means for them is what it means everywhere — the row
+   * stops being offered, and what arrived stays exactly where it is.
    */
   private applyDismissRules(): void {
     const patterns = this.deps.settings.intakeDismissPatterns
@@ -433,7 +457,7 @@ export class IntakeRun {
 
     let changed = false
     for (const item of this.items()) {
-      if (isDismissed(item) || item.stage !== 'waiting') continue
+      if (isDismissed(item) || !canBeDismissedByRule(item.stage)) continue
       // Asked for by hand, which is the more specific instruction.
       if (this.exempt.has(item.sourcePath)) continue
       const rule = dismissRuleFor(item.sourcePath, patterns)
@@ -625,6 +649,46 @@ export class IntakeRun {
       join: host.paths.join,
       isAbsolute: host.paths.isAbsolute
     })
+  }
+
+  /**
+   * The folder under "Films go in" or "Series go in" that these tags name.
+   *
+   * The same arithmetic `placementFor` does, asked of a file that is not
+   * necessarily being placed. A conversion somebody asked for stops in the
+   * hold folder and a held file never gets that far, but both are still a
+   * particular film or a particular episode of a particular series, and the
+   * folder the library keeps that in is a fact about the file rather than
+   * about this run's ending.
+   *
+   * It is the neighbourhood the picture is chosen from, and nothing else: no
+   * file is written here and nothing is created. The folder very often does
+   * not exist yet, which costs one listing that comes back empty and is the
+   * same answer the ladder would have got from a folder with no pictures in
+   * it.
+   *
+   * Nothing with roots left blank, and nothing whose name will not fill in —
+   * `placementFor` refuses both, and the caller falls back to where the file
+   * is actually being written. That is the pre-existing behaviour and it is
+   * only ever reached by somebody who has not set a library up.
+   */
+  private libraryFolderFor(
+    tags: Record<string, string>,
+    isEpisode: boolean,
+    item: IntakeItem
+  ): string | undefined {
+    const { host, settings } = this.deps
+    const placed = placementFor({
+      tags,
+      sourceStem: host.paths.basename(item.fileName, host.paths.extname(item.fileName)),
+      roots: { movies: settings.intakeMoviesRoot, series: settings.intakeSeriesRoot },
+      templates: { movie: settings.movieTemplate, episode: settings.episodeTemplate },
+      isEpisode,
+      seriesYear: item.match?.year,
+      join: host.paths.join,
+      isAbsolute: host.paths.isAbsolute
+    })
+    return placed.kind === 'ok' ? placed.directory : undefined
   }
 
   /* ---------------------------------------------------------------- *
@@ -853,12 +917,11 @@ export class IntakeRun {
     const result = analyzeFile(probed, convertWith, withHd, this.deps.capabilities?.())
 
     /*
-     * Where this file is going to sit, and under what name — which is what
-     * the picture is chosen by: the folder decides whose neighbours are
-     * asked, and the name keeps the file being made from counting as one of
-     * them. For an automatic arrival that is the library folder it is bound
-     * for, even though the conversion writes to staging first; for one
-     * somebody asked for it is the hold folder, which is where it stops.
+     * Where this file is going to be written, and under what name.
+     *
+     * For an automatic arrival that is the library folder it is bound for,
+     * even though the conversion writes to staging first; for one somebody
+     * asked for it is the hold folder, which is where it stops.
      */
     const home = placement?.directory ?? staging
     const output = resolveOutput(
@@ -872,6 +935,24 @@ export class IntakeRun {
     const stem = host.paths.basename(output.path, host.paths.extname(output.path))
     const season = bareNumber(tags.season_number ?? '')
     /*
+     * And, separately, the folder whose neighbours are worth asking.
+     *
+     * Not `home`. These were one value, and for a file that is going into
+     * the library they still agree — but a file bound for the hold folder
+     * had the hold folder read as its neighbourhood, which is the one place
+     * in the library tree guaranteed to hold nothing of the kind. It is this
+     * app's own scratch space: for a film the stem match never fires, and
+     * for an episode it offers whatever else happens to be parked there.
+     *
+     * So the picture is chosen by where the file *belongs* rather than by
+     * where it is being put — the folder under "Films go in" or "Series go
+     * in" that the templates name for these tags, whether or not this
+     * particular run is going to file it there. A file somebody converts on
+     * request and places by hand a minute later is the same film either way,
+     * and its neighbours are the same neighbours.
+     */
+    const lookIn = this.libraryFolderFor(tags, isEpisode, item) ?? home
+    /*
      * Matroska has no attached-picture disposition and no `covr` to write
      * into, so a file on its way to one is not given a picture at all —
      * neither branch below could put it anywhere, and fetching one to throw
@@ -880,18 +961,26 @@ export class IntakeRun {
     const picture =
       result.plan.targetContainer === 'mp4'
         ? await this.artworkFor(item, {
-            directory: home,
+            directory: lookIn,
             stem,
             isEpisode,
             season: /^\d+$/.test(season) ? Number(season) : undefined,
             /*
-             * Whose episode this is. The destination folder is the series'
-             * own under the templates, but a flat library — or a hold
-             * folder — is one folder holding everything, and there the
-             * season number alone would let another show's poster answer.
+             * Whose episode this is. The folder above is the series' own
+             * under the templates, but a flat library is one folder holding
+             * every episode of everything, and there the season number alone
+             * would let another show's poster answer.
              */
             show: tags.show || guessEpisode(item.fileName)?.show,
-            match: item.match
+            match: item.match,
+            /*
+             * And, where no service ever answered, what somebody typed.
+             *
+             * Reached only when `match` is absent and only if the walk gets
+             * to a rung that needs a title, so a file the neighbours could
+             * answer for still costs nothing. See `askableFromTags`.
+             */
+            identify: item.match ? undefined : async () => askableFromTags(tags)
           })
         : undefined
 
@@ -1107,7 +1196,7 @@ export class IntakeRun {
 
     const seen = { ...item, converted: probed, findings: result.findings }
     if (!verdict.ok) {
-      this.put(this.dealtWithByHand(this.hold(seen, verdict.reasons)))
+      this.put(this.dealtWith(this.hold(seen, verdict.reasons)))
       return
     }
     /*
@@ -1117,7 +1206,7 @@ export class IntakeRun {
      */
     if (item.byHand) {
       this.put(
-        this.dealtWithByHand(
+        this.dealtWith(
           this.hold(seen, [
             'Converted on request, and it passes the rules. It is in the hold folder, ready to be placed.'
           ])
@@ -1215,7 +1304,7 @@ export class IntakeRun {
    * have anyway.
    */
   /**
-   * A conversion somebody asked for has finished: write the source down.
+   * A conversion has ended in the hold folder: write the source down.
    *
    * The source is never moved — it is not ours — so nothing on disk says this
    * file has been dealt with. Placing one records it as handled; this is the
@@ -1229,12 +1318,29 @@ export class IntakeRun {
    * folder. The row keeps its stage, its reasons and its converted file —
    * "Place it anyway" still works, and still lifts the dismissal.
    *
-   * Only for a conversion somebody asked for. A file the automatic pass held
-   * is a file nobody has dealt with yet, and dismissing it would hide the one
-   * thing the hold list is for.
+   * **A converted file in the hold folder is the whole of the condition**,
+   * and it used to also require that somebody had asked for the conversion.
+   * The argument for that was that a file the automatic pass held is one
+   * nobody has dealt with yet, and hiding it would empty the hold list of
+   * the thing it is for. True of the *row*, and the row does not go
+   * anywhere: a dismissal is about the file that arrived, not about the
+   * conversion made from it. The row keeps its stage, its reasons and its
+   * buttons, and "Hide dismissed" is a switch sitting above it.
+   *
+   * What it was costing was the other half. The watch folder still held the
+   * original, so every restart met an untouched file with nothing recorded
+   * against it, offered it again, and converted it again — the exact loop
+   * the by-hand branch was written to close, left open for the files the
+   * automatic pass produces, which is most of them.
+   *
+   * A file held *before* anything was converted is not this: there is
+   * nothing in the hold folder, nothing has been done with it, and it is
+   * waiting for somebody to say what it is. Those keep being offered,
+   * which is what `writtenTo` tells the two apart by.
    */
-  private dealtWithByHand(item: IntakeItem): IntakeItem {
-    if (!item.byHand || isDismissed(item)) return item
+  private dealtWith(item: IntakeItem): IntakeItem {
+    if (isDismissed(item)) return item
+    if (!item.writtenTo || item.writtenTo === item.sourcePath) return item
     const at = this.now()
     this.dismissed.set(item.sourcePath, {
       path: item.sourcePath,
@@ -1756,6 +1862,52 @@ export function describeTags(tags: Record<string, string>): string {
   const year = (tags.date ?? '').trim().slice(0, 4)
   if (title === '') return ''
   return year ? `${title} (${year})` : title
+}
+
+/**
+ * Who a file is, said in the one form the artwork ladder understands.
+ *
+ * Every rung but the neighbours asks a service *about a particular title*,
+ * and the only title the conveyor ever handed over was `item.match` — the
+ * answer a service gave. A file somebody named by hand has no such answer:
+ * `identifyBy` records what they typed on `item.edit` and deliberately does
+ * not invent a match, because a typed title is not a provider's finding and
+ * must never be credited as one.
+ *
+ * Which is right about crediting and was wrong about asking. The ladder was
+ * reaching no service at all for exactly the files somebody had just taken
+ * the trouble to name, so Apple was never asked about a film whose title was
+ * sitting in the tags. This turns those tags into the question, and nothing
+ * more than the question: it is handed to `ArtworkRequest.identify`, never
+ * written to a file and never shown as a credit.
+ *
+ * A person who typed the title is `identify`'s standard of confidence —
+ * higher than a search result, which is the thing that standard exists to
+ * exclude. The services that key off an id rather than a name (both library
+ * managers, and themoviedb.org) find nothing in here to ask with and answer
+ * nothing, which is the degradation they are already written for.
+ *
+ * For an episode the title is the *series*, because that is what a catalogue
+ * holds a page and a poster for; `tagsFor` puts it in `show`.
+ */
+export function askableFromTags(tags: Record<string, string>): MetadataMatch | undefined {
+  const episode = looksLikeEpisodeTags(tags)
+  const title = (episode ? tags.show : tags.title)?.trim()
+  if (!title) return undefined
+  const season = Number(bareNumber(tags.season_number ?? ''))
+  const year = (tags.date ?? '').trim().slice(0, 4)
+  return {
+    // Not a service, and named so that anything that ever prints it says so.
+    provider: 'by-hand',
+    id: '',
+    kind: episode ? 'tv' : 'movie',
+    title,
+    // A series' tagged date is the episode's air date, which is not the
+    // year the series began — the one thing a year is used to tell apart.
+    year: !episode && /^\d{4}$/.test(year) ? year : undefined,
+    season: episode && Number.isFinite(season) ? season : undefined,
+    pathMatch: false
+  }
 }
 
 function describePlanShort(result: AnalysisResult): string {

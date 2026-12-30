@@ -43,6 +43,7 @@ import { savedOrder } from '../metadata/order.js'
 import { sameTitle } from '../metadata/titles.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import type { ArtworkSourceId } from './artwork-order.js'
+import { isOurs } from '../intake/watch.js'
 import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
 import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
@@ -576,6 +577,23 @@ export function artworkFinder(deps: ArtworkDeps): {
   }
 
   function sibling(request: ArtworkRequest): Promise<SiblingChoice | undefined> {
+    /*
+     * Never this app's own scratch space.
+     *
+     * The staging folder and the hold folder sit inside the library tree and
+     * hold files in flight: whatever is parked there is neither this film nor
+     * anything that has been judged to belong beside it. For a film the stem
+     * match means nothing is ever taken from there anyway; for an episode the
+     * folder reads as a show of its own and offers the first thing in it.
+     *
+     * The conveyor no longer asks — it aims at the folder the templates name
+     * under "Films go in" or "Series go in" — and this is here so that it
+     * cannot come back by a route nobody is looking at. A rung that reads a
+     * folder it was never meant to read is not a cheap mistake: a wrong
+     * poster written into a film is the one outcome this ladder is built to
+     * avoid, and the whole file argues for refusing rather than guessing.
+     */
+    if (isOurs(request.directory)) return Promise.resolve(undefined)
     /*
      * An excluded file is part of the key, because the answer is only an
      * answer for the file it was computed for. It is also absent for every

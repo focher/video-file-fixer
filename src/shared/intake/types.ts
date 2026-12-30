@@ -48,6 +48,28 @@ export function isSettled(stage: IntakeStage): boolean {
   return stage === 'done' || stage === 'held' || stage === 'failed'
 }
 
+/**
+ * Whether a "dismiss on sight" rule may take this row.
+ *
+ * Written as the two refusals rather than a list of the five that are
+ * allowed, because the refusals are the part with a reason and the list
+ * would quietly leave out whatever stage gets added next.
+ *
+ * `converting`, `checking` and `placing` are work in flight: a rule typed
+ * this second is about the next arrival, not about the film half-written to
+ * the staging folder, and stopping that mid-way leaves a part file nobody
+ * asked for. `done` is already in the library, where there is nothing left
+ * to decline.
+ *
+ * Everything else can go, `held` and `failed` included — and those two are
+ * the point. A rule is written *after* somebody has watched the same
+ * programme arrive several nights running, by which time its rows are held,
+ * so a rule that only reached `waiting` rows appeared to do nothing at all.
+ */
+export function canBeDismissedByRule(stage: IntakeStage): boolean {
+  return stage !== 'converting' && stage !== 'checking' && stage !== 'placing' && stage !== 'done'
+}
+
 export interface IntakeNote {
   at: number
   level: 'info' | 'warn' | 'error'

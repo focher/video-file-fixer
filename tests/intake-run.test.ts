@@ -337,6 +337,78 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     expect(existsSync(source)).toBe(true)
     // Held before anything was converted, so there is nothing in hold either.
     expect(existsSync(join(movies, INTAKE_HOLD_FOLDER))).toBe(false)
+    // And nothing has been decided about it, so it keeps being offered.
+    expect(item.dismissedAt, 'nothing was converted, so nothing was dealt with').toBeUndefined()
+  }, 180_000)
+
+  /*
+   * The other kind of hold: the automatic pass converted the file and the
+   * rules still say no. A film with no audio track at all is the cheapest
+   * way to arrange one — a blocker no repair answers, so the remux happens,
+   * the finding survives it, and the m4v stops in the hold folder.
+   *
+   * This used to leave the watch folder holding an untouched original with
+   * nothing recorded against it, so the next restart offered it and
+   * converted it all over again. Recording it as dealt with is what closes
+   * that loop, and it was being done only for conversions somebody had asked
+   * for by hand — which is the smaller half of the files this happens to.
+   */
+  it('records a file it converted and then held, so it is not offered again', async () => {
+    const folder = join(watch, 'Silent.2019.1080p.BluRay.x264-GROUP')
+    await mkdir(folder, { recursive: true })
+    const source = join(folder, 'silent.2019.mkv')
+    await execFileAsync(
+      FFMPEG!,
+      [
+        '-hide_banner', '-loglevel', 'error',
+        '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=1',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+        '-metadata:s:v:0', 'language=eng',
+        '-y', source
+      ],
+      { timeout: 120_000 }
+    )
+    const before = await stat(source)
+
+    const kit = harness(
+      settings(),
+      radarrSaysReady(folder, { id: 9, title: 'Silent', year: 2019, tmdbId: 1, releaseDate: '2019-05-01' })
+    )
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('held')
+    expect(item.heldFor?.join(' ')).toContain('audio')
+
+    // There is a converted file, and it is not the source — which is the
+    // condition the dismissal turns on, and it is true the moment the row
+    // is held.
+    expect(item.writtenTo, 'the conversion produced something').toBeDefined()
+    expect(item.writtenTo).not.toBe(item.sourcePath)
+    expect(item.dismissedAt, 'so the arrival is written down as dealt with').toBeDefined()
+    expect(item.log.map((note) => note.text).join(' ')).toContain('will not be offered again')
+
+    /*
+     * And then it lands in the hold folder. That move is deliberately not
+     * awaited by `hold` — a film crossing volumes must not block the round —
+     * so this waits for it rather than reading the staging path back.
+     */
+    let parked: string | undefined
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const now = kit.items().find((one) => one.sourcePath === item.sourcePath)
+      if (now?.writtenTo?.includes(INTAKE_HOLD_FOLDER)) {
+        parked = now.writtenTo
+        break
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    expect(parked, 'the converted file reaches the hold folder').toBeDefined()
+    expect(existsSync(parked!)).toBe(true)
+
+    // The whole point of the dismissal: the original is untouched, and the
+    // row is still there to be read and acted on.
+    const after = await stat(source)
+    expect(after.size).toBe(before.size)
+    expect(after.mtimeMs).toBe(before.mtimeMs)
   }, 180_000)
 
   /*
