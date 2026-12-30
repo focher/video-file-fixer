@@ -1599,7 +1599,19 @@ export default function App(): React.JSX.Element {
                       // and reported, and it covered a file whose name the
                       // naming pattern changes, which is not copied either
                       // because a rename is not a copy.
-                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why',
+                      //
+                      // And the rename itself, which is the last sentence
+                      // and is here for a reason that is about speed rather
+                      // than novelty. Every repair renames — that is what
+                      // the trailing clause says, so this does not read as
+                      // a power this button alone has. What changed is that
+                      // the rename used to be gated behind a full remux,
+                      // slow enough that somebody watching the Jobs tab had
+                      // time to press Stop. It is instant now, so a press
+                      // over nineteen hundred files renames all of them
+                      // before anybody can react, and this hint is the last
+                      // place they find that out beforehand.
+                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why. Every file it does not skip is also renamed to your naming pattern, where that changes the name, as any repair does',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which

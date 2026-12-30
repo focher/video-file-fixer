@@ -1397,6 +1397,21 @@ describe('giving a whole selection its artwork', () => {
       expect(hint, `the hint names ${refusal}`).toContain(refusal)
     }
     expect(hint, 'and claims nothing about the rest').not.toContain('Any file')
+    /*
+     * And the rename, which the hint is the last chance to mention.
+     *
+     * Not a new behaviour — the ordinary remux renamed these files too —
+     * but until the picture path learned to rename, it was gated behind a
+     * full copy per file, which is slow enough to watch and stop. Instant,
+     * it renames a whole library before anybody can react, and the trailing
+     * clause is what keeps it from reading as a power this button alone has.
+     */
+    expect(hint, 'the hint says the files are renamed').toContain('renamed to your naming pattern')
+    expect(hint, 'and that this is what every repair does').toContain('as any repair does')
+    // Not of a file whose name the pattern already agrees with, and not at
+    // all for somebody who has cleared the pattern — for whom "leave names
+    // alone" is a real answer and nothing is renamed.
+    expect(hint, 'and only where it changes the name').toContain('where that changes the name')
     // The banner names each refusal by itself, so the one somebody can undo
     // is not counted in with the one they cannot.
     expect(source).toContain("artworkSkipped(artworkReport, 'another-machine')")
