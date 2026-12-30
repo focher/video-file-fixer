@@ -125,25 +125,29 @@ const MOVIE = JSON.stringify({
   ]
 })
 
-const SERIES = JSON.stringify([
-  {
-    id: 7,
-    title: 'Andor',
-    tvdbId: 371572,
-    images: [
-      {
-        coverType: 'poster',
-        url: '/MediaCover/7/poster.jpg?lastWrite=2',
-        remoteUrl: 'https://artworks.thetvdb.com/banners/posters/x.jpg'
-      },
-      {
-        coverType: 'fanart',
-        url: '/MediaCover/7/fanart.jpg?lastWrite=2',
-        remoteUrl: 'https://artworks.thetvdb.com/banners/fanart/x.jpg'
-      }
-    ]
-  }
-])
+/*
+ * One series, as `GET /api/v3/series/{id}` really answers: a bare object.
+ * The list call answers with an array of the same, which is why both shapes
+ * appear in `services()` below.
+ */
+const SERIES = JSON.stringify({
+  id: 7,
+  title: 'Andor',
+  tvdbId: 371572,
+  tmdbId: 83867,
+  images: [
+    {
+      coverType: 'poster',
+      url: '/MediaCover/7/poster.jpg?lastWrite=2',
+      remoteUrl: 'https://artworks.thetvdb.com/banners/posters/x.jpg'
+    },
+    {
+      coverType: 'fanart',
+      url: '/MediaCover/7/fanart.jpg?lastWrite=2',
+      remoteUrl: 'https://artworks.thetvdb.com/banners/fanart/x.jpg'
+    }
+  ]
+})
 
 /** A transport that records what it was asked and answers from a script. */
 function transport(answer: (request: HttpRequest) => HttpReply) {
@@ -161,9 +165,15 @@ function services(): ReturnType<typeof transport> {
     if (request.url === `${RADARR}/api/v3/movie/15`) return { status: 200, text: MOVIE }
     if (request.url.startsWith(`${RADARR}/api/v3/movie?`)) return { status: 200, text: `[${MOVIE}]` }
     if (request.url === `${SONARR}/api/v3/series/7`) return { status: 200, text: SERIES }
-    if (request.url.startsWith(`${SONARR}/api/v3/series?`)) return { status: 200, text: SERIES }
-    if (request.url.startsWith(`${RADARR}/MediaCover/`)) return { status: 200, bytes: JPEG }
-    if (request.url.startsWith(`${SONARR}/MediaCover/`)) return { status: 200, bytes: JPEG }
+    if (request.url.startsWith(`${SONARR}/api/v3/series?`)) return { status: 200, text: `[${SERIES}]` }
+    // Only the API route answers with a picture. `/MediaCover/` is what the
+    // record reports and what the web interface serves; with authentication
+    // on it answers the key with a redirect to the sign-in page, which is a
+    // 302 and an HTML body and never a JPEG.
+    for (const base of [RADARR, SONARR]) {
+      if (request.url.startsWith(`${base}/api/v3/mediacover/`)) return { status: 200, bytes: JPEG }
+      if (request.url.startsWith(`${base}/MediaCover/`)) return { status: 302, text: '<html>sign in</html>' }
+    }
     // Apple's handshake, which is the first thing its provider asks for. A
     // 503 is Apple saying nothing, so that rung offers nothing.
     if (request.url.startsWith(APPLE)) return { status: 503 }
@@ -185,18 +195,50 @@ describe('what each service is asked for', () => {
     expect(managerRequest('sonarr', SONARR, episode)).toBe(`${SONARR}/api/v3/series/7`)
   })
 
-  it('asks by the database each one indexes by when somebody else named the file', () => {
+  it('asks by a database id when somebody else named the file', () => {
     expect(managerRequest('radarr', RADARR, fromTmdb)).toBe(`${RADARR}/api/v3/movie?tmdbId=438631`)
     expect(managerRequest('sonarr', SONARR, { ...episode, provider: 'tvdb', id: 'x' })).toBe(
       `${SONARR}/api/v3/series?tvdbId=371572`
     )
   })
 
+  /*
+   * The shipped naming default, which is the configuration most people are
+   * in: `namingOrder` is `['tmdb']`, the TMDB provider sets no `tvdbId`, and
+   * `lookUpForRepair` hands the ladder that match as it came. Sonarr indexes
+   * by TheTVDB, so asking only for a TheTVDB id meant a ticked, fully
+   * configured, healthy-looking Sonarr that could never once answer.
+   */
+  it('asks Sonarr by the TMDB id when that is all a match carries', () => {
+    const namedByTheDatabase: MetadataMatch = {
+      provider: 'tmdb',
+      id: '83867',
+      kind: 'tv',
+      title: 'Andor',
+      tmdbId: 83867,
+      season: 1,
+      episode: 4,
+      pathMatch: false
+    }
+    expect(namedByTheDatabase.tvdbId, 'the premise: no TheTVDB id anywhere on it').toBeUndefined()
+    expect(managerRequest('sonarr', SONARR, namedByTheDatabase)).toBe(`${SONARR}/api/v3/series?tmdbId=83867`)
+  })
+
+  it('prefers the id each service is actually built on', () => {
+    // Both ids present: Sonarr is asked by TheTVDB's, which is the one its
+    // own query parameter takes.
+    expect(managerRequest('sonarr', SONARR, { ...episode, provider: 'tmdb', id: 'x' })).toBe(
+      `${SONARR}/api/v3/series?tvdbId=371572`
+    )
+  })
+
   it('asks nothing at all about a match that carries neither', () => {
-    // A TVDB match for a series Radarr would never hold, and a match with no
-    // id of any kind. Both yield no request rather than a 404.
+    // A match with no database id of any kind yields no request rather than
+    // a 404. Radarr knows one id and one only, so a TheTVDB id is no id.
     expect(managerRequest('radarr', RADARR, { ...fromTmdb, tmdbId: undefined })).toBeUndefined()
-    expect(managerRequest('sonarr', SONARR, { ...episode, provider: 'tmdb', tvdbId: undefined })).toBeUndefined()
+    expect(
+      managerRequest('sonarr', SONARR, { ...episode, provider: 'tmdb', tvdbId: undefined, tmdbId: undefined })
+    ).toBeUndefined()
   })
 
   it('sends the key as a header on the record call', async () => {
@@ -211,8 +253,8 @@ describe('which picture each one offers', () => {
     const net = services()
     const candidates = await managerImages('radarr', settings(), net.fetch).ask(film, 'poster')
     expect(candidates).toEqual([
-      { url: `${RADARR}/MediaCover/15/poster.jpg?lastWrite=1`, aspectRatio: 2 / 3 },
-      { url: `${RADARR}/MediaCover/15/fanart.jpg?lastWrite=1`, aspectRatio: 16 / 9 }
+      { url: `${RADARR}/api/v3/mediacover/15/poster.jpg?lastWrite=1`, aspectRatio: 2 / 3 },
+      { url: `${RADARR}/api/v3/mediacover/15/fanart.jpg?lastWrite=1`, aspectRatio: 16 / 9 }
     ])
     for (const one of candidates) expect(one.url).not.toContain('image.tmdb.org')
   })
@@ -221,8 +263,8 @@ describe('which picture each one offers', () => {
     const net = services()
     const candidates = await managerImages('sonarr', settings(), net.fetch).ask(episode, 'wide')
     expect(candidates).toEqual([
-      { url: `${SONARR}/MediaCover/7/fanart.jpg?lastWrite=2`, aspectRatio: 16 / 9 },
-      { url: `${SONARR}/MediaCover/7/poster.jpg?lastWrite=2`, aspectRatio: 2 / 3 }
+      { url: `${SONARR}/api/v3/mediacover/7/fanart.jpg?lastWrite=2`, aspectRatio: 16 / 9 },
+      { url: `${SONARR}/api/v3/mediacover/7/poster.jpg?lastWrite=2`, aspectRatio: 2 / 3 }
     ])
   })
 
@@ -241,7 +283,7 @@ describe('which picture each one offers', () => {
     const whole = `[{"id":1,"tmdbId":9,"images":[{"coverType":"poster","url":"/MediaCover/1/poster.jpg"}]},${MOVIE}]`
     const net = transport(() => ({ status: 200, text: whole }))
     const candidates = await managerImages('radarr', settings(), net.fetch).ask(fromTmdb, 'poster')
-    expect(candidates[0]?.url).toBe(`${RADARR}/MediaCover/15/poster.jpg?lastWrite=1`)
+    expect(candidates[0]?.url).toBe(`${RADARR}/api/v3/mediacover/15/poster.jpg?lastWrite=1`)
   })
 
   it('takes nothing at all from a reply holding no record of this title', async () => {
@@ -256,24 +298,36 @@ describe('which picture each one offers', () => {
     const own = { ...film, tmdbId: undefined, tvdbId: undefined }
     const net = transport(() => ({ status: 200, text: '{"id":15,"images":[{"coverType":"poster","url":"/MediaCover/15/poster.jpg"}]}' }))
     expect(await managerImages('radarr', settings(), net.fetch).ask(own, 'poster')).toEqual([
-      { url: `${RADARR}/MediaCover/15/poster.jpg`, aspectRatio: 2 / 3 }
+      { url: `${RADARR}/api/v3/mediacover/15/poster.jpg`, aspectRatio: 2 / 3 }
     ])
     expect(net.urls()).toEqual([`${RADARR}/api/v3/movie/15`])
   })
 
-  it('joins an address with a path of its own without saying it twice', () => {
-    // A Radarr behind a reverse proxy, with `urlBase` set and typed into
-    // Settings. The reply's path already carries it.
-    expect(managerImageUrl('http://nas/radarr', '/radarr/MediaCover/15/poster.jpg')).toBe(
-      'http://nas/radarr/MediaCover/15/poster.jpg'
+  /*
+   * The record reports where the web interface serves the picture; this asks
+   * for it where the API key is accepted. `/MediaCover/` answers a request
+   * carrying the key with a redirect to the sign-in page whenever
+   * authentication is on, which Sonarr v4 and Radarr v5 made mandatory — so
+   * the reported path is the one route that cannot be used.
+   */
+  it('asks for the picture under the route that takes the key', () => {
+    expect(managerImageUrl(RADARR, '/MediaCover/15/poster.jpg?lastWrite=1')).toBe(
+      `${RADARR}/api/v3/mediacover/15/poster.jpg?lastWrite=1`
     )
-    expect(managerImageUrl('http://nas:7878', '/MediaCover/15/poster.jpg')).toBe(
-      'http://nas:7878/MediaCover/15/poster.jpg'
+    // A Radarr behind a reverse proxy, with `urlBase` set and typed into
+    // Settings. The reply's path already carries it, so it is not said twice
+    // — and the rewrite happens inside it, not in front of it.
+    expect(managerImageUrl('http://nas/radarr', '/radarr/MediaCover/15/poster.jpg')).toBe(
+      'http://nas/radarr/api/v3/mediacover/15/poster.jpg'
     )
     // An absolute address of its own is taken only when it is the one
     // Settings holds; anywhere else is nothing, not a request.
-    expect(managerImageUrl(RADARR, `${RADARR}/MediaCover/15/poster.jpg`)).toBe(`${RADARR}/MediaCover/15/poster.jpg`)
+    expect(managerImageUrl(RADARR, `${RADARR}/MediaCover/15/poster.jpg`)).toBe(
+      `${RADARR}/api/v3/mediacover/15/poster.jpg`
+    )
     expect(managerImageUrl(RADARR, 'https://artworks.thetvdb.com/x.jpg')).toBeUndefined()
+    // Anything else the record points at is left exactly as it is.
+    expect(managerImageUrl(RADARR, '/something/else.jpg')).toBe(`${RADARR}/something/else.jpg`)
   })
 })
 
@@ -351,10 +405,10 @@ describe('a source that is not finished being set up', () => {
 describe('fetching the picture itself', () => {
   it('sends the key with it, and takes the bytes', async () => {
     const net = services()
-    const got = await managerImages('radarr', settings(), net.fetch).get(`${RADARR}/MediaCover/15/poster.jpg`)
+    const got = await managerImages('radarr', settings(), net.fetch).get(`${RADARR}/api/v3/mediacover/15/poster.jpg`)
     expect(got).toEqual(JPEG)
     expect(net.seen[0]).toEqual({
-      url: `${RADARR}/MediaCover/15/poster.jpg`,
+      url: `${RADARR}/api/v3/mediacover/15/poster.jpg`,
       binary: true,
       headers: { 'X-Api-Key': 'r-key' }
     })
@@ -363,19 +417,19 @@ describe('fetching the picture itself', () => {
   it('will not send the key to an address Settings does not hold', async () => {
     const net = services()
     expect(await managerImages('radarr', settings(), net.fetch).get('https://elsewhere.example/x.jpg')).toBeUndefined()
-    expect(await managerImages('radarr', settings(), net.fetch).get(`${SONARR}/MediaCover/7/poster.jpg`)).toBeUndefined()
+    expect(await managerImages('radarr', settings(), net.fetch).get(`${SONARR}/api/v3/mediacover/7/poster.jpg`)).toBeUndefined()
     expect(net.seen, 'not one request, so not one key sent').toEqual([])
   })
 
   it('takes no bytes from a refusal, a break or an empty body', async () => {
     const refused = managerImages('radarr', settings(), async () => ({ status: 404 }))
-    expect(await refused.get(`${RADARR}/MediaCover/15/poster.jpg`)).toBeUndefined()
+    expect(await refused.get(`${RADARR}/api/v3/mediacover/15/poster.jpg`)).toBeUndefined()
 
     const down = managerImages('radarr', settings(), () => Promise.reject(new Error('not answering')))
-    expect(await down.get(`${RADARR}/MediaCover/15/poster.jpg`)).toBeUndefined()
+    expect(await down.get(`${RADARR}/api/v3/mediacover/15/poster.jpg`)).toBeUndefined()
 
     const nothing = managerImages('radarr', settings(), async () => ({ status: 200, bytes: new Uint8Array() }))
-    expect(await nothing.get(`${RADARR}/MediaCover/15/poster.jpg`)).toBeUndefined()
+    expect(await nothing.get(`${RADARR}/api/v3/mediacover/15/poster.jpg`)).toBeUndefined()
   })
 })
 
@@ -446,7 +500,28 @@ describe('the ladder, with the two managers in the order', () => {
     const app = settings({ artworkOrder: ['neighbours', 'sonarr'] })
     const found = await walk(app, net.fetch).find(anEpisode)
     expect(found?.from).toBe('Sonarr')
-    expect(net.urls()).toEqual([`${SONARR}/api/v3/series/7`, `${SONARR}/MediaCover/7/poster.jpg?lastWrite=2`])
+    expect(net.urls()).toEqual([`${SONARR}/api/v3/series/7`, `${SONARR}/api/v3/mediacover/7/poster.jpg?lastWrite=2`])
+  })
+
+  /*
+   * The whole gap, end to end, in the configuration most people are in: the
+   * shipped naming default is `['tmdb']`, so the match the ladder is handed
+   * carries a TMDB id and no TheTVDB one. Asking Sonarr for a TheTVDB id
+   * alone made a ticked, fully configured Sonarr answer nothing, for ever,
+   * with nothing anywhere saying why.
+   */
+  it('gives an episode named by the database the picture Sonarr holds', async () => {
+    const net = services()
+    const app = settings({ artworkOrder: ['sonarr'] })
+    const found = await walk(app, net.fetch).find({
+      ...anEpisode,
+      match: { provider: 'tmdb', id: '83867', kind: 'tv', title: 'Andor', tmdbId: 83867, season: 1, pathMatch: false }
+    })
+    expect(found?.from).toBe('Sonarr')
+    expect(net.urls()).toEqual([
+      `${SONARR}/api/v3/series?tmdbId=83867`,
+      `${SONARR}/api/v3/mediacover/7/poster.jpg?lastWrite=2`
+    ])
   })
 
   it('walks straight past the one that does not know, even when it is first', async () => {
@@ -475,7 +550,7 @@ describe('the ladder, with the two managers in the order', () => {
       if (request.url.startsWith(`${APPLE}/movies/`)) return { status: 200, text: DETAILS }
       if (request.url.startsWith(POSTER)) return { status: 200, bytes: JPEG }
       if (request.url === `${RADARR}/api/v3/movie/15`) return { status: 200, text: MOVIE }
-      if (request.url.startsWith(`${RADARR}/MediaCover/`)) return { status: 200, bytes: JPEG }
+      if (request.url.startsWith(`${RADARR}/api/v3/mediacover/`)) return { status: 200, bytes: JPEG }
       return { status: 404, text: '{}' }
     }
 

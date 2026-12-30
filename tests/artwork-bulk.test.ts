@@ -805,7 +805,7 @@ describe('giving a whole selection its artwork', () => {
     const net = (asked: string[]) => async (request: HttpRequest): Promise<HttpReply> => {
       asked.push(request.url)
       if (request.url.startsWith(`${RADARR}/api/v3/movie`)) return { status: 200, text: `[${MOVIE}]` }
-      if (request.url.startsWith(`${RADARR}/MediaCover/`)) return { status: 200, bytes: JPEG }
+      if (request.url.startsWith(`${RADARR}/api/v3/mediacover/`)) return { status: 200, bytes: JPEG }
       return { status: 404, text: '{}' }
     }
 
@@ -817,7 +817,7 @@ describe('giving a whole selection its artwork', () => {
     )
     expect(withRadarr.rows.map((row) => row.outcome)).toEqual(['given'])
     expect(withRadarr.rows.map((row) => row.from)).toEqual(['Radarr'])
-    expect(ticked).toEqual([`${RADARR}/api/v3/movie?tmdbId=530915`, `${RADARR}/MediaCover/15/poster.jpg`])
+    expect(ticked).toEqual([`${RADARR}/api/v3/movie?tmdbId=530915`, `${RADARR}/api/v3/mediacover/15/poster.jpg`])
 
     const untouched: string[] = []
     const shipped = await artworkForSelection(

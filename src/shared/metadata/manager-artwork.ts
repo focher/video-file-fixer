@@ -57,14 +57,42 @@ const PROVIDER: Record<LibraryManager, MetadataProvider> = { radarr, sonarr }
 const RESOURCE: Record<LibraryManager, string> = { radarr: 'movie', sonarr: 'series' }
 
 /**
- * The database each one indexes its library by, and the field that holds it.
+ * The database ids each one records against a title, best first.
  *
- * Radarr is built on themoviedb.org and Sonarr on TheTVDB, which is why a
- * match from one of the catalogues can be turned into a record here at all.
+ * This is how a match made by somebody else — a catalogue, or the other
+ * manager — finds the record here at all, and **Sonarr needs both of them.**
+ * Sonarr is built on TheTVDB and its own query parameter takes a TheTVDB id,
+ * so that one is first. But `DEFAULT_SETTINGS.namingOrder` is `['tmdb']`, the
+ * TMDB provider never sets `tvdbId`, and `lookUpForRepair` hands the ladder
+ * the match as it came — so on the shipped naming default, a TheTVDB id alone
+ * meant this rung could never once answer. It looked healthy the whole time:
+ * `isSetUp` was satisfied, the row said nothing was wrong, and the hint names
+ * only the address and the key.
+ *
+ * `SeriesResource` carries a `tmdbId` and `providers/sonarr.ts` already reads
+ * it, so the second entry costs nothing. Whether Sonarr *filters* on it is
+ * not assumed: if it ignores the parameter it answers with the whole series
+ * list, and `theOne` picks the record out of that by the same id. A larger
+ * reply, never a wrong picture — see `managerImages` on what that costs.
  */
-const FOREIGN: Record<LibraryManager, { parameter: string; of: (match: MetadataMatch) => number | undefined }> = {
-  radarr: { parameter: 'tmdbId', of: (match) => match.tmdbId },
-  sonarr: { parameter: 'tvdbId', of: (match) => match.tvdbId }
+const FOREIGN: Record<
+  LibraryManager,
+  readonly { parameter: string; of: (match: MetadataMatch) => number | undefined }[]
+> = {
+  radarr: [{ parameter: 'tmdbId', of: (match) => match.tmdbId }],
+  sonarr: [
+    { parameter: 'tvdbId', of: (match) => match.tvdbId },
+    { parameter: 'tmdbId', of: (match) => match.tmdbId }
+  ]
+}
+
+/** The first id this match carries that the service records, with its name. */
+function foreignId(service: LibraryManager, match: MetadataMatch): { parameter: string; value: number } | undefined {
+  for (const key of FOREIGN[service]) {
+    const value = key.of(match)
+    if (value != null) return { parameter: key.parameter, value }
+  }
+  return undefined
 }
 
 /**
@@ -95,6 +123,30 @@ const COVERS: Record<ArtworkShape, readonly { type: string; aspectRatio: number 
 }
 
 /**
+ * Where the record says the picture is, against where it can be fetched from.
+ *
+ * `MediaCover` is served beside the web interface and is behind the web
+ * interface's sign-in: with Forms authentication on it answers a request
+ * carrying `X-Api-Key` with a 302 to `/login`, and since Sonarr v4 and
+ * Radarr v5 made authentication mandatory that is nearly every install. The
+ * API route under `/api/v3/mediacover/` is the same files behind the key, and
+ * it serves the sized variants under the same names.
+ *
+ * It fails safely rather than loudly, which is why this went unnoticed as
+ * long as it did: a login page is not a JPEG, `sniffArtwork` reads no picture
+ * out of it, and the ladder moves to the next rung. The cost of being wrong
+ * is a source that silently never answers.
+ *
+ * Only the leading segment is rewritten, so a `urlBase` and a query string —
+ * `?lastWrite=…` is always on these — go through untouched.
+ */
+const MEDIA_COVER = /^\/MediaCover\//i
+
+function fetchableRoute(path: string): string {
+  return MEDIA_COVER.test(path) ? path.replace(MEDIA_COVER, '/api/v3/mediacover/') : path
+}
+
+/**
  * One address, built on the address Settings holds and on no other.
  *
  * `url` is the copy on the person's own server — `/MediaCover/15/poster.jpg`,
@@ -113,18 +165,23 @@ const COVERS: Record<ArtworkShape, readonly { type: string; aspectRatio: number 
  */
 export function managerImageUrl(base: string, value: string | undefined): string | undefined {
   if (value === undefined || value === '') return undefined
-  if (/^https?:\/\//i.test(value)) return value.startsWith(`${base}/`) ? value : undefined
-  const path = value.startsWith('/') ? value : `/${value}`
-  /*
-   * A `urlBase` set inside Radarr is in both halves, and joining them plainly
-   * would say it twice: Settings holds `http://nas/radarr` and the reply says
-   * `/radarr/MediaCover/15/poster.jpg`. Where the reported path already
-   * begins with the address's own path, the origin is what it is joined to.
-   */
-  const slash = base.indexOf('/', base.indexOf('://') + 3)
-  if (slash === -1) return `${base}${path}`
-  const prefix = base.slice(slash)
-  return path.startsWith(`${prefix}/`) ? `${base.slice(0, slash)}${path}` : `${base}${path}`
+  let path: string
+  if (/^https?:\/\//i.test(value)) {
+    if (!value.startsWith(`${base}/`)) return undefined
+    path = value.slice(base.length)
+  } else {
+    path = value.startsWith('/') ? value : `/${value}`
+    /*
+     * A `urlBase` set inside Radarr is in both halves, and joining them
+     * plainly would say it twice: Settings holds `http://nas/radarr` and the
+     * reply says `/radarr/MediaCover/15/poster.jpg`. Where the reported path
+     * already begins with the address's own path, that half is this one's.
+     */
+    const slash = base.indexOf('/', base.indexOf('://') + 3)
+    const prefix = slash === -1 ? '' : base.slice(slash)
+    if (prefix !== '' && path.startsWith(`${prefix}/`)) path = path.slice(prefix.length)
+  }
+  return `${base}${fetchableRoute(path)}`
 }
 
 /** Every record in a reply, whether it answered with one or with a list. */
@@ -156,9 +213,9 @@ export function managerRequest(service: LibraryManager, base: string, match: Met
       return `${base}/api/v3/${RESOURCE[service]}/${own}`
     }
   }
-  const foreign = FOREIGN[service].of(match)
-  if (foreign == null) return undefined
-  return `${base}/api/v3/${RESOURCE[service]}?${FOREIGN[service].parameter}=${encodeURIComponent(String(foreign))}`
+  const foreign = foreignId(service, match)
+  if (!foreign) return undefined
+  return `${base}/api/v3/${RESOURCE[service]}?${foreign.parameter}=${encodeURIComponent(String(foreign.value))}`
 }
 
 /**
@@ -181,8 +238,8 @@ function theOne(
   match: MetadataMatch,
   found: readonly Record<string, unknown>[]
 ): Record<string, unknown> | undefined {
-  const wanted = FOREIGN[service].of(match)
-  if (wanted != null) return found.find((entry) => asNumber(entry[FOREIGN[service].parameter]) === wanted)
+  const wanted = foreignId(service, match)
+  if (wanted) return found.find((entry) => asNumber(entry[wanted.parameter]) === wanted.value)
   return match.provider === service && found.length === 1 ? found[0] : undefined
 }
 
@@ -209,9 +266,26 @@ function candidates(base: string, images: readonly unknown[], shape: ArtworkShap
  * Nothing is held between calls. Apple's provider caches its handshake and
  * what each title turned out to be, because it is an unauthenticated public
  * service with no published rate limit and a season of ten episodes would be
- * twenty requests to it. The argument does not carry over: this is one GET
- * for one record, to a server on this person's own network, that they are
- * already running for the sake of this library.
+ * twenty requests to it. The argument does not carry over in full: this goes
+ * to a server on this person's own network that they are already running for
+ * the sake of this library, and there is no limit to be polite about.
+ *
+ * What it does cost is not always one record. `?tmdbId=` is a documented
+ * Radarr filter and `?tvdbId=` a documented Sonarr one, but a parameter a
+ * service does not recognise is not an error to it — it answers with the
+ * whole library, and `theOne` picks the record out. That is the fallback the
+ * Sonarr `tmdbId` entry in `FOREIGN` leans on, so it is a path somebody on
+ * the shipped naming default may well be taking: a ten episode season is then
+ * ten full series lists rather than ten records, and a four hundred file run
+ * is four hundred. `net.rs` refuses a reply over 8 MiB, which arrives here as
+ * `[]` and as this rung having nothing to say.
+ *
+ * None of that is a reason to hold anything *yet*. One identical GET per file
+ * to a box on the LAN is a cost worth measuring before it is optimised, and a
+ * cache is a thing to get wrong — what Apple's holds and what it refuses to
+ * hold is three paragraphs of reasoning. It is written down here so that the
+ * first person to measure it has the argument rather than a sentence claiming
+ * the best case.
  */
 export function managerImages(service: LibraryManager, settings: AppSettings, fetch: Fetch): ArtworkProvider {
   const provider = PROVIDER[service]
