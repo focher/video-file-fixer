@@ -442,6 +442,49 @@ describe('whether the Library goes looking at all', () => {
     expect(await readdir(library), 'and still writes nothing beside the film').toEqual([])
   })
 
+  it('never reads the film it is finding a picture for', async () => {
+    /*
+     * The film rung matches by stem, so the file being repaired is
+     * candidate zero on every film repair: read, found to carry nothing,
+     * and moved past — one round trip over the share for an answer already
+     * known, and one unit of the read budget. The episode rung has always
+     * dropped it by name.
+     *
+     * And only it. A same-stem file under another extension is a real
+     * neighbour — the duplicate shape this app ships a finder for — and its
+     * picture belongs on the one being repaired, so it is still read.
+     */
+    const mine = join(library, 'Dune (2021).m4v')
+    const duplicate = join(library, 'Dune (2021).mp4')
+    const stub = Uint8Array.from([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70])
+    await writeFile(mine, stub)
+    await writeFile(duplicate, stub)
+
+    const reads: string[] = []
+    const real = localHost()
+    const watched = {
+      ...real,
+      readRange: async (path: string, offset: number, length: number) => {
+        reads.push(path)
+        return real.readRange(path, offset, length)
+      }
+    }
+    const posters = libraryArtwork({
+      host: watched,
+      settings: settings(),
+      fetch: async () => ({ status: 404 }),
+      store: posterStore()
+    })
+    await posters.stage({
+      file: listed('Dune (2021).m4v'),
+      targetContainer: 'mp4',
+      mode: 'safe-remux'
+    })
+
+    expect(reads, 'its own header is not news').not.toContain(mine)
+    expect(reads, 'the other copy of the film still is').toContain(duplicate)
+  })
+
   it('leaves a file that already has artwork alone', async () => {
     const { posters, asked } = kit(settings({ tmdbCredential: KEY }), { images: ONE_POSTER, image: JPEG })
     const staged = await posters.stage({

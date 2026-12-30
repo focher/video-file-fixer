@@ -261,11 +261,13 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
       const numbered = bareNumber(tags.season_number ?? '')
       const season = /^\d+$/.test(numbered) ? Number(numbered) : guessEpisode(file.fileName)?.season
 
+      const isEpisode = looksLikeEpisode(tags, file.fileName)
+
       const found = await finder
         .find({
           directory,
           stem,
-          isEpisode: looksLikeEpisode(tags, file.fileName),
+          isEpisode,
           season,
           /*
            * Whose episode this is, where the file or the edit says. Under a
@@ -277,13 +279,33 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
           match: request.match,
           identify: request.identify,
           /*
-           * Only when replacing. The file sits in the folder the scan walks,
-           * so without this it would find its own picture and write it back,
-           * and "replace" would mean nothing at all. For every other repair
-           * the file has no picture to find, and leaving this out is what
-           * keeps one scan shared across a whole batch.
+           * The file sits in the folder the scan walks, and it is not one of
+           * its own neighbours.
+           *
+           * When replacing, saying so is the whole of what "replace" means:
+           * without it the scan finds the file's own picture and writes it
+           * straight back.
+           *
+           * For a film it is said every time. The film rung matches by stem,
+           * so the file is candidate zero on every film repair — read, found
+           * to carry nothing, and moved past, which is one round trip over a
+           * share for an answer already known. The episode rung has always
+           * dropped it by name and this is the same rule.
+           *
+           * Said by name rather than by stem, because the stem does not
+           * identify it: `Dune (2021).m4v` and `Dune (2021).mp4` sit beside
+           * each other in a library this app ships a duplicate finder for,
+           * and the one not being repaired is a real neighbour whose picture
+           * belongs on the other.
+           *
+           * It is still left out for an episode that is not replacing, and
+           * that is what keeps one scan shared across a whole season: the
+           * episode cache key is the show and the season, so an exclusion
+           * per file would be a scan per file. A film's key is its own stem
+           * already, so saying it there shares nothing that was not already
+           * unshared.
            */
-          exclude: replace ? file.path : undefined
+          exclude: replace || !isEpisode ? file.path : undefined
         })
         .catch(() => undefined)
       if (!found || found.artwork.bytes.length === 0) return undefined
