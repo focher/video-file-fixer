@@ -340,8 +340,10 @@ without copying the film.
 It is on or off with **Give files artwork** under Settings → Metadata, and it
 ships on. With it off nothing is read and nothing is asked. Some
 files are not given one: a file on its way to Matroska, which has nowhere to
-hold a picture; a file that already carries one; and any file in Report only
-mode, because a hidden picture left beside a film is a thing written. Whoever
+hold a picture, and a file that already carries one. A repair set to Report
+only is not given one either, because a hidden picture left beside a film is a
+thing written; **Bulk → Give artwork**, below, is the exception, since pressing
+it is the instruction. Whoever
 put an existing picture there knew something Video File Fixer does not, so replacing it is something you ask for by hand, for the one file
 you are looking at, with **Replace the artwork this file already has** on its
 metadata screen. That screen also shows the picture a file carries, lets you
@@ -376,8 +378,7 @@ behalf. Neighbours and Apple need nothing, so they are never in that state.
 Radarr and Sonarr ship unticked, for a machine that already has settings as
 well as for a new one, so neither is asked about anything until you tick it.
 Out of the box the order is files next door, then Apple, then themoviedb.org.
-Ticking Radarr or Sonarr puts it just before themoviedb.org if that is in your
-list, and you can move it from there.
+Tick one to switch it on, and move it where you want it.
 
 **Who the file is.** Every source but the folder is asked about a particular
 film or series, so something has to say which it is. That is the same naming
@@ -444,9 +445,8 @@ list, skipping a file on its way to Matroska and one that already carries a pict
 watch folder is not written to.
 
 Pictures from Apple TV come from Apple's catalogue service. No key or account
-is involved, and nothing Apple has published promises that those addresses will
-keep working; when they stop answering, the source is simply skipped and the
-next is tried. Video File Fixer is not endorsed by or affiliated with Apple.
+is involved. These addresses are not a documented interface of this program's
+own, so if they stop answering the source is skipped and the next one is tried. Video File Fixer is not endorsed by or affiliated with Apple.
 
 ### Subtitles
 

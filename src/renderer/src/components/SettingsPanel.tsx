@@ -827,8 +827,8 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
         * Where Apple's pictures come from, said beside the list that offers them.
         *
         * Not a licence term, and not written as one. TheTVDB's credit exists
-        * because its terms require it; nothing says Apple's does, because this program
-        * reaches Apple's catalogue service with no key and no account, so
+        * because its terms require it. For Apple the code knows only that this
+        * program reaches the catalogue service with no key and no account, so
         * nothing the code knows obliges a notice. The reason for it is smaller and still enough: a
         * person looking at a picture should be able to find out where it came
         * from, as they can for the other two sources, and the disclaimer is
