@@ -112,7 +112,17 @@ transcode became options inside Repair; Rescan moved to the list controls;
 selection behaves the same in the Library, Arrivals and the Queue; and Settings
 went from twelve sections to seven, with each rule's dials on its own card.
 
-## Release 0.8.15 — the workbench
+## Release 0.8.15 — connections and three Arrivals faults (shipped)
+
+Not from this backlog. A Test button beside every entry in Connections; the
+duplicate Settings button off the Arrivals toolbar; and three faults that met
+in `intake/run.ts` — artwork and naming asked the hold folder instead of the
+library root, hand-identified files reached no service rung, and the dismiss
+rules only ever looked at waiting rows. Underneath them, the box walker in
+`itunes-atoms.ts` could not step over a 64-bit `mdat`, so every tag on a film
+over four gigabytes read as empty.
+
+## Release 0.8.16 — the workbench
 
 The other half of Part 4, from the audit at
 `docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.
