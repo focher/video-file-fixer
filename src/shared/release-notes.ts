@@ -215,10 +215,9 @@ export const RELEASE_NOTES: ReleaseNote[] = [
           'The metadata screen shows the picture the file carries, which is the only way to answer “is this ' +
           'the wrong picture” without opening the file somewhere else, and a pasted one appears beside it as ' +
           'what would be written. An arrival’s own pane shows what it carries, and once there is a converted ' +
-          'copy to read, what that copy carries, side by side. Copy puts it on the clipboard; Paste ' +
-          'takes one off it — ⌘V works too — and a pasted ' +
-          'picture is written exactly like a found one. Anything that is not a JPEG or a PNG, is empty, or ' +
-          'is over 8 MiB is refused, and says which.'
+          'copy to read, what that copy carries, side by side. Copy puts it on the clipboard; Paste takes one ' +
+          'off it — ⌘V works too — and a pasted picture is written exactly like a found one. Anything that is ' +
+          'not a JPEG or a PNG, is empty, or is over 8 MiB is refused, and says which.'
       },
       {
         title: 'Give a whole selection its artwork at once',
