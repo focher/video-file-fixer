@@ -47,7 +47,7 @@ export const DEFAULT_SETTINGS_SECTION: SettingsSectionId = SETTINGS_SECTIONS[0].
  * lives. `modes` and `watch` survive unchanged, so the exact-id check finds
  * them and they are not listed here.
  */
-const MOVED: Record<string, SettingsSectionId> = {
+export const MOVED: Readonly<Record<string, SettingsSectionId>> = {
   languages: 'rules',
   compatibility: 'rules',
   modules: 'rules',

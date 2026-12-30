@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS_SECTION, SETTINGS_SECTIONS, sectionFrom } from '@shared/settings-sections.js'
+import { DEFAULT_SETTINGS_SECTION, MOVED, SETTINGS_SECTIONS, sectionFrom } from '@shared/settings-sections.js'
 
 describe('settings sections', () => {
   it('gives every section a unique id, a label and a hint', () => {
@@ -24,6 +24,25 @@ describe('settings sections', () => {
     ['ffmpeg', 'advanced'], ['modes', 'modes'], ['watch', 'watch']
   ])('a remembered %s from 0.8.13 opens %s', (stored, expected) => {
     expect(sectionFrom(stored)).toBe(expected)
+  })
+
+  // `sectionFrom` alone cannot show this: four of these map to the first
+  // section, which is also the fallback, so a deleted entry would still pass the
+  // behavioural test above. Pin the table itself — a deleted entry or a wrong
+  // target both fail here.
+  it('remaps exactly the ten old ids that moved, each to its settled section', () => {
+    expect(MOVED).toEqual({
+      languages: 'rules',
+      compatibility: 'rules',
+      modules: 'rules',
+      transcoding: 'rules',
+      metadata: 'actions',
+      subtitles: 'actions',
+      output: 'places',
+      services: 'connections',
+      remote: 'connections',
+      ffmpeg: 'advanced'
+    })
   })
 
   it('opens on a section that exists', () => {

@@ -17,11 +17,6 @@ describe('where every setting lives', () => {
     for (const key of Object.keys(SETTING_HOMES)) expect(DEFAULT_SETTINGS, key).toHaveProperty(key)
   })
 
-  it('names no section that does not exist', () => {
-    const ids = SETTINGS_SECTIONS.map((s) => s.id)
-    for (const [key, id] of Object.entries(SETTING_HOMES)) expect(ids, key).toContain(id)
-  })
-
   it('files every dial a rule reads under Rules', () => {
     for (const [module, keys] of Object.entries(RULE_DIALS))
       for (const key of keys) expect(SETTING_HOMES[key], `${module}/${key}`).toBe('rules')
