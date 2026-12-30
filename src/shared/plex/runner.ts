@@ -272,6 +272,24 @@ export interface QueueBatch {
   finish(): void
 }
 
+/** What the subtitle pass needs from whoever called it. */
+interface RetimeOptions {
+  /**
+   * The folder its working files go in — the scratch folder when a repair
+   * has one, and the folder the repaired file is being written to otherwise.
+   *
+   * A parameter and not a thing the pass works out, because the two callers
+   * answer it differently and neither answer is "beside the film". The film's
+   * own folder may be read-only, and on this app's reason for existing it is.
+   */
+  workingDirectory: string
+  /**
+   * Read the words and do nothing else, for a caller with no mux to feed a
+   * retimed track to. See the note where it is read.
+   */
+  wordsOnly?: boolean
+}
+
 /** Whether this path is an MP4, which is the only container these atoms exist in. */
 function toMp4Container(path: string, host: { paths: { extname: (path: string) => string } }): boolean {
   return isMp4Container(host.paths.extname(path))
@@ -334,6 +352,52 @@ export class RepairRunner {
   }
 
   /** Say that a job owns a working file, so nothing else sweeps it away. */
+  /**
+   * The retimed subtitle tracks each running job has written, by job.
+   *
+   * They are inputs to the mux and have to outlive the pass that made them,
+   * so the pass cannot remove them and nothing else knew they existed: every
+   * repair that retimed a subtitle left a `track-N.srt` and the folder round
+   * it behind for good. The job owns them from the moment the pass hands
+   * them over, and `sweepRetimed` takes them away however the repair ends.
+   */
+  private readonly retimedFiles = new Map<string, readonly string[]>()
+
+  /**
+   * Remove the retimed tracks once the mux has had them, and the folder.
+   *
+   * Called from `execute`'s `finally` rather than from anywhere inside the
+   * repair, because every way out of a repair ends here: the file promoted,
+   * ffmpeg refusing, the Dolby Vision conversion throwing before the mux was
+   * ever built, a cancel. The mux is the only thing that reads these, and by
+   * the time the repair has returned it has either read them or will never
+   * run.
+   *
+   * The folder is taken from the files themselves rather than carried
+   * separately, so there is one fact to keep true instead of two. It is
+   * removed only if it comes away empty, which it will not if something
+   * failed to delete — and leaving a folder holding somebody's retimed
+   * subtitles is the right way to fail.
+   */
+  private async sweepRetimed(jobId: string): Promise<void> {
+    const files = this.retimedFiles.get(jobId)
+    this.retimedFiles.delete(jobId)
+    if (!files || files.length === 0) return
+    const folders = new Set<string>()
+    for (const path of files) {
+      folders.add(this.host.paths.dirname(path))
+      // Traced rather than swallowed, for the same reason the pass traces
+      // its own removals: a file left beside somebody's film is invisible
+      // until there are a thousand of them.
+      await this.host.remove(path).catch((error: unknown) => {
+        trace('job', `could not remove ${path}: ${String(error)}`, { ref: jobId })
+      })
+    }
+    for (const folder of folders) {
+      await this.host.removeEmptyDirectory(folder).catch(() => undefined)
+    }
+  }
+
   private claim(id: string, path: string): void {
     const owned = this.writingTo.get(id) ?? new Set<string>()
     owned.add(path)
@@ -1967,6 +2031,11 @@ export class RepairRunner {
     } catch (error) {
       finishedExecuting({ failed: error })
       throw error
+    } finally {
+      // Here and not inside the repair, because every way out of a repair
+      // passes through this: the mux has either read the retimed tracks by
+      // now or will never run. See `sweepRetimed`.
+      await this.sweepRetimed(id)
     }
   }
 
@@ -2024,24 +2093,34 @@ export class RepairRunner {
     }
     const checkMs = performance.now() - checkStarted
 
-    // Before the repair, not after: the retimed tracks are inputs to it. The
-    // measurement reads the audio from end to end, which is why it is only
-    // done when the plan actually asked for it.
-    const retimedSubtitles = await timed(
-      'job',
-      'checking subtitle timing',
-      () => this.retimeSubtitles(id, result, settings, signal),
-      id
-    )
-    if (signal.aborted) return
-
     // Where this repair writes. Beside the destination unless a scratch
     // folder was set and is worth using, in which case the finished file is
-    // copied back afterwards — see `promoteFromScratch`. Decided here because
-    // the Dolby Vision conversion below writes a working file too, and it is
+    // copied back afterwards — see `promoteFromScratch`. Decided before
+    // anything else writes a byte, because the Dolby Vision conversion and
+    // the subtitle pass below both write working files, and one of them is
     // the size of the film's video track.
     const scratch = await chooseScratch(outputPath, settings, this.host)
     if (scratch.directory) await this.sweepScratch(id, scratch.directory)
+
+    // Before the repair, not after: the retimed tracks are inputs to it. The
+    // measurement reads the audio from end to end, which is why it is only
+    // done when the plan actually asked for it.
+    //
+    // The working folder is the scratch folder where there is one and the
+    // output's own folder otherwise, which is what "beside the file being
+    // written" has always meant here and what the code did not do: it wrote
+    // beside the *source* film, and on a library kept on a read-only share
+    // that is the difference between a repair working and failing.
+    const retimedSubtitles = await timed(
+      'job',
+      'checking subtitle timing',
+      () =>
+        this.retimeSubtitles(id, result, settings, signal, {
+          workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath)
+        }),
+      id
+    )
+    if (signal.aborted) return
 
     // Likewise an input: the converted Dolby Vision stream is a file on disk
     // by the time ffmpeg is asked to mux anything.
@@ -3323,9 +3402,19 @@ export class RepairRunner {
     jobId: string,
     result: AnalysisResult,
     settings: AppSettings,
-    signal: AbortSignal
+    signal: AbortSignal,
+    options: RetimeOptions
   ): Promise<{ streamIndex: number; path: string }[]> {
-    const wanted = result.plan.resyncSubtitles
+    /*
+     * `wordsOnly` is the header-edit path saying it can use nothing a
+     * retiming produces. `inplace.ts` already refuses a plan carrying
+     * `resyncSubtitles`, so today this list is empty there anyway — the flag
+     * is what keeps that from mattering. A retimed track the caller cannot
+     * mux is kept by the sweep below, as a mux input, and then never read:
+     * a file left beside somebody's film for ever by a repair that had no
+     * way to use it.
+     */
+    const wanted = options.wordsOnly ? [] : result.plan.resyncSubtitles
     // The union, in plan order: one run of ffmpeg reads whatever either half
     // asked for, and a track both asked for is read once. A `Set` because the
     // two lists overlap by design — a rule that wants a track retimed usually
@@ -3361,10 +3450,10 @@ export class RepairRunner {
     this.setStage(jobId, 'subtitles')
     const started = performance.now()
 
-    // The tracks come out beside the file being written, not beside the film:
-    // these are working files, and the folder the film is in may be read-only
-    // or somebody else's.
-    const scratch = paths.join(paths.dirname(result.file.path), `.videofilefixer-subtitles-${Date.now()}`)
+    // The tracks come out where the caller says the working files go, not
+    // beside the film: these are working files, and the folder the film is
+    // in may be read-only or somebody else's. On this library it is.
+    const scratch = paths.join(options.workingDirectory, `.videofilefixer-subtitles-${Date.now()}`)
     const targets = toRead.map((streamIndex) => ({
       streamIndex,
       outputPath: paths.join(scratch, `track-${streamIndex}.srt`)
@@ -3471,6 +3560,10 @@ export class RepairRunner {
       // So the kept set is the retimed tracks and never the whole pass: a
       // film with one track retimed and four read is the common shape once a
       // rule starts asking for the words.
+      //
+      // Kept until the mux has read them, not kept for good: the job owns
+      // them from the moment this returns, and `sweepRetimed` removes them
+      // and this folder however the repair ends.
       const keep = new Set(retimed.map((track) => track.streamIndex))
       for (const target of targets) {
         if (keep.has(target.streamIndex)) continue
@@ -3486,6 +3579,19 @@ export class RepairRunner {
       await this.host.removeEmptyDirectory(scratch).catch(() => undefined)
     }
 
+    /*
+     * Handed to the job on the way out, because from here on they are the
+     * job's to clean up and this is the last moment anything knows they
+     * exist. Registered here rather than by the caller so that there is no
+     * line in the repair to forget: a pass that produced a mux input has
+     * said so, and `sweepRetimed` takes them away however the repair ends.
+     */
+    if (retimed.length > 0) {
+      this.retimedFiles.set(
+        jobId,
+        retimed.map((track) => track.path)
+      )
+    }
     return retimed
   }
 

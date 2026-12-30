@@ -200,6 +200,8 @@ interface Pass {
   run(result: AnalysisResult): Promise<{ streamIndex: number; path: string }[]>
   /** What the job was told, which is how a step that was skipped is seen. */
   log(): JobLogEntry[]
+  /** The clean-up the job runs once the mux has had the retimed tracks. */
+  sweep(): Promise<void>
 }
 
 /**
@@ -209,8 +211,12 @@ interface Pass {
  * queueing one starts a repair and the pass is deliberately being called on
  * its own. Everything the runner reports goes through that list, so a job
  * that is in it is also the only way to read what the pass said.
+ *
+ * `workingDirectory` defaults to the folder these tests put the film in,
+ * which keeps every test written before it was a parameter saying what it
+ * said. The one test that cares passes somewhere else.
  */
-function passOver(host: RepairHost): Pass {
+function passOver(host: RepairHost, workingDirectory?: string): Pass {
   const runner = new RepairRunner({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }, 1, () => undefined, host)
   const internals = runner as unknown as {
     jobs: Map<string, Job>
@@ -218,13 +224,45 @@ function passOver(host: RepairHost): Pass {
       jobId: string,
       result: AnalysisResult,
       settings: typeof DEFAULT_SETTINGS,
-      signal: AbortSignal
+      signal: AbortSignal,
+      options: { workingDirectory: string; wordsOnly?: boolean }
     ): Promise<{ streamIndex: number; path: string }[]>
+    sweepRetimed(jobId: string): Promise<void>
   }
   internals.jobs.set('j1', { id: 'j1', state: 'running', log: [] } as unknown as Job)
   return {
-    run: (result) => internals.retimeSubtitles('j1', result, DEFAULT_SETTINGS, new AbortController().signal),
-    log: () => internals.jobs.get('j1')?.log ?? []
+    run: (result) =>
+      internals.retimeSubtitles('j1', result, DEFAULT_SETTINGS, new AbortController().signal, {
+        workingDirectory: workingDirectory ?? dir
+      }),
+    log: () => internals.jobs.get('j1')?.log ?? [],
+    sweep: () => internals.sweepRetimed('j1')
+  }
+}
+
+/** The same pass, told to read the words and do nothing else. */
+function wordsOnlyPass(host: RepairHost, workingDirectory?: string): Pass {
+  const runner = new RepairRunner({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }, 1, () => undefined, host)
+  const internals = runner as unknown as {
+    jobs: Map<string, Job>
+    retimeSubtitles(
+      jobId: string,
+      result: AnalysisResult,
+      settings: typeof DEFAULT_SETTINGS,
+      signal: AbortSignal,
+      options: { workingDirectory: string; wordsOnly?: boolean }
+    ): Promise<{ streamIndex: number; path: string }[]>
+    sweepRetimed(jobId: string): Promise<void>
+  }
+  internals.jobs.set('j1', { id: 'j1', state: 'running', log: [] } as unknown as Job)
+  return {
+    run: (result) =>
+      internals.retimeSubtitles('j1', result, DEFAULT_SETTINGS, new AbortController().signal, {
+        workingDirectory: workingDirectory ?? dir,
+        wordsOnly: true
+      }),
+    log: () => internals.jobs.get('j1')?.log ?? [],
+    sweep: () => internals.sweepRetimed('j1')
   }
 }
 
@@ -386,6 +424,137 @@ describe('one track retimed and the rest read only for their words', () => {
     const scratch = dirname(retimed[0]!.path)
     expect((await readdir(scratch)).sort(), 'and it is the only working file left').toEqual(['track-2.srt'])
     expect(await readFile(retimed[0]!.path, 'utf8'), 'rewritten, not the text that went in').not.toEqual(early)
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * Where the working files go, and when they go away
+ * ------------------------------------------------------------------ */
+
+describe('where the working files go', () => {
+  it('writes them where the caller says, not beside the film', async () => {
+    /*
+     * The comment above the folder said "beside the file being written, not
+     * beside the film", and the code wrote beside the film. On a library
+     * kept on a read-only share — which is what this app is for — that is
+     * not an untidiness, it is the repair failing.
+     *
+     * Asked of a track that is actually retimed, because that is the one
+     * file the pass keeps: with nothing kept, the folder is swept on the way
+     * out and a test looking afterwards cannot tell where it was.
+     */
+    const elsewhere = await mkdtemp(join(tmpdir(), 'videofilefixer-subtitle-work-'))
+    try {
+      const speech = speechBlocks(60)
+      const durationSeconds = Math.ceil((speech[speech.length - 1]!.endMs + 10_000) / 1_000)
+      const file = {
+        ...film(
+          [video(), mainAudio({ index: 1 }), subtitle({ index: 2, language: 'eng', cueCount: 60 })],
+          join(dir, 'Example.mkv')
+        ),
+        durationSeconds
+      }
+      const { host } = hostWriting(new Map([[2, cuesRunningEarly(speech, 3_000)]]), silenceLines(speech))
+      const result = asking(file, { resyncSubtitles: [2], readSubtitleText: [] })
+
+      const retimed = await passOver(host, elsewhere).run(result)
+
+      expect(retimed, 'a track was moved, so one working file is kept').toHaveLength(1)
+      expect(dirname(dirname(retimed[0]!.path)), 'in the folder the caller named').toBe(elsewhere)
+      expect(await readdir(dir), 'and nothing beside the film').toEqual([])
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves nothing in the working folder either, once the words are read', async () => {
+    const elsewhere = await mkdtemp(join(tmpdir(), 'videofilefixer-subtitle-work-'))
+    try {
+      const { host } = hostWriting(new Map([[2, srt(600, 120)]]))
+      const result = asking(
+        film([video(), mainAudio({ index: 1 }), subtitle({ index: 2, cueCount: 600 })], join(dir, 'Example.mkv')),
+        { readSubtitleText: [2] }
+      )
+      await passOver(host, elsewhere).run(result)
+      expect(await readdir(elsewhere)).toEqual([])
+    } finally {
+      await rm(elsewhere, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('a caller with no mux to feed a retimed track to', () => {
+  it('reads the words, moves nothing, and keeps nothing', async () => {
+    /*
+     * The header-edit path. It writes fixed-width fields where the file
+     * lies, so there is no ffmpeg run for a retimed track to be an input
+     * to — and a track kept as a mux input by a caller that will never mux
+     * is a file left beside somebody's film for good.
+     */
+    const speech = speechBlocks(60)
+    const durationSeconds = Math.ceil((speech[speech.length - 1]!.endMs + 10_000) / 1_000)
+    const file = {
+      ...film(
+        [video(), mainAudio({ index: 1 }), subtitle({ index: 2, language: 'eng', cueCount: 60 })],
+        join(dir, 'Example.mkv')
+      ),
+      durationSeconds
+    }
+    const { host, started } = hostWriting(
+      new Map([[2, cuesRunningEarly(speech, 3_000)]]),
+      silenceLines(speech)
+    )
+    // A plan asking for both, so that the flag and not an empty list is
+    // what stops the retiming.
+    const result = asking(file, { resyncSubtitles: [2], readSubtitleText: [2] })
+
+    const retimed = await wordsOnlyPass(host).run(result)
+
+    expect(retimed, 'nothing for a mux that is not going to run').toEqual([])
+    expect(readTrack(started, 2), 'the words were still read').toBe(true)
+    expect(listened(started), 'and the audio was not').toBe(false)
+    expect(await readdir(dir), 'nothing left behind').toEqual([])
+  })
+})
+
+describe('the retimed tracks the mux has finished with', () => {
+  it('are swept by the job, together with the folder holding them', async () => {
+    // The pass cannot remove them — they are inputs to a mux that has not
+    // run yet — and before this nothing else did, so every repair that
+    // retimed a subtitle left a `track-N.srt` and its folder behind for
+    // good.
+    const speech = speechBlocks(60)
+    const durationSeconds = Math.ceil((speech[speech.length - 1]!.endMs + 10_000) / 1_000)
+    const file = {
+      ...film(
+        [video(), mainAudio({ index: 1 }), subtitle({ index: 2, language: 'eng', cueCount: 60 })],
+        join(dir, 'Example.mkv')
+      ),
+      durationSeconds
+    }
+    const { host } = hostWriting(new Map([[2, cuesRunningEarly(speech, 3_000)]]), silenceLines(speech))
+    const result = asking(file, { resyncSubtitles: [2], readSubtitleText: [] })
+
+    const pass = passOver(host)
+    const retimed = await pass.run(result)
+    expect(retimed, 'a track to sweep').toHaveLength(1)
+    const scratch = dirname(retimed[0]!.path)
+    expect(await readdir(scratch)).toEqual(['track-2.srt'])
+
+    await pass.sweep()
+
+    expect(await readdir(dir), 'the folder and the track are both gone').toEqual([])
+  })
+
+  it('is a sweep that does nothing when the pass produced none', async () => {
+    const { host } = hostWriting(new Map([[2, srt(600, 120)]]))
+    const result = asking(
+      film([video(), mainAudio({ index: 1 }), subtitle({ index: 2, cueCount: 600 })], join(dir, 'Example.mkv')),
+      { readSubtitleText: [2] }
+    )
+    const pass = passOver(host)
+    await pass.run(result)
+    await expect(pass.sweep()).resolves.toBeUndefined()
   })
 })
 
