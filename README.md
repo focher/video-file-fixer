@@ -342,8 +342,13 @@ ships on. With it off nothing is read and nothing is asked. Some
 files are not given one: a file on its way to Matroska, which has nowhere to
 hold a picture, and a file that already carries one. A repair set to Report
 only is not given one either, because a hidden picture left beside a film is a
-thing written; **Bulk → Give artwork**, below, is the exception, since pressing
-it is the instruction. Whoever
+thing written. **Bulk → Give artwork**, below, is the exception to the
+*looking*: pressing it is the instruction, so Report only is not a reason for
+the run to pass a file over, and a picture found for one is counted as *given
+a picture* like any other. Writing is not excepted. The repair the run queues
+takes the file's own mode, and for a file set to Report only that repair is
+skipped on the Jobs tab with nothing written into the file — so a run over a
+Report-only folder reports pictures given that are not there. Whoever
 put an existing picture there knew something Video File Fixer does not, so replacing it is something you ask for by hand, for the one file
 you are looking at, with **Replace the artwork this file already has** on its
 metadata screen. That screen also shows the picture a file carries, lets you
@@ -393,8 +398,9 @@ about and nothing else about the file.
 choose **Bulk → Give artwork**. It goes through them one file at a time, and
 **Stop** ends it after the file it is on, which is finished first; what it never reached is left as it
 was. It does not write into the films itself: it finds each picture, puts it
-beside the film, and queues one repair per file that was given one, which
-writes it into the header and shows on the Jobs tab. Each of those repairs
+beside the film, and queues one repair per file that was given one, to write
+it into the header; each shows on the Jobs tab and says there what it did.
+Each of those repairs
 takes an instant backup first where the file system can, and also gives the
 file its name under your naming pattern, where that changes it, as any repair
 does.
@@ -403,7 +409,7 @@ When it finishes, the banner counts what became of every file, in these words:
 
 | | |
 | --- | --- |
-| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header has no room the repair says *no room beside the header for a picture* and the file is unchanged, and if the picture is gone by the time it runs, or is not an image, the repair is reported as blocked. |
+| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header has no room the repair says *no room beside the header for a picture* and nothing goes into the file, and if the picture is gone by the time it runs, or is not an image, the repair is reported as blocked. A file whose mode is Report only is counted here too, and its repair writes nothing. |
 | **already had one** | The file already carries one, and nothing was asked. |
 | **already waiting on one** | A picture is already waiting beside it — one you pasted and have not saved, or one staged for a repair that has not run. Left alone, because it is your choice. |
 | **nothing found** | The sources had no picture for it, or could not be asked. The file is untouched. |
@@ -415,9 +421,11 @@ When it finishes, the banner counts what became of every file, in these words:
 The last two before it are refusals and not faults in a file. The banner says
 once, for the whole run, how many files each skipped and why. For the second the
 fix is Settings → Output → *Write repaired files* → *Replace the original*,
-and then running it again. The three answers above them are decided first, so a
+and then running it again. Three answers are decided before either refusal —
+*already had one*, *already waiting on one* and *cannot carry one* — so a
 selection that already had its pictures says so and is not reported as refused;
-any other file is refused before a picture is looked for.
+any other file is refused before a picture is looked for, *nothing found*
+included, because finding that out is the cost the refusal exists to avoid.
 
 **It never copies a film for a picture.** A run over a selection refuses what
 it could only do by writing the whole film out again, which is what the two
