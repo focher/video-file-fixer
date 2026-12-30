@@ -159,6 +159,10 @@ export async function runFfmpeg(options: RunOptions): Promise<void> {
     options.onAbort?.()
   }
   options.signal?.addEventListener('abort', onAbort, { once: true })
+  // A cancel that landed before ffmpeg was started has already fired its
+  // event, so the listener above would never hear it and ffmpeg would run to
+  // the end of the file for a repair that was cancelled.
+  if (options.signal?.aborted) onAbort()
 
   try {
     let code: number | null

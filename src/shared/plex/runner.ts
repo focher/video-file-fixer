@@ -2283,6 +2283,19 @@ export class RepairRunner {
     const finishedExecuting = begin('job', `repairing ${this.host.paths.basename(result.file.path)}`, { ref: id })
     try {
       await this.repair(id, options, outputPath, signal, current)
+      // A cancel that lands while the file is still being looked at makes
+      // `repair` return quietly before it reaches the part that reports one,
+      // and the row would go on saying "running" for a repair that is gone.
+      const left = this.jobs.get(id)
+      if (signal.aborted && left && !isFinished(left.state)) {
+        this.update({
+          ...left,
+          state: 'cancelled',
+          message: 'Cancelled',
+          finishedAt: Date.now(),
+          log: [...left.log, { at: Date.now(), level: 'warn', text: 'Cancelled' }]
+        })
+      }
       finishedExecuting()
     } catch (error) {
       finishedExecuting({ failed: error })
