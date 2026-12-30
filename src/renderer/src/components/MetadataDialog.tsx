@@ -680,10 +680,9 @@ export default function MetadataDialog({
               * question already answered for a file that has some — and
               * both of them, on a Matroska file, offer to copy the whole
               * film and write nothing into it.
-              */}
-            {/*
-              * What both notes below say about where a picture comes from,
-              * and what neither of them says about what it costs.
+              *
+              * And what the note under each of them says, which is where
+              * a picture comes from and nothing about what it costs.
               *
               * They used to describe the shipped ladder — the neighbours,
               * then online — which stopped being a fact about this app in
