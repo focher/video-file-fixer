@@ -44,15 +44,6 @@ export function WrenchIcon(props: IconProps): React.JSX.Element {
   )
 }
 
-/** Force transcode: re-encode. */
-export function BoltIcon(props: IconProps): React.JSX.Element {
-  return (
-    <Svg {...props}>
-      <path d="M9 1.5 3 9h4.5L7 14.5 13 7H8.5L9 1.5z" />
-    </Svg>
-  )
-}
-
 /** Search. */
 export function SearchIcon(props: IconProps): React.JSX.Element {
   return (
@@ -147,16 +138,6 @@ export function CheckIcon(props: IconProps): React.JSX.Element {
   return (
     <Svg {...props}>
       <path d="M3 8.4l3.2 3.2L13 4.8" />
-    </Svg>
-  )
-}
-
-/** Look this film or episode up, and fill in what it says about itself. */
-export function TagIcon(props: IconProps): React.JSX.Element {
-  return (
-    <Svg {...props}>
-      <path d="M2.2 7.4V2.6a.4.4 0 0 1 .4-.4h4.8L13.4 8 8 13.4 2.2 7.4z" />
-      <path d="M4.9 4.9v.01" />
     </Svg>
   )
 }

@@ -1045,6 +1045,9 @@ function ServiceFields(props: {
  * remote host. Whether a service is asked, and in what order, is chosen under
  * Actions; this is only the address and the key that make it askable.
  */
+// Exported on purpose, though nothing imports it: tests/lookup-order-ui.test.ts and
+// tests/artwork-display.test.ts find this section in the source by the literal text
+// `export function ConnectionsSection`. Making it local breaks them; do not tidy it.
 export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
@@ -2177,7 +2180,7 @@ function ScratchFolderField({
   )
 }
 
-export function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
+function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
 
@@ -2525,7 +2528,7 @@ function DismissRules(props: SettingsPanelProps): React.JSX.Element {
  * sit beside the two paths they fill in, because "Settings → Advanced can
  * install a build and fetch a model" is what the rest of the app tells people.
  */
-export function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
+function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings, environment } = props
   const set = props.onChange
 

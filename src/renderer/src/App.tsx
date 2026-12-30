@@ -242,9 +242,9 @@ export default function App(): React.JSX.Element {
   outputOverridesRef.current = outputOverrides
   // The paths a metadata lookup over several files is open for; undefined when it is not.
   const [lookingUp, setLookingUp] = useState<string[] | undefined>()
-  /** Paths the track editor is open over, if it is open. */
   /** The file the metadata editor is open on, opened from a row's Actions menu. */
   const [editingMetadata, setEditingMetadata] = useState<string>()
+  /** Paths the track editor is open over, if it is open. */
   const [editingTracks, setEditingTracks] = useState<string[] | undefined>()
   /** What the watch folders have picked up, newest first. */
   const [intake, setIntake] = useState<IntakeItem[]>([])
