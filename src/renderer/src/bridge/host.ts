@@ -15,7 +15,7 @@ import type { HostKeyTools } from '@shared/plex/hostkey.js'
 import { newId } from '@shared/ids.js'
 import { begin } from '@shared/trace.js'
 import { pathsFor } from '@shared/paths.js'
-import { kindOfFilesystem, parseDf } from '@shared/plex/volumes.js'
+import { volumeFromFacts, type VolumeFacts } from '@shared/plex/volumes.js'
 import type { VolumeInfo } from '@shared/types.js'
 
 interface OutputEvent {
@@ -28,12 +28,6 @@ interface EndedEvent {
   id: string
   code: number | null
   signalName?: string
-}
-
-interface VolumeFacts {
-  device?: number
-  df?: string
-  fsType?: string
 }
 
 /**
@@ -177,15 +171,7 @@ export function tauriHost(platform: string): RepairHost {
     exists: (path: string): Promise<boolean> => invoke('host_exists', { path }),
 
     async volume(path: string): Promise<VolumeInfo> {
-      const facts = await invoke<VolumeFacts>('host_volume', { path })
-      const { filesystem, mount } = facts.df ? parseDf(facts.df) : {}
-      return {
-        device: facts.device,
-        filesystem,
-        mount,
-        kind: kindOfFilesystem(filesystem),
-        type: facts.fsType
-      }
+      return volumeFromFacts(await invoke<VolumeFacts>('host_volume', { path }))
     },
 
     findMedia: (roots: string[], extensions: string[], recursive: boolean): Promise<string[]> =>

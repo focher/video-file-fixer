@@ -394,3 +394,116 @@ describe('how a track is described', () => {
     )
   })
 })
+
+/*
+ * The Dolby Vision case, from a real Windows run at 0.8.14.
+ *
+ * A 58 GB profile-7 remux. `dovi_tool` rewrote the picture as 8.1 over
+ * twenty-two minutes, the remux that followed died in 133 ms, and the report
+ * told its reader:
+ *
+ *     video track #0 (hevc, English, “BEN.THE.MEN”) is the one the muxer
+ *     refused. Its data is what ffmpeg will not take … Open this file on the
+ *     metadata screen and remove that track, and the repair goes through
+ *     without it.
+ *
+ * Both halves were wrong, and wrong in the one direction this module's own
+ * doc comment says it must never be. The data ffmpeg refused was written by
+ * `dovi_tool` minutes earlier, not read from that track — and "remove that
+ * track" is an offer to delete the only picture in a film, reached because
+ * the embedded poster counted as a second video track.
+ */
+describe('a refusal that names a stream the repair replaced', () => {
+  const settings = { ...DEFAULT_SETTINGS, allowHevc: true, targetContainer: 'mkv' as const }
+
+  /** The shape of the file in the report: one picture, its poster, its audio. */
+  const film = mkv([
+    video({ index: 0, codec: 'hevc', language: 'eng', title: 'BEN.THE.MEN' }),
+    mainAudio({ index: 1, codec: 'eac3', language: 'eng', channels: 6, channelLayout: '5.1(side)' }),
+    coverArt({ index: 2 })
+  ])
+
+  const built = (): ReturnType<typeof buildRepairCommand> =>
+    buildRepairCommand({
+      result: analyzeFile(film, settings),
+      settings,
+      outputPath: '/out/Resident Evil (2026-09-16).mkv',
+      convertedVideo: { streamIndex: 0, path: '/scratch/dovi.hevc', frameRate: 23.976023976023978 }
+    })
+
+  /** `[vost#0:0/copy @ …]`, the reference the real run carried. */
+  const refusal =
+    '[vost#0:0/copy @ 000002e63115e840] Error submitting a packet to the muxer: Invalid argument\n' +
+    '[out#0/matroska @ 000002e633337a80] Error muxing a packet'
+
+  it('marks the stream as one whose bytes came from elsewhere', () => {
+    const entry = built().outputs.find((one) => one.specifier === 'v' && one.ordinal === 0)
+    expect(entry?.replaced).toBe(true)
+  })
+
+  it('never offers to delete the track it stands in for', () => {
+    const advice = adviseOnMuxerRefusal(refusal, built().outputs, film)
+    expect(advice).toBeDefined()
+    expect(advice).not.toContain('remove that track')
+    expect(advice).not.toContain('metadata screen')
+  })
+
+  it('does not claim the track’s own data is what ffmpeg refused', () => {
+    const advice = adviseOnMuxerRefusal(refusal, built().outputs, film)
+    // The sentence the old advice led with, and the reason somebody would
+    // believe their source was broken when it was not.
+    expect(advice).not.toContain('Its data is what ffmpeg will not take')
+    expect(advice).not.toContain('nothing about the rest of the file is wrong')
+  })
+
+  it('still names the track, and says where the bytes came from instead', () => {
+    const advice = adviseOnMuxerRefusal(refusal, built().outputs, film)
+    // Naming it was never the problem — it is the row the reader has.
+    expect(advice).toContain('video track #0')
+    expect(advice).toContain('BEN.THE.MEN')
+    expect(advice).toContain('written earlier in the repair')
+    expect(advice).toContain('Repairing the file again')
+  })
+})
+
+/*
+ * Cover art is a video stream to ffprobe and a picture to everybody else.
+ *
+ * Counting it as "another track of this kind" is what turned the only video
+ * track in a film into one the app offered to delete. The container decides
+ * whether artwork survives a repair; it was never a track to lose instead.
+ */
+describe('cover art does not make a lone track losable', () => {
+  const settings = { ...DEFAULT_SETTINGS, allowHevc: true }
+
+  const withArt = mp4([
+    video({ index: 0, codec: 'hevc', language: 'eng' }),
+    mainAudio({ index: 1, codec: 'aac', language: 'eng' }),
+    coverArt({ index: 2 })
+  ])
+
+  const outputsFor = (file: typeof withArt): OutputStream[] => [
+    { specifier: 'v', ordinal: 0, source: file.streams[0] },
+    { specifier: 'a', ordinal: 0, source: file.streams[1] }
+  ]
+
+  const refusal =
+    '[vost#0:0/copy @ 000001e31a512d00] Error submitting a packet to the muxer: Invalid data found\n' +
+    '[out#0/mp4 @ 000001e320228240] Error muxing a packet'
+
+  it('treats the only real picture as the only one of its kind', () => {
+    const advice = adviseOnMuxerRefusal(refusal, outputsFor(withArt), withArt)
+    expect(advice).toContain('It is the only track of its kind')
+    expect(advice).not.toContain('remove that track')
+  })
+
+  it('still offers the choice when there really are two video tracks', () => {
+    const two = mp4([
+      video({ index: 0, codec: 'hevc', language: 'eng' }),
+      mainAudio({ index: 1, codec: 'aac', language: 'eng' }),
+      video({ index: 2, codec: 'h264', language: 'fre' })
+    ])
+    const advice = adviseOnMuxerRefusal(refusal, outputsFor(two), two)
+    expect(advice).toContain('remove that track')
+  })
+})

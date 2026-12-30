@@ -1232,24 +1232,170 @@ pub struct VolumeFacts {
     pub df: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fs_type: Option<String>,
+    /// The volume's root, where there is no `df` to name it: `C:\\`, `Z:\\`,
+    /// or `\\\\server\\share\\`. Windows only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mount: Option<String>,
+    /// What Windows calls the drive: `fixed`, `remote`, `removable`, `cdrom`,
+    /// `ramdisk` or `unknown`. Mapped to a volume kind on the TypeScript side.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drive_type: Option<String>,
 }
 
-async fn volume_of(path: &str) -> Option<VolumeFacts> {
-    let directory = Path::new(path)
+/*
+ * What a path is sitting on, when the answer is not `df`.
+ *
+ * Windows has no `df` and no device number in file metadata, so until this
+ * existed every field above came back empty there — and the emptiness was
+ * not only cosmetic. `chooseScratch` refuses the scratch folder when it is
+ * on the same volume as the destination, and that refusal is gated on two
+ * known device ids. With none ever known, a Windows user who pointed the
+ * scratch folder at the folder their files were going to got the whole film
+ * written there and then *copied* to its final name in the same directory:
+ * 14 seconds and a second 5 GB of writes for a rename.
+ *
+ * `GetVolumePathNameW` is the right question to ask, because resolving a
+ * path to the volume it lives on — through drive letters, junctions and
+ * folder mount points alike — is the whole of what it does.
+ */
+#[cfg(windows)]
+fn windows_volume(directory: &Path) -> VolumeFacts {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDriveTypeW, GetVolumeInformationW, GetVolumePathNameW,
+    };
+    // The DRIVE_* values live under WindowsProgramming, not beside the call
+    // that returns them. Importing them is not optional tidiness: an
+    // unresolved name in a match arm is a binding, not a constant, so a
+    // missing import would make the first arm match everything and call a
+    // network share "fixed" — quietly, and in the right shape.
+    use windows_sys::Win32::System::WindowsProgramming::{
+        DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
+    };
+
+    let empty = VolumeFacts {
+        device: None,
+        df: None,
+        fs_type: None,
+        mount: None,
+        drive_type: None,
+    };
+
+    let wide: Vec<u16> = directory
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+
+    // MAX_PATH + 1. The root of a volume is short even when the path to it is
+    // not, and a path long enough to need more than this has no root that
+    // would fit in a drive letter either.
+    let mut root = [0u16; 261];
+    let ok = unsafe { GetVolumePathNameW(wide.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    if ok == 0 {
+        return empty;
+    }
+    let end = root.iter().position(|&c| c == 0).unwrap_or(root.len());
+    let mount = String::from_utf16_lossy(&root[..end]);
+    if mount.is_empty() {
+        return empty;
+    }
+    let root_z: Vec<u16> = root[..end].iter().copied().chain(std::iter::once(0)).collect();
+
+    let mut serial: u32 = 0;
+    let mut fs_name = [0u16; 64];
+    let named = unsafe {
+        GetVolumeInformationW(
+            root_z.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            &mut serial,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            fs_name.as_mut_ptr(),
+            fs_name.len() as u32,
+        )
+    };
+    let fs_type = if named == 0 {
+        None
+    } else {
+        let end = fs_name.iter().position(|&c| c == 0).unwrap_or(fs_name.len());
+        Some(String::from_utf16_lossy(&fs_name[..end])).filter(|s| !s.is_empty())
+    };
+
+    /*
+     * The serial first, because one volume reachable by two names — a drive
+     * letter and a folder it is also mounted into — is still one volume, and
+     * only the serial says so. The root is the fallback, for a filesystem
+     * that reports no serial at all.
+     *
+     * Both ways of being wrong are harmless here. Two volumes sharing a
+     * serial would be called one, and the app would skip the scratch folder
+     * and write straight to the destination — the way it worked before any
+     * of this. One volume read as two costs a copy that a rename would have
+     * done, which is exactly today's behaviour.
+     */
+    let device = if serial != 0 {
+        Some(u64::from(serial))
+    } else {
+        // FNV-1a over the lowercased root; Windows paths are case-insensitive.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in mount.to_lowercase().bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x1000_0000_01b3);
+        }
+        Some(hash)
+    };
+
+    let drive_type = match unsafe { GetDriveTypeW(root_z.as_ptr()) } {
+        DRIVE_FIXED => "fixed",
+        DRIVE_REMOTE => "remote",
+        DRIVE_REMOVABLE => "removable",
+        DRIVE_CDROM => "cdrom",
+        DRIVE_RAMDISK => "ramdisk",
+        _ => "unknown",
+    };
+
+    VolumeFacts {
+        device,
+        df: None,
+        fs_type,
+        mount: Some(mount),
+        drive_type: Some(drive_type.to_string()),
+    }
+}
+
+/// The folder whose volume is being asked about. A path names a file, and a
+/// file's volume is its folder's.
+fn directory_of(path: &str) -> PathBuf {
+    Path::new(path)
         .parent()
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(path));
+        .unwrap_or_else(|| PathBuf::from(path))
+}
+
+/*
+ * Windows answers for itself, in one call and without a subprocess.
+ *
+ * Kept as a whole separate body rather than a `device` that differs by
+ * platform, because none of what follows applies there: there is no `df` to
+ * run and no `diskutil`, so the unix body would spawn two processes per
+ * question only to throw both answers away.
+ */
+#[cfg(windows)]
+async fn volume_of(path: &str) -> Option<VolumeFacts> {
+    Some(windows_volume(&directory_of(path)))
+}
+
+#[cfg(not(windows))]
+async fn volume_of(path: &str) -> Option<VolumeFacts> {
+    let directory = directory_of(path);
 
     #[cfg(unix)]
     let device = tokio::fs::metadata(&directory).await.ok().map(|meta| {
         use std::os::unix::fs::MetadataExt;
         meta.dev()
     });
-    // Windows metadata carries no device number. Reporting 0 for every path,
-    // as this did, makes every pair of paths compare equal — so a repair
-    // writing from C: to D: would have been diagnosed as staying on one
-    // volume. `None` is the truthful answer, and leaves `sameVolume`
-    // undefined rather than confidently wrong.
     #[cfg(not(unix))]
     let device: Option<u64> = None;
 
@@ -1284,7 +1430,13 @@ async fn volume_of(path: &str) -> Option<VolumeFacts> {
         None
     };
 
-    Some(VolumeFacts { device, df, fs_type })
+    Some(VolumeFacts {
+        device,
+        df,
+        fs_type,
+        mount: None,
+        drive_type: None,
+    })
 }
 
 /// What a path is sitting on, in the pieces the TypeScript side parses.
@@ -1294,6 +1446,8 @@ pub async fn host_volume(path: String) -> Result<VolumeFacts, String> {
         device: None,
         df: None,
         fs_type: None,
+        mount: None,
+        drive_type: None,
     }))
 }
 

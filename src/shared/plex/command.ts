@@ -728,7 +728,11 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
       ...mapped.map((entry) => ({
         specifier: entry.specifier,
         ordinal: entry.ordinal,
-        source: entry.source
+        source: entry.source,
+        // Carried because the adviser needs it: a refusal of a stream whose
+        // bytes were written elsewhere is not evidence against the track it
+        // stands in for, and must not read as a reason to delete that track.
+        replaced: entry.replaced
       })),
       // The two streams a repair brings with it rather than carries over.
       // Appended rather than spliced into mapping order, so the poster is

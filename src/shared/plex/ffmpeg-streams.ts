@@ -25,6 +25,7 @@
 
 import type { MediaFile, MediaStream } from '../types.js'
 import { languageName } from '../languages.js'
+import { isCoverArt } from './tracks.js'
 
 /**
  * The picture a repair is adding, standing where an input stream would.
@@ -78,6 +79,20 @@ export interface OutputStream {
   ordinal: number
   /** What it was mapped from: an input stream, or the poster being added. */
   source: OutputSource
+  /**
+   * True when the bytes came from a file beside the input rather than from
+   * the track named in `source` — a retimed subtitle, or the Dolby Vision
+   * picture `dovi_tool` rewrote earlier in the run.
+   *
+   * `source` is still the original track, and deliberately so: it is what the
+   * plan reasoned about and what the person reading the message has a row
+   * for. But the advice is a different question from the name. "Its data is
+   * what ffmpeg will not take" is a claim about bytes, and these bytes are
+   * not the track's — they were written minutes ago by something else. A
+   * refusal of a replaced stream says nothing about the track it stands in
+   * for, so the adviser must not offer to delete it.
+   */
+  replaced?: boolean
 }
 
 const PREFIX: Record<string, OutputStream['specifier']> = {
@@ -169,8 +184,9 @@ export function nameStreamsIn(message: string, outputs: readonly OutputStream[])
  * meant has to leave the answer weaker, never stronger, and the only answer
  * weaker than naming one stream is naming none.
  */
-export function blamedTrack(message: string, outputs: readonly OutputStream[]): OutputSource | undefined {
+export function blamedOutput(message: string, outputs: readonly OutputStream[]): OutputStream | undefined {
   const blamed = new Set<OutputSource>()
+  const streams = new Set<OutputStream>()
   for (const match of message.matchAll(REFERENCE)) {
     const specifier = PREFIX[match[1]]
     const found = specifier
@@ -178,8 +194,16 @@ export function blamedTrack(message: string, outputs: readonly OutputStream[]): 
       : undefined
     if (!found) return undefined
     blamed.add(found.source)
+    streams.add(found)
   }
-  return blamed.size === 1 ? [...blamed][0] : undefined
+  // Both, not either: one source reached through two output streams is two
+  // streams, and nothing here can say which of them ffmpeg meant.
+  return blamed.size === 1 && streams.size === 1 ? [...streams][0] : undefined
+}
+
+/** `blamedOutput`, reduced to the thing the stream was made of. */
+export function blamedTrack(message: string, outputs: readonly OutputStream[]): OutputSource | undefined {
+  return blamedOutput(message, outputs)?.source
 }
 
 /**
@@ -204,8 +228,9 @@ export function adviseOnMuxerRefusal(
   file: MediaFile
 ): string | undefined {
   if (!/Error submitting a packet to the muxer|Error muxing a packet/i.test(message)) return undefined
-  const blamed = blamedTrack(message, outputs)
-  if (!blamed) return undefined
+  const output = blamedOutput(message, outputs)
+  if (!output) return undefined
+  const blamed = output.source
 
   if (blamed.kind === 'poster') {
     return (
@@ -225,7 +250,40 @@ export function adviseOnMuxerRefusal(
     )
   }
 
-  const others = file.streams.filter((one) => one.kind === blamed.kind && one.index !== blamed.index)
+  /*
+   * A stream whose bytes came from a file beside the input. `blamed` is the
+   * original track, because that is what the plan reasoned about and what
+   * the person has a row for — but the data ffmpeg refused was written
+   * minutes ago by `dovi_tool` or the resync, not read from that track. The
+   * two sentences below are both about the data, so neither holds.
+   *
+   * Said plainly: the Dolby Vision case was a film whose only video track
+   * this offered to delete, on the strength of a refusal that was nothing to
+   * do with it. The replacement is the suspect, and re-running the step that
+   * wrote it is the move — not reaching for the metadata screen.
+   */
+  if (output.replaced) {
+    return (
+      `${describeTrack(blamed)} is the stream the muxer refused — but on this run its data did not come ` +
+      'from the file. It was written earlier in the repair and fed back in, so the refusal is about those ' +
+      'bytes and says nothing about the track itself.\n\n' +
+      'Repairing the file again rewrites them. Removing the track is not the answer here, and for the only ' +
+      'video track it would leave nothing to play.'
+    )
+  }
+
+  /*
+   * Another track of the same kind, so this one could simply be left out.
+   *
+   * Cover art does not count. ffprobe calls an embedded poster a video
+   * stream, so without this a film with artwork looks like a film with two
+   * video tracks — and the advice became "remove that track" about the only
+   * picture in the file. The container decides whether artwork survives a
+   * repair; it was never a track somebody could lose instead.
+   */
+  const others = file.streams.filter(
+    (one) => one.kind === blamed.kind && one.index !== blamed.index && !isCoverArt(one)
+  )
   const canLoseIt = blamed.kind === 'subtitle' || others.length > 0
 
   return (

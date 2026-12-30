@@ -42,6 +42,16 @@ tokio = { version = "1", features = ["process", "fs", "io-util", "rt-multi-threa
 [target."cfg(not(any(target_os = \"android\", target_os = \"ios\")))".dependencies]
 tauri-plugin-single-instance = "2"
 
+# Already in the build — tauri and tokio both pull it in on Windows — so this
+# is a line and no crates. Windows has no `df` and no device number in file
+# metadata, and without these three calls the app could not tell one volume
+# from another there at all. See `windows_volume` in src/host.rs.
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Storage_FileSystem",
+  "Win32_System_WindowsProgramming",
+] }
+
 [profile.release]
 codegen-units = 1
 lto = true

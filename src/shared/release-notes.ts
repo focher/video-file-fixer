@@ -95,6 +95,30 @@ export const RELEASE_NOTES: ReleaseNote[] = [
         body:
           'The \u201CSettings\u2026\u201D button on the Arrivals toolbar went to the same place as the ' +
           'Settings tab above it. It is gone; the tab is the way there.'
+      },
+      {
+        title: 'On Windows, a scratch folder on the destination\u2019s own disk no longer costs a copy',
+        body:
+          'The scratch folder is there so ffmpeg writes to a fast disk and the share takes one sequential ' +
+          'copy at the end. When the folder is already on the same disk the file is going to, that copy buys ' +
+          'nothing, and the app has always refused the folder in that case \u2014 except on Windows, where ' +
+          'it could not tell one disk from another and so never refused. A 5 GB film was written and then ' +
+          'copied to its final name in the same directory, fourteen seconds and a second 5 GB of writes for ' +
+          'what a rename does instantly. Windows is now asked which volume a path is on, so the refusal ' +
+          'works there as everywhere else, and the timings a repair reports say which disk each file was on ' +
+          'and whether it was a network drive instead of leaving both blank.'
+      },
+      {
+        title: 'A failed mux no longer blames a track that was not at fault',
+        body:
+          'When ffmpeg refuses a packet the app says which track it meant, and offers to leave that track ' +
+          'out. Two things could make it name the wrong one. A repair that rewrites the picture first \u2014 ' +
+          'converting Dolby Vision profile 7 to 8.1 \u2014 feeds the rewritten picture back in, so a refusal ' +
+          'is about those bytes and not about the track in your file; the app said the track\u2019s own data ' +
+          'was what ffmpeg would not take and offered to delete it. And embedded artwork counts as a video ' +
+          'stream, so a film with a poster looked like a film with two pictures and the only real one was ' +
+          'offered up as the spare. Both are fixed: a rewritten stream says where its bytes came from and ' +
+          'points at running the repair again, and artwork is no longer counted as a track you could lose.'
       }
     ]
   },
