@@ -501,7 +501,7 @@ describe('the order of the ladder, where a track satisfies more than one test', 
   })
 
   it('calls a junk track junk however its words read, and never compares them', () => {
-    // Five cues is five cues, and the container said five. The junk track's
+    // Three cues is three cues, and the container said three. The junk track's
     // text is the real track's text exactly, so if a junk track were ever
     // signed the real track behind it would be dropped as its duplicate.
     const shared = mixtureCues(14, 200)

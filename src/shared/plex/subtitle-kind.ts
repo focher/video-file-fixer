@@ -106,9 +106,18 @@ export interface SubtitleIdentityVerdict {
  *   threshold at a half would call those perfectly good reads failures. A
  *   quarter sits clear of that and still catches the case it is for, which is
  *   an extraction that died partway and came back with the opening of the
- *   film. The direction of error is free: this figure can only ever stop a
- *   track being dropped, never cause one to be, so it is set where a
- *   false alarm costs nothing but a duplicate nobody noticed.
+ *   film. The direction of error is nearly free: this figure can only ever
+ *   stop a track being dropped, never cause one to be, because `junk` is
+ *   read off the container's own count and `duplicate` needs a signature
+ *   this test can refuse to grant.
+ *
+ *   It is not free of everything, and the cost is the reason to think
+ *   before moving it. A refused read withholds the *name* as well as the
+ *   signature — `sdh` and `full` are gated on the same test, since a
+ *   bracketed share measured over a fifth of a track is not a measurement
+ *   of that track. So a container that inflated its frame counts far
+ *   beyond the MP4 case this figure was set for would classify nothing at
+ *   all, quietly and with no diagnostic saying why.
  *
  * Treat a figure that misclassifies a real file as evidence, not as a rule
  * being broken.
@@ -122,7 +131,11 @@ export const SUBTITLE_KIND_THRESHOLDS = {
   FORCED_SHARE: 0.15,
   /** Above this share of marked-up cues, a track is SDH rather than full. */
   SDH_BRACKET_SHARE: 0.03,
-  /** Below this share of the cues the container promised, a read did not come back whole. */
+  /**
+   * Below this share of the cues the container promised, a read did not
+   * come back whole — so it neither signs the track for the duplicate
+   * comparison nor names it.
+   */
   DUPLICATE_READ_SHARE: 0.25
 } as const
 
@@ -184,9 +197,17 @@ export function largestSubtitleCueCount(streams: readonly SubtitleStream[]): num
  * Whether a track of this many cues holds no usable subtitles.
  *
  * A one-line test given its own name for the same reason `forcedCeiling` has
- * one: it is asked in two places, by the count-only pass and by the ladder,
- * and the two must not be able to drift apart. This is the threshold that
- * drops a track, so of the two it is the one that matters more.
+ * one: it is asked in three places that must not be able to drift apart.
+ * Two of them ask it of the container's own count — the count-only pass and
+ * the ladder — and that is the question it was written for, the one whose
+ * answer drops a track.
+ *
+ * The third asks it of a count of cues actually parsed, which is a
+ * different question wearing the same number: not "is this track empty"
+ * but "did this read come back with too little to mean anything". They
+ * share a threshold because five is five either way, and they are kept in
+ * one place so that a future reader moving the figure for one use cannot
+ * move it for the other without seeing that they have done so.
  */
 function isJunkSize(count: number): boolean {
   return count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST
