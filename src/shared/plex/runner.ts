@@ -1798,6 +1798,22 @@ export class RepairRunner {
     signal: AbortSignal
   ): Promise<boolean> {
     const { result, settings } = options
+    /*
+     * Every refusal below hands the job to the ordinary remux, which copies
+     * the film to put a poster in it — and that is deliberate here, and only
+     * here.
+     *
+     * This runs for one file somebody is looking at: they opened it, they
+     * pasted a picture, and the copy is a cost they chose and can watch
+     * finish. It is not what a selection means. A run over four hundred
+     * files would be four hundred copies of a library this app is only
+     * supposed to read, so that run refuses the same conditions *before* it
+     * queues anything and says so on the file's row — see
+     * `cannotWriteInPlace` in `library-artwork.ts`. Which is why nothing
+     * below has to tell the two apart: a job from that run only ever arrives
+     * here having already satisfied them, so the refusals are the single
+     * file's and nobody else's.
+     */
     if (this.host.kind === 'remote') return false
     // Writing where the file lies is the whole point; somewhere else is a copy.
     if (settings.outputPlacement !== 'in-place' || outputPath !== result.file.path) return false

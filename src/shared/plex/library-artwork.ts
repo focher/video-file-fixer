@@ -140,7 +140,13 @@ export function stagedArtworkPathFor(filePath: string, kind: 'jpeg' | 'png', pat
  * ------------------------------------------------------------------ */
 
 export interface LibraryArtworkDeps {
-  host: Pick<RepairHost, 'list' | 'stat' | 'readRange' | 'paths' | 'writeFile' | 'remove'>
+  /**
+   * `kind` is here for one question and it is not about finding a picture:
+   * a run over a selection has to know whether the films are on this machine
+   * before it stages anything, because on another machine the only way a
+   * picture goes in is a full rewrite. See `cannotWriteInPlace`.
+   */
+  host: Pick<RepairHost, 'kind' | 'list' | 'stat' | 'readRange' | 'paths' | 'writeFile' | 'remove'>
   settings: AppSettings
   /** The one way out to the network; the same one the lookup used. */
   fetch: (request: HttpRequest) => Promise<HttpReply>
@@ -307,22 +313,35 @@ export function libraryArtwork(deps: LibraryArtworkDeps): {
 /**
  * What became of one file in a run over a selection.
  *
- * Three of the four answers the Library owes somebody who pressed the
- * button, and all three are known before anything is written — which is the
+ * Every answer the Library owes somebody who pressed the button but one,
+ * and every one of them is known before anything is written — which is the
  * point of deciding them here rather than in the queue. A file this run
  * cannot answer for is never queued at all, so it is left exactly as it was
- * rather than queued for a repair that will report having done nothing.
+ * rather than queued for a repair that will report having done nothing, or
+ * worse, copy the film to do it.
  *
- * The fourth answer, **no room beside the header**, is not here and cannot
- * be: it is the writer's, discovered while putting the bytes in, and it
- * comes back on the job the picture was handed to. See `ArtworkWrite` in
- * `runner.ts`.
+ * The one that is not here, **no room beside the header**, cannot be: it is
+ * the writer's, discovered while putting the bytes in, and it comes back on
+ * the job the picture was handed to. See `ArtworkWrite` in `runner.ts`.
+ *
+ * `another-machine` and `not-in-place` are neither. They are refusals: the
+ * file could take a picture, and this run will not give it one, because the
+ * only way left to put it in is to write the whole film out again. One file
+ * somebody has open may still be worth that, by hand, from the metadata
+ * screen — it is a cost they chose and can watch finish. Four hundred files
+ * chosen with one click is four hundred copies of a library this app is
+ * only supposed to read, so the run stops before the queue rather than
+ * after it. `tryArtworkOnly` in `runner.ts` is the thing that would
+ * otherwise do it, and it is left alone for the single file's sake.
  *
  * Only `could-not-look` is a failure. `nothing-found` and `cannot-carry`
  * are ordinary answers about an ordinary file — the ladder had nothing to
  * say, or there is no slot in the container to say it into — and reporting
  * either as a fault would put a red mark against a file that plays
- * perfectly and is missing nothing but a picture.
+ * perfectly and is missing nothing but a picture. The two refusals are not
+ * faults in the file either, and are not counted as ones; they carry a
+ * `problem` of their own because, unlike the rest, there is something to
+ * read and in one case something to change.
  */
 export type ArtworkRunOutcome =
   /** A picture was found and written out; a repair will carry it in. */
@@ -339,6 +358,17 @@ export type ArtworkRunOutcome =
   | 'nothing-found'
   /** Not an MP4: no `covr`, nowhere to put a picture. The file is untouched. */
   | 'cannot-carry'
+  /**
+   * The film is on another machine, where a repair only ever writes it out
+   * again whole. Refused rather than queued. The file is untouched.
+   */
+  | 'another-machine'
+  /**
+   * Repairs are set to be written somewhere other than over the original, so
+   * the picture could only go in as a copy of the film. Refused rather than
+   * queued, and the one refusal somebody can undo from Settings.
+   */
+  | 'not-in-place'
   /** The one failure: this file could not be looked at. The rest still were. */
   | 'could-not-look'
 
@@ -356,7 +386,37 @@ export const ARTWORK_RUN_WORDS: Record<ArtworkRunOutcome, string> = {
   'spoken-for': 'already waiting on one',
   'nothing-found': 'nothing found',
   'cannot-carry': 'cannot carry one',
+  'another-machine': 'on another machine',
+  'not-in-place': 'would have had to be copied',
   'could-not-look': 'could not be looked at'
+}
+
+/** The two outcomes that are this app declining to work, not a fact about the file. */
+export type ArtworkRefusal = Extract<ArtworkRunOutcome, 'another-machine' | 'not-in-place'>
+
+/**
+ * Why each refusal happened, in the words somebody reads.
+ *
+ * Written once because it is said twice: on every row the run refused, which
+ * is what a list of those rows shows, and once over the whole run, which is
+ * where somebody actually reads it. Two copies of a sentence this long drift.
+ *
+ * Neither of them blames the file, because neither is the file's doing. One
+ * says where somebody's library is and the other says what to change.
+ */
+export const ARTWORK_REFUSAL_WORDS: Record<ArtworkRefusal, string> = {
+  'another-machine':
+    'A repair on another machine only ever writes the whole film out again, and a picture is not worth ' +
+    'copying a film for.',
+  'not-in-place':
+    'Repairs are set to be written somewhere other than over the original, so a picture could only go in as a ' +
+    'copy of the whole film. Set Settings \u2192 Output \u2192 “Write repaired files” to “Replace the original” ' +
+    'and run this again.'
+}
+
+/** Whether this outcome is one of the refusals, which are said apart from the rest. */
+export function isArtworkRefusal(outcome: ArtworkRunOutcome): outcome is ArtworkRefusal {
+  return outcome in ARTWORK_REFUSAL_WORDS
 }
 
 export interface ArtworkRunRow {
@@ -367,7 +427,14 @@ export interface ArtworkRunRow {
   from?: string
   /** The picture waiting on disk, for the repair to be queued with. Only for `given`. */
   artworkPath?: string
-  /** Why this one could not be looked at. Only for `could-not-look`. */
+  /**
+   * Why this file was passed over, in words somebody can act on.
+   *
+   * Set on `could-not-look`, and on the two refusals — the rows that are not
+   * an ordinary answer about an ordinary file. Nothing else carries one,
+   * because for everything else `ARTWORK_RUN_WORDS` is already the whole of
+   * what there is to say.
+   */
   problem?: string
 }
 
@@ -473,6 +540,35 @@ export async function artworkForSelection(
   return { rows, stopped: false, notReached: 0 }
 }
 
+/**
+ * Why a picture could not go into this film where it lies, if it could not.
+ *
+ * The two of `tryArtworkOnly`'s refusals that are the run's to know rather
+ * than the file's: both are the same for every file in the selection, and
+ * both mean the only way left to put a picture in is to write the whole film
+ * out again. Asked before the ladder is walked, so that a file about to be
+ * refused never has a hidden picture staged beside it for nothing.
+ *
+ * Two answers rather than one count, because they are different things to be
+ * told: where somebody's library is, and a setting they can change.
+ *
+ * `tryArtworkOnly`'s other two conditions are not asked here because they
+ * are about the file rather than the run. It wants an MP4, which is
+ * `cannot-carry` in `oneFileInTheRun`; and it wants a plan that is the
+ * picture and nothing else, which follows from that one, because the repair
+ * this run queues is built by `analyzeEditOnly` out of an edit asking for a
+ * picture and nothing else.
+ */
+function cannotWriteInPlace(deps: LibraryArtworkDeps): Pick<ArtworkRunRow, 'outcome' | 'problem'> | undefined {
+  const refusal: ArtworkRefusal | undefined =
+    deps.host.kind === 'remote'
+      ? 'another-machine'
+      : deps.settings.outputPlacement !== 'in-place'
+        ? 'not-in-place'
+        : undefined
+  return refusal ? { outcome: refusal, problem: ARTWORK_REFUSAL_WORDS[refusal] } : undefined
+}
+
 /** One file's turn, which never throws however it goes. */
 async function oneFileInTheRun(
   deps: LibraryArtworkDeps,
@@ -488,8 +584,15 @@ async function oneFileInTheRun(
      * declines a Matroska file and a file that already has a picture with
      * the same silence, and somebody reading a list of four hundred rows
      * needs to know which of the two their file was.
+     *
+     * The container as well as the name it goes by, because the two
+     * disagree — a file called `.mp4` whose bytes a probe reads as something
+     * else is a real shape on a library this size — and it is the container
+     * that decides whether there is a `covr` to write into. The name alone
+     * let such a file through to a repair whose plan was not a header edit
+     * at all, and that repair copied the film.
      */
-    if (!isMp4Container(file.extension)) return { ...where, outcome: 'cannot-carry' }
+    if (!isMp4Container(file.extension) || file.container !== 'mp4') return { ...where, outcome: 'cannot-carry' }
     if (coverArtStreams(file).length > 0) return { ...where, outcome: 'already-there' }
     /*
      * A picture already waiting at the name this would write over.
@@ -508,6 +611,17 @@ async function oneFileInTheRun(
       stagedArtworkPathFor(file.path, kind, deps.host.paths)
     )
     if (waiting.some((path) => deps.store.spokenFor(path))) return { ...where, outcome: 'spoken-for' }
+    /*
+     * And then whether this run may write a picture at all.
+     *
+     * After the three answers above and before the ladder, so that the files
+     * this refuses are exactly the files it would otherwise have given a
+     * picture to — a selection that already had its pictures reads as having
+     * had them, not as four hundred refusals — and so that nothing is
+     * fetched or staged for a file that is not going to be queued.
+     */
+    const refusal = cannotWriteInPlace(deps)
+    if (refusal) return { ...where, ...refusal }
     /*
      * Always as a repair that writes, whatever this file's own mode says.
      * Pressing the button is the instruction, exactly as pressing Save on

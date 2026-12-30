@@ -12,17 +12,23 @@
  *     between them rather than one each. Counted here as folder reads,
  *     because a run that finished proves nothing about how often it looked.
  *   - **An honest answer per file.** Given a picture, already had one,
- *     nothing found, no room. The last two are not failures, and the file is
- *     left exactly as it was.
+ *     nothing found, nothing to put it in, no room. None of the last three
+ *     is a failure, and the file is left exactly as it was.
+ *   - **A refusal rather than a copy.** A file that could take a picture
+ *     only by being rewritten end to end is skipped, with the reason on its
+ *     row — because over a selection that is four hundred copies of a
+ *     library this app is only supposed to read. One file somebody pasted a
+ *     picture into by hand still pays that cost, because they chose it.
  *   - **Bounded and interruptible.** The library is on a share. It reports as
  *     it goes, it stops when asked, and what it has not reached is untouched.
  *   - **Never a reason for anything to fall over.** One file that cannot be
  *     looked at is one file, not the end of the run.
  *
- * The three outcomes the run can know are decided before anything is
- * written, so a file it cannot answer for is never queued at all. The
- * fourth — no room beside the header — is the writer's answer and nobody
- * else's, so it is pinned here on a real repair of a real file.
+ * Every outcome the run can know is decided before anything is written, so
+ * a file it cannot answer for is never queued at all. The one it cannot —
+ * no room beside the header — is the writer's answer and nobody else's, so
+ * it is pinned here on a real repair of a real file, as is the case it is
+ * the opposite of: a picture that fits, going in without a copy.
  */
 
 import { execFile } from 'node:child_process'
@@ -38,6 +44,7 @@ import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
 import { HELD_PICTURES, heldPictures } from '@shared/plex/artwork-source.js'
 import {
+  ARTWORK_REFUSAL_WORDS,
   ARTWORK_RUN_WORDS,
   artworkForSelection,
   artworkRunProblems,
@@ -147,6 +154,30 @@ async function film(path: string, picture?: string): Promise<string> {
     { timeout: 120_000 }
   )
   return path
+}
+
+/**
+ * Room behind the header, which ffmpeg will not leave on its own.
+ *
+ * `+faststart` leaves eight bytes of `free` behind `moov` and no more, and a
+ * picture needs more than eight bytes — so a film straight out of `film()`
+ * has nowhere to put one, and the writer says so rather than copying it. A
+ * file that once carried a poster does have the room, because the header
+ * shrinks when the poster goes. This strikes the picture out of the `covr`
+ * it arrived with by renaming the box that holds it: four bytes, so not one
+ * thing in the file moves, and what is left is a header carrying no picture
+ * with room of its own to grow back into.
+ *
+ * The same trick `artwork-library.test.ts` uses, and for the same reason:
+ * without it there is no way to watch a picture actually go into a header.
+ */
+async function strikePoster(path: string): Promise<void> {
+  const bytes = new Uint8Array(await readFile(path))
+  const at = Buffer.from(bytes).indexOf(Buffer.from('covr'))
+  expect(at, 'the fixture carries a covr').toBeGreaterThan(0)
+  expect(Buffer.from(bytes.slice(at + 8, at + 12)).toString('latin1')).toBe('data')
+  bytes.set(Buffer.from('free'), at + 8)
+  await writeFile(path, bytes)
 }
 
 function probe(path: string): Promise<MediaFile> {
@@ -1010,6 +1041,200 @@ describe('giving a whole selection its artwork', () => {
     ])
   }, 240_000)
 
+
+  /* ---------------------------------------------------------------- *
+   * What the run will not do
+   * ---------------------------------------------------------------- */
+
+  /*
+   * The promise on the button, held to by the only thing that can hold it.
+   *
+   * "Write it into the header without copying the film" is true of a file
+   * the writer will take and false of every file it refuses, because a
+   * refusal there falls through to the ordinary remux — a full copy of a
+   * film, to put a poster in it, over a library this app is only supposed
+   * to read. So the run refuses first, before anything is queued, and these
+   * four pin both halves: the files it does queue are written in place, and
+   * the files it will not are left alone with a reason on the row.
+   */
+  it.skipIf(!enabled)('writes the picture into every header it queued, and copies no film', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    // The other four carry no picture and have the room for one, which is
+    // what a file that once had a poster looks like. See `strikePoster`.
+    const big = await poster(join(dir, 'big.jpg'), 'blue', '900x1350')
+    for (const number of [2, 3, 4, 5]) {
+      const made = await film(join(season, `The Show - S01E0${number}.m4v`), big)
+      await strikePoster(made)
+    }
+
+    const files = await Promise.all([2, 3, 4, 5].map((number) => probe(join(season, `The Show - S01E0${number}.m4v`))))
+    const neighbour = await readArtwork(join(season, 'The Show - S01E01.m4v'), localHost())
+    expect(neighbour, 'the premise: one neighbour carries a picture').toBeDefined()
+    for (const file of files) {
+      expect(await readArtwork(file.path, localHost()), 'and the four carry none').toBeUndefined()
+    }
+    const where = settings()
+    const { deps } = kit(where)
+    const report = await artworkForSelection(deps, files)
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given', 'given', 'given', 'given'])
+
+    // Queued exactly as the Library queues them: the picture and nothing
+    // else, as an instruction rather than an opinion about the file.
+    for (const row of report.rows) {
+      const edits: MetadataEdit = { setArtwork: true, artworkPath: row.artworkPath }
+      const job = await run(analyzeEditOnly(await probe(row.path), where, edits), where, edits)
+
+      expect(job.state, said(job)).toBe('done')
+      expect(job.outcome).toBe('repaired')
+      // The app's own words for the path that touches only the header, and
+      // the proof behind them: ffmpeg was never handed a command.
+      expect(job.message).toBe('artwork written in place — nothing copied')
+      expect(job.command, 'no film was copied to put a poster in it').toBeUndefined()
+      expect(job.outputPath, 'and it was written where the file lies').toBe(row.path)
+      // And the picture really went in: the neighbour's bytes, in the file.
+      expect(same((await readArtwork(row.path, localHost()))!.bytes)).toEqual(same(neighbour!.bytes))
+    }
+  }, 240_000)
+
+  /*
+   * The name and the bytes disagreeing, which on a library this size they do.
+   *
+   * It is the container, not the extension, that decides whether there is a
+   * `covr` to write into — so a file called `.mp4` that a probe reads as
+   * something else used to pass the run's own check, get a picture staged
+   * beside it, and reach a repair whose plan was not a header edit at all.
+   * That repair copied the film.
+   */
+  it.skipIf(!enabled)('skips what cannot carry a picture, and gives the rest theirs', async () => {
+    const art = await poster(join(dir, 'poster.jpg'))
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    await film(join(season, 'The Show - S01E02.m4v'))
+    await film(join(season, 'The Show - S01E03.m4v'))
+
+    const second = await probe(join(season, 'The Show - S01E02.m4v'))
+    const third = await probe(join(season, 'The Show - S01E03.m4v'))
+    const matroska = {
+      ...third,
+      container: 'matroska' as const,
+      extension: '.mkv',
+      path: join(season, 'The Show - S01E04.mkv'),
+      fileName: 'The Show - S01E04.mkv'
+    }
+    const mislabelled = {
+      ...third,
+      container: 'other' as const,
+      extension: '.mp4',
+      path: join(season, 'The Show - S01E05.mp4'),
+      fileName: 'The Show - S01E05.mp4'
+    }
+
+    const { deps } = kit(settings())
+    const report = await artworkForSelection(deps, [second, matroska, mislabelled, third])
+
+    expect(outcomes(report.rows)).toEqual({
+      'The Show - S01E02.m4v': 'given',
+      'The Show - S01E04.mkv': 'cannot-carry',
+      'The Show - S01E05.mp4': 'cannot-carry',
+      'The Show - S01E03.m4v': 'given'
+    })
+    // Nothing was staged for either of the two, so neither can be queued.
+    expect(report.rows.map((row) => row.artworkPath)).toEqual([
+      join(season, '.The Show - S01E02.m4v.artwork.jpg'),
+      undefined,
+      undefined,
+      join(season, '.The Show - S01E03.m4v.artwork.jpg')
+    ])
+    // And the two that could take one still got it: one file's refusal is
+    // one file's, not the run's.
+    expect((await readdir(season)).sort()).toEqual([
+      '.The Show - S01E02.m4v.artwork.jpg',
+      '.The Show - S01E03.m4v.artwork.jpg',
+      'The Show - S01E01.m4v',
+      'The Show - S01E02.m4v',
+      'The Show - S01E03.m4v'
+    ])
+  }, 240_000)
+
+  /*
+   * A library on another machine, where there is no header write at all:
+   * every repair there writes the whole film out again. Four hundred films
+   * copied across a network to gain a poster is the shape of this bug at
+   * its worst, so the run does not start.
+   */
+  it('refuses a selection on another machine, and writes nothing at all', async () => {
+    const { host, listed } = countingHost()
+    const { deps, asked } = kit(settings({ tmdbCredential: KEY }), { ...host, kind: 'remote' })
+    const report = await artworkForSelection(deps, [episode(1), episode(2), episode(3)])
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['another-machine', 'another-machine', 'another-machine'])
+    // The reason is on each row, in words of its own.
+    expect(report.rows.map((row) => row.problem)).toEqual(Array(3).fill(ARTWORK_REFUSAL_WORDS['another-machine']))
+    expect(report.rows[0].problem).toContain('writes the whole film out again')
+    expect(describeArtworkRun(report)).toBe('3 on another machine')
+    // Refused before the ladder, not after: nothing was read, asked or written.
+    expect(report.rows.map((row) => row.artworkPath)).toEqual([undefined, undefined, undefined])
+    expect(listed(), 'not one folder read').toEqual([])
+    expect(asked(), 'not one request made').toEqual([])
+    expect(await readdir(season), 'not one file written').toEqual([])
+    // And so there is nothing for the caller to queue, which is the whole
+    // point: the Library queues the `given` rows and only those.
+    expect(report.rows.filter((row) => row.outcome === 'given')).toEqual([])
+    const source = await readFile(app, 'utf8')
+    expect(source, 'the Library queues only what it was given').toContain(
+      "report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)"
+    )
+  })
+
+  /*
+   * The same refusal for the one reason somebody can undo, which is why it
+   * is counted apart from the other: a repair written beside the original,
+   * or into a folder of its own, is a copy of the film by definition.
+   */
+  it('refuses a selection when repairs are written somewhere other than over the original', async () => {
+    const { host, listed } = countingHost()
+    const { deps, asked } = kit(settings({ outputPlacement: 'sibling' }), host)
+    const report = await artworkForSelection(deps, [episode(1), episode(2)])
+
+    expect(report.rows.map((row) => row.outcome)).toEqual(['not-in-place', 'not-in-place'])
+    expect(report.rows.map((row) => row.problem)).toEqual(Array(2).fill(ARTWORK_REFUSAL_WORDS['not-in-place']))
+    // Actionable, and it says precisely what to change.
+    expect(report.rows[0].problem).toContain('Settings \u2192 Output')
+    expect(describeArtworkRun(report)).toBe('2 would have had to be copied')
+    expect(report.rows.map((row) => row.artworkPath)).toEqual([undefined, undefined])
+    expect(listed(), 'not one folder read').toEqual([])
+    expect(asked(), 'not one request made').toEqual([])
+    expect(await readdir(season), 'not one file written').toEqual([])
+  })
+
+  /*
+   * And the other half of the rule, which is the half that keeps it from
+   * being a loss of function.
+   *
+   * Somebody who opens one film and pastes a picture into it has chosen the
+   * copy and can watch it finish. The refusal above belongs to the run over
+   * a selection and must not leak into the single file, so this pins the
+   * single file doing exactly what the run will not: paying for the rewrite
+   * and coming out carrying the picture.
+   */
+  it.skipIf(!enabled)('still copies the film for one picture somebody pasted by hand', async () => {
+    const art = await poster(join(dir, 'theirs.jpg'), 'blue', '600x900')
+    const path = await film(join(library, 'Dune (2021).m4v'))
+    // The setting that makes the run refuse, left on for the one file.
+    const where = settings({ outputPlacement: 'sibling', outputSuffix: ' (fixed)' })
+    const edits: MetadataEdit = { setArtwork: true, artworkPath: art }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.command, 'the single file pays the copy it was asked for').toBeDefined()
+    expect(job.outputPath, 'and it lands where the setting says').toBe(join(library, 'Dune (2021) (fixed).m4v'))
+    // The picture went in, which is the thing the copy was for.
+    expect(await readArtwork(job.outputPath!, localHost())).toBeDefined()
+    // The original is untouched, picture and all.
+    expect(await readArtwork(path, localHost())).toBeUndefined()
+  }, 240_000)
+
   /*
    * Not that the `Record` has a key for every outcome — the compiler says
    * that and says it better. That the sentence somebody reads uses every
@@ -1028,7 +1253,7 @@ describe('giving a whole selection its artwork', () => {
     // Every outcome reaches the sentence; none can be counted and unsaid.
     expect(line).toBe(
       '1 given a picture · 1 already had one · 1 already waiting on one · 1 nothing found · 1 cannot carry one · ' +
-        '1 could not be looked at'
+        '1 on another machine · 1 would have had to be copied · 1 could not be looked at'
     )
     // And no two of them read as the same thing.
     expect(new Set(Object.values(ARTWORK_RUN_WORDS)).size).toBe(every.length)
