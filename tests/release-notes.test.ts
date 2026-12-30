@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { fileURLToPath } from 'node:url'
 import {
   RELEASE_NOTES,
@@ -127,5 +128,17 @@ describe('the notes that ship', () => {
 
   it('links each release to its own page', () => {
     expect(releaseUrl('0.2.6')).toBe('https://github.com/focher/video-file-fixer/releases/tag/v0.2.6')
+  })
+
+  it('says about the artwork default what the default is', () => {
+    // 0.8.9 shipped saying "off by default" over a default that was always on.
+    // The claim is pinned to the setting, not to a string, so it goes red if
+    // either one moves — and finds the sentence by what it is about, so
+    // rewording it cannot slip past.
+    const change = RELEASE_NOTES.find((note) => note.version === '0.8.9')?.changes.find((c) => /\bby default\b/.test(c.body))
+    expect(change, 'the 0.8.9 change that speaks of the artwork default').toBeDefined()
+    const said = /\b(on|off) by default\b/.exec(change!.body)
+    expect(said, 'says which way the default goes').not.toBeNull()
+    expect(said![1] === 'on', `0.8.9 says artwork is ${said![1]} by default`).toBe(DEFAULT_SETTINGS.artwork)
   })
 })
