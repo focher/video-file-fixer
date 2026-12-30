@@ -70,6 +70,12 @@ describe('sdh against full, which is the question a count cannot answer', () => 
     expect(classifyByCueText(mixture(31, 1_000))?.identity).toBe('sdh')
   })
 
+  it('reads the threshold as "above 3%", so exactly 3% is still full', () => {
+    // The design says above three per cent and the comparison is `>`. Pinned
+    // because `>=` is the obvious slip and 2.9/3.1 would not notice it.
+    expect(classifyByCueText(mixture(30, 1_000))?.identity).toBe('full')
+  })
+
   it('counts a bracketed cue wearing the styling tags the parser keeps', () => {
     // `cleanCueText` leaves `<i>` in the cue on purpose, because Plex renders
     // it and throwing it away would flatten emphasis the author meant.
@@ -250,6 +256,21 @@ describe('duplicate, the only classification that removes a track', () => {
     ).toEqual(['full', 'duplicate'])
   })
 
+  it('treats the same language under two tags as one language', () => {
+    // `fra` and `fre` are ISO 639-2/T and 639-2/B for French. Lowercasing the
+    // tag and comparing it would make them two languages and silently miss
+    // the duplicate, which is why the comparison goes through the codebase's
+    // own normaliser rather than a second answer spelled out here.
+    const t = track({ index: 2, language: 'fra' })
+    const b = track({ index: 3, language: 'fre' })
+    expect(
+      identitiesOf([
+        { stream: t, text: words },
+        { stream: b, text: words }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+
   it('treats two untagged tracks as sharing a language', () => {
     const first = track({ index: 2, language: undefined })
     const second = track({ index: 3, language: 'und' })
@@ -259,6 +280,127 @@ describe('duplicate, the only classification that removes a track', () => {
         { stream: second, text: words }
       ])
     ).toEqual(['full', 'duplicate'])
+  })
+})
+
+describe('a track whose container never said how many cues it holds', () => {
+  it('is measured on the cues it parsed, not answered full for want of a count', () => {
+    // A Matroska track written without statistics tags, which the design
+    // names as common. Before the parsed count stood in, this track skipped
+    // both size tests and came out `full` at `read` — the module's most
+    // confident verdict, on a forced track of forty cues. What that costs is
+    // the release's own payoff: the track gets named `French` instead of
+    // `French (Forced)`, and the default-subtitle rule, which does not start
+    // off, can then move somebody's default onto it.
+    const signs = track({ index: 2, language: 'fre', cueCount: undefined })
+    const full = track({ index: 3, language: 'eng', cueCount: 3_000 })
+    expect(
+      classifySubtitleIdentities([
+        { stream: signs, text: mixture(0, 40) },
+        { stream: full, text: mixture(0, 3_000) }
+      ])[0]
+    ).toEqual({ identity: 'forced', identityConfidence: 'read' })
+  })
+
+  it('says read rather than counted, because the words are where the number came from', () => {
+    const counted = track({ index: 2, cueCount: 120 })
+    const full = track({ index: 3, cueCount: 3_000 })
+    // The control: the same track with a frame count is placed by the
+    // container alone and says so.
+    expect(
+      classifySubtitleIdentities([
+        { stream: counted, text: mixture(0, 120) },
+        { stream: full, text: mixture(0, 3_000) }
+      ])[0]
+    ).toEqual({ identity: 'forced', identityConfidence: 'counted' })
+  })
+
+  it('says read when it was the yardstick that had to be parsed', () => {
+    // This track's own count came from its container, but the bar it came in
+    // under was raised by a sibling's parsed cues. The answer leaned on the
+    // words either way and must not claim the container placed it.
+    const short = track({ index: 2, cueCount: 100 })
+    const unlabelled = track({ index: 3, cueCount: undefined })
+    expect(
+      classifySubtitleIdentities([
+        { stream: short, text: mixture(0, 100) },
+        { stream: unlabelled, text: mixture(0, 3_000) }
+      ])[0]
+    ).toEqual({ identity: 'forced', identityConfidence: 'read' })
+  })
+
+  it('gives a file with no frame counts at all a yardstick of its own', () => {
+    // Every track Matroska-without-statistics. With no parsed counts in the
+    // yardstick there is no yardstick, every track is measured against the
+    // bare floor of 150, and a 400-cue forced track beside a 4,000-cue full
+    // one is called full.
+    const signs = track({ index: 2, cueCount: undefined })
+    const full = track({ index: 3, cueCount: undefined })
+    expect(
+      identitiesOf([
+        { stream: signs, text: mixture(0, 400) },
+        { stream: full, text: mixture(0, 4_000) }
+      ])
+    ).toEqual(['forced', 'full'])
+  })
+})
+
+describe('what a count we read ourselves is not allowed to do', () => {
+  it('never drops a track on a cue count it worked out by parsing', () => {
+    // Three cues out of an extraction that may simply have failed — ffmpeg
+    // gave up early, the decode produced garbage, the track was truncated.
+    // The container claiming three frames is a statement about the track;
+    // three cues recovered is a statement about our read of it, and only the
+    // first is allowed to throw a track away.
+    const mystery = track({ index: 2, cueCount: undefined })
+    expect(identitiesOf([{ stream: mystery, text: mixture(0, 3) }])).toEqual([undefined])
+  })
+
+  it('does not call it full either, which is the other wrong answer', () => {
+    // Undecided means undecided. Falling through to the words would assert
+    // `full` about a track we have just said we cannot measure, and `full`
+    // outranks a title under the rules.
+    const mystery = track({ index: 2, cueCount: undefined })
+    expect(classifySubtitleIdentities([{ stream: mystery, text: mixture(0, 3) }])[0]).toBeUndefined()
+  })
+
+  it('still drops a track the container itself called tiny', () => {
+    // The control. A frame count of three is the file's own statement and
+    // keeps its old power; nothing here has been softened.
+    const junk = track({ index: 2, cueCount: 3 })
+    expect(classifySubtitleIdentities([{ stream: junk, text: mixture(0, 3) }])[0]).toEqual({
+      identity: 'junk',
+      identityConfidence: 'counted'
+    })
+  })
+
+  it('treats a frame count of zero as no count at all, and reads the track instead', () => {
+    // `Number('')` is 0, which would arrive as a confident claim of an empty
+    // track. With real cues behind it the track is placed on those; with
+    // three cues it stays undecided rather than being dropped on either
+    // number.
+    const lying = track({ index: 2, cueCount: 0 })
+    const full = track({ index: 3, cueCount: 3_000 })
+    expect(
+      identitiesOf([
+        { stream: lying, text: mixture(0, 40) },
+        { stream: full, text: mixture(0, 3_000) }
+      ])
+    ).toEqual(['forced', 'full'])
+    expect(identitiesOf([{ stream: track({ cueCount: 0 }), text: mixture(0, 3) }])).toEqual([undefined])
+  })
+
+  it('keeps a track too short to place out of the duplicate comparison', () => {
+    // It was not measured, so it is not evidence about anything else either.
+    const first = track({ index: 2, cueCount: undefined })
+    const second = track({ index: 3, cueCount: undefined })
+    const tiny = srt(['Hello there.', 'General Kenobi.'])
+    expect(
+      identitiesOf([
+        { stream: first, text: tiny },
+        { stream: second, text: tiny }
+      ])
+    ).toEqual([undefined, undefined])
   })
 })
 

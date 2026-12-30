@@ -31,17 +31,17 @@
  * Nothing in the text pass may throw, and that is a requirement rather than
  * good manners. It is built to be called from inside a repair, on text that
  * came out of a film that may be truncated, malformed, or not subtitles at
- * all. An empty
- * file, a parse that comes back `unknown`, a track that decoded to garbage:
- * every one of those leaves the track undecided and raises nothing, because a
- * caller halfway through rewriting somebody's film must never have to wrap a
- * classification in a `try`.
+ * all. An empty file, a parse that comes back `unknown`, a track that decoded
+ * to garbage: every one of those leaves the track undecided and raises
+ * nothing, because a caller halfway through rewriting somebody's film must
+ * never have to wrap a classification in a `try`.
  *
  * Nothing here performs work or reads a file, and nothing here may start to:
  * it is imported by the probe's consumers, the rules and the panel, and a
  * classification is a question with one answer given the same inputs.
  */
 
+import { normalizeLanguage } from '../languages.js'
 import { parseCues, type Cue, type ParsedCues } from '../subtitles/cues.js'
 import type { SubtitleKindConfidence, SubtitleStream, SubtitleTrackKind } from '../types.js'
 
@@ -164,6 +164,22 @@ export function largestSubtitleCueCount(streams: readonly SubtitleStream[]): num
 }
 
 /**
+ * The size a track has to come in under to be forced, given the file's largest
+ * subtitle track.
+ *
+ * One expression, shared by both passes, because they are the same test asked
+ * of two different sources for the number. A forced track carries the foreign
+ * dialogue and the signs of a film, which is tens to low hundreds of cues
+ * against a full track's thousands: the share catches that on a long film and
+ * the floor catches it on a short one, where 15% of a modest full track would
+ * fall below a legitimate forced track's own size.
+ */
+function forcedCeiling(largest: number): number {
+  const { FORCED_FLOOR, FORCED_SHARE } = SUBTITLE_KIND_THRESHOLDS
+  return Math.max(FORCED_FLOOR, FORCED_SHARE * largest)
+}
+
+/**
  * Classify one subtitle track from cue counts alone, given the file's subtitle
  * tracks for the comparison the forced test needs.
  *
@@ -193,13 +209,13 @@ export function classifyByCueCount(
   const count = believableCueCount(stream)
   if (count == null) return undefined
 
-  const { JUNK_AT_MOST, FORCED_FLOOR, FORCED_SHARE } = SUBTITLE_KIND_THRESHOLDS
+  if (count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST) {
+    return { identity: 'junk', identityConfidence: 'counted' }
+  }
 
-  if (count <= JUNK_AT_MOST) return { identity: 'junk', identityConfidence: 'counted' }
-
-  const largest = largestSubtitleCueCount(fileSubtitles) ?? 0
-  const forcedCeiling = Math.max(FORCED_FLOOR, FORCED_SHARE * largest)
-  if (count < forcedCeiling) return { identity: 'forced', identityConfidence: 'counted' }
+  if (count < forcedCeiling(largestSubtitleCueCount(fileSubtitles) ?? 0)) {
+    return { identity: 'forced', identityConfidence: 'counted' }
+  }
 
   // Everything else is undecided and stays that way until something reads the
   // words. See the note at the top of the file: `full` is not an answer a
@@ -271,12 +287,24 @@ const BRACKETED_SPAN = /\[[^\]]+\]|\([^)]+\)/
  * speaker as `- WOMAN:` and the dash is punctuation about the turn-taking,
  * not part of the name.
  *
- * It finds nothing in a script with no letter case — Japanese, Chinese,
- * Arabic, Hebrew. That is a real gap and it is left open deliberately: there
- * is no case convention to key on, inventing one from a couple of guesses
- * would cost those tracks a wrong title rather than buy them a right one, and
- * the bracket test above still works on them because the brackets survive
- * translation.
+ * It finds nothing in a script with no letter case, and what that costs
+ * depends on the script, so it is worth being exact rather than reassuring.
+ * Arabic and Hebrew subtitles write their sound descriptions in ASCII square
+ * brackets, so `BRACKETED_SPAN` above still catches those tracks and the
+ * missing speaker label costs them little. Japanese and Chinese are not
+ * covered at all: they write sound descriptions in lenticular brackets
+ * `【】` and full-width parentheses `（）`, and their speaker labels end in a
+ * full-width colon `：`, none of which is in either pattern. A CJK SDH track
+ * reads as `full` here, and nothing above rescues it.
+ *
+ * That gap stays open until somebody measures real tracks. Adding the
+ * full-width forms is one character class and it is tempting, but no CJK SDH
+ * track has been measured against the 3% threshold, and full-width
+ * parentheses in particular do ordinary non-annotation work in Japanese — so
+ * the change could as easily call full tracks SDH as find the SDH ones, and a
+ * wrong `sdh` costs a viewer their default subtitle. This release's rule is
+ * that an unmeasured threshold does not get written down as a finding, and
+ * that applies to the markers it is measured with.
  */
 const SPEAKER_LABEL = /^[-\u2013\u2014]?\s*\p{Lu}[\p{Lu}\p{N} .'\u2019#&_-]{0,23}:/u
 
@@ -286,7 +314,8 @@ const SPEAKER_LABEL = /^[-\u2013\u2014]?\s*\p{Lu}[\p{Lu}\p{N} .'\u2019#&_-]{0,23
  *
  * The two tests are deliberately generous about what counts, and the
  * threshold rather than the test is what keeps a full track from being called
- * SDH. A full track with one bracketed `[in Russian]` aside and two thousand
+ * SDH. Generous in both directions, to be plain about it: `A: Yes.` reads as
+ * a speaker label, and any parenthesised span at all reads as an aside. A full track with one bracketed `[in Russian]` aside and two thousand
  * other cues is at 0.05% and nowhere near 3%; a full track where a twentieth
  * of the cues are bracketed is doing something an SDH track does. Tightening
  * the test instead would mean guessing which SDH conventions this library
@@ -338,10 +367,16 @@ function readTrackCues(text: string | undefined): ParsedCues | undefined {
  * reason the pair exists.
  *
  * Note what this cannot return: `junk`, `forced` or `duplicate`. The first
- * two are size questions and the count pass already answers them better than
- * a share of cues could, and the third needs another track to compare
+ * two are size questions, and the third needs another track to compare
  * against, which a single string does not have. Taking just the text keeps
- * this function the honest shape of what it knows.
+ * this function the honest shape of what it knows. In particular it does not
+ * ask whether the track is large enough to be worth naming at all, so a
+ * three-cue string comes back `full` here.
+ *
+ * Which is why this is not the front door. A caller holding a file's tracks
+ * wants `classifySubtitleIdentities` below, which runs the whole ladder in
+ * the design's order and asks that question first. This one is for a caller
+ * that has a track's text and no file around it.
  */
 export function classifyByCueText(text: string): SubtitleIdentityVerdict | undefined {
   const parsed = readTrackCues(text)
@@ -432,13 +467,96 @@ function collapseWhitespace(text: string): string {
  * resolves it in the dark and in the direction nobody asked for.
  *
  * A missing tag reads as `und`, and two `und` tracks can be duplicates of
- * each other. That is a choice the design did not make, and it goes this way
- * because an untagged pair whose cues match to the millisecond is the clearest
- * duplicate there is: there is no second language on offer to take away.
+ * each other. That is a choice the design did not make, and the case for it is
+ * not that there is no second language on offer to take away — which is true
+ * but weak, since two untagged tracks are exactly where a hidden language
+ * difference would hide. It is that the signature demands byte-identical cue
+ * text at identical timings, and two tracks in genuinely different languages
+ * cannot produce that. Whatever the tags do or do not say, cues that match to
+ * the millisecond are the same cues.
+ *
+ * The tag is normalised by `normalizeLanguage` rather than lowercased here,
+ * because "are these the same language?" is a question this codebase already
+ * owns one answer to and a second one would be weaker. That function maps
+ * `fr`, `fra` and `French` onto `fre` and strips BCP-47 subtags, so a stream
+ * carrying `fra` against its twin's `fre` is one language and not two. Today
+ * every stream reaching here has been through it already, in the probe —
+ * which is the reason to call it rather than a reason not to, since the local
+ * version would be correct only for as long as that stayed true of every
+ * caller.
  */
 function languageKey(stream: SubtitleStream): string {
-  const tag = (stream.language ?? '').trim().toLowerCase()
-  return tag === '' ? 'und' : tag
+  return normalizeLanguage(stream.language)
+}
+
+/**
+ * A track's size, and whether we had to read the words to find it out.
+ *
+ * The container's own frame count is preferred when there is one, because it
+ * is free and it is what an ordinary scan already classified the track on, so
+ * taking it keeps a repair's answer agreeing with the scan's wherever the two
+ * had the same evidence. When the container said nothing — a Matroska track
+ * written without statistics tags, which the design names as common, or a
+ * frame count of zero that `believableCueCount` rightly refuses — the parsed
+ * cues stand in. That number is not a worse substitute for `nb_frames`, it is
+ * a better one: it is the cues actually in hand rather than a figure the
+ * container asserted about itself.
+ *
+ * With one limit, and it is the important part. **A count that came from
+ * parsing may not answer `junk`**, which is the one verdict that removes a
+ * track. The container claiming three frames is a statement about the track;
+ * three cues recovered is a statement about our read of the track, and the
+ * two come apart exactly where it matters — an extraction that failed early,
+ * a decode that produced garbage, a track ffmpeg wrote two cues of before
+ * giving up. Those are full tracks, and dropping them would be this app
+ * destroying something on the strength of its own failure to read it. So a
+ * parsed count at or below `JUNK_AT_MOST` leaves the track undecided, which
+ * is where it sat before this release and is an answer the panel shows
+ * honestly.
+ *
+ * Undecided, and not carried on to the words either. Five cues read as a full
+ * track is the worse of the two wrong answers available: `full` is this
+ * module's most confident verdict, it outranks a title under the rules, and
+ * it would be asserted about a track we have just admitted we cannot measure.
+ */
+interface TrackSize {
+  count: number
+  /** True when the count came from parsing the cues rather than the container. */
+  fromText: boolean
+}
+
+function trackSize(stream: SubtitleStream, parsed: ParsedCues | undefined): TrackSize | undefined {
+  const container = believableCueCount(stream)
+  if (container != null) return { count: container, fromText: false }
+  // `readTrackCues` has already refused an empty parse, so this is at least 1.
+  if (parsed != null) return { count: parsed.cues.length, fromText: true }
+  return undefined
+}
+
+/**
+ * The file's largest subtitle track, which is the yardstick a forced track is
+ * short against, taken over whichever count each track had.
+ *
+ * Parsed counts belong in it for the same reason they belong in the test they
+ * feed: a file whose tracks all lack statistics tags would otherwise have no
+ * yardstick at all, every track would be measured against the bare floor of
+ * 150 cues, and the release's whole payoff — a forced track named as forced —
+ * would go missing on exactly the files the design says are common. The two
+ * sources are the same quantity counted twice, not different units: ffprobe's
+ * frame count for a text subtitle stream is its cues.
+ *
+ * It carries `fromText` so a verdict that leaned on it can say so. This is
+ * `largestSubtitleCueCount`'s job done over a richer input rather than a
+ * second answer to the same question — that function still answers for the
+ * count-only pass, which has no parsed cues to offer it.
+ */
+function largestTrackSize(sizes: readonly (TrackSize | undefined)[]): TrackSize | undefined {
+  let largest: TrackSize | undefined
+  for (const size of sizes) {
+    if (size == null) continue
+    if (largest == null || size.count > largest.count) largest = size
+  }
+  return largest
 }
 
 /**
@@ -450,13 +568,22 @@ function languageKey(stream: SubtitleStream): string {
  * quietly. The order, which matters because a track can satisfy more than one
  * test:
  *
- * 1. `junk`, from the count. Five cues is five cues, and nothing the words
- *    say makes a five-cue track worth keeping.
+ * 1. `junk`, on size. Five cues is five cues, and nothing the words say makes
+ *    a five-cue track worth keeping.
  * 2. `duplicate`, from the text, against an earlier track of the same
  *    language. It sits above `forced` on purpose: a duplicate of a forced
  *    track is still a duplicate, and dropping it is the useful answer.
- * 3. `forced`, from the count.
+ * 3. `forced`, on size.
  * 4. `sdh` or `full`, from the text.
+ *
+ * Steps 1 and 3 take their number from `trackSize`, which prefers the
+ * container's frame count and falls back on the cues actually parsed. That
+ * fallback is the reason this function is not simply `classifyByCueCount`
+ * followed by the words: a Matroska track written without statistics tags has
+ * no frame count, and before the fallback existed such a track skipped both
+ * size tests and was answered `full` — this module's most confident verdict
+ * — on a forced track of forty cues. A parsed count may not answer `junk`,
+ * for the reason `trackSize` gives at length.
  *
  * "Earlier" is the order of the array, which is the order the tracks sit in
  * the file. A caller that reorders them would change which of a pair is
@@ -464,33 +591,65 @@ function languageKey(stream: SubtitleStream): string {
  *
  * A junk track's cues are never entered into the comparison, so a later track
  * cannot be a duplicate of something that is about to be thrown away; the
- * same goes for a track whose text would not parse. Both are the
- * conservative direction, and both mean a track that survives this is only
- * ever measured against another track that also survived it.
+ * same goes for a track whose text would not parse, and for one too short to
+ * place. All three are the conservative direction, and all three mean a track
+ * that survives this is only ever measured against another track that also
+ * survived it.
  *
- * Tracks with no text fall through to the count pass's answer exactly as they
- * did before this release, which is the state an image track and a Matroska
- * track with no frame count stay in.
+ * Tracks with no text are classified on their container count alone, exactly
+ * as an ordinary scan classifies them, which is the state an image track
+ * stays in permanently.
+ *
+ * Two things are asked of the caller, and neither can be checked from in
+ * here:
+ *
+ * - **Pass every subtitle track of the file**, not only the ones text was
+ *   read for. The yardstick the forced test measures against is taken over
+ *   the array it is handed, so a caller passing a subset lowers it and fewer
+ *   tracks come out forced. That errs safely — nothing is dropped — but it
+ *   is wrong, and it is precisely the "a caller stages the ladder in its own
+ *   control flow" hazard this function exists to prevent.
+ * - **Pass no track twice.** `seen` is keyed on the cues and the language and
+ *   never on `stream.index`, because two genuinely distinct tracks are what
+ *   it is built to compare. A loop that appends the same track twice would
+ *   therefore mark the second a `duplicate`, and this is the only contract in
+ *   this file whose breach loses somebody a track.
  */
 export function classifySubtitleIdentities(
   tracks: readonly SubtitleTrackCues[]
 ): (SubtitleIdentityVerdict | undefined)[] {
-  const streams = tracks.map((track) => track.stream)
+  const parses = tracks.map((track) => readTrackCues(track.text))
+  const sizes = tracks.map((track, index) => trackSize(track.stream, parses[index]))
+  const yardstick = largestTrackSize(sizes)
   const seen = new Set<string>()
 
-  return tracks.map((track) => {
-    const counted = classifyByCueCount(track.stream, streams)
-    if (counted?.identity === 'junk') return counted
+  return tracks.map((track, index) => {
+    const size = sizes[index]
+    const parsed = parses[index]
 
-    const parsed = readTrackCues(track.text)
-    if (parsed == null) return counted
+    if (size != null && size.count <= SUBTITLE_KIND_THRESHOLDS.JUNK_AT_MOST) {
+      // A count we read ourselves may not drop a track, so the ladder stops
+      // here rather than falling through to the words: see `trackSize`.
+      return size.fromText ? undefined : { identity: 'junk', identityConfidence: 'counted' }
+    }
 
-    const signature = `${languageKey(track.stream)}\u0000${cueSignature(parsed)}`
-    if (seen.has(signature)) return { identity: 'duplicate', identityConfidence: 'read' }
-    seen.add(signature)
+    if (parsed != null) {
+      const signature = `${languageKey(track.stream)}\u0000${cueSignature(parsed)}`
+      if (seen.has(signature)) return { identity: 'duplicate', identityConfidence: 'read' }
+      seen.add(signature)
+    }
 
-    if (counted?.identity === 'forced') return counted
+    if (size != null && yardstick != null && size.count < forcedCeiling(yardstick.count)) {
+      // `read` when either number behind this answer came from the words, and
+      // the yardstick is one of those numbers: a track called forced because a
+      // sibling's parsed cues raised the bar was not placed by the container
+      // alone, and a caller weighing how much to trust this has to be able to
+      // see that.
+      const fromText = size.fromText || yardstick.fromText
+      return { identity: 'forced', identityConfidence: fromText ? 'read' : 'counted' }
+    }
 
+    if (parsed == null) return undefined
     return sdhOrFull(parsed.cues)
   })
 }
