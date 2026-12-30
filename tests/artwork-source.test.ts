@@ -258,6 +258,76 @@ describe('the files next door', () => {
     expect(listed).toHaveLength(3)
   })
 
+  /*
+   * The other half of recognising `S02`, and the half that matters, because
+   * the regex was just made looser.
+   *
+   * A folder taken for a season sends the scan up a level: the show folder
+   * becomes the library root, `DEPTH` is three, and on a layout with no
+   * `show` to filter by, whichever file of the wanted season sorts first
+   * donates its poster — from any series in there. The widening direction
+   * costs a missed picture; this direction costs the wrong one.
+   */
+  it('does not hand another show’s poster to a file in a folder of its own', async () => {
+    files.clear()
+    put(`${SHOW}/Andor S2E1 - Sagrona.m4v`, mp4With(undefined))
+    put('/lib/TV Shows/Landman/Landman S2E1 - Pilot.m4v', mp4With(seasonTwoArt))
+    // No `show` on the request: the folder is the only thing saying whose
+    // episode this is, which is exactly when being wrong about the folder
+    // writes somebody else's picture.
+    const found = await finder.find({
+      directory: SHOW,
+      stem: 'Andor S2E9 - New',
+      isEpisode: true,
+      season: 2
+    })
+    expect(found, 'Andor is a show folder, not a season folder').toBeUndefined()
+    expect(listed, 'and the library root is never walked').not.toContain('/lib/TV Shows')
+  })
+
+  it('reads a folder that only looks like a season as the show it is', async () => {
+    // Everything that is not `s`-or-`season`, a separator and digits to the
+    // end of the name. `Series 2` and `Staffel 2` are in here deliberately:
+    // they are not recognised, and that decision is what this pins.
+    for (const name of ['Andor', 'Andor S2', 'S02E05', 'Season 2 Extras', 'S02 - Specials', 'Series 2', 'Staffel 2', 'S02-S03', 'Saison 2', 'Sn02']) {
+      files.clear()
+      listed.length = 0
+      finder = make()
+      put(`/lib/TV Shows/${name}/Andor S2E1 - Sagrona.m4v`, mp4With(undefined))
+      put('/lib/TV Shows/Landman/Landman S2E1 - Pilot.m4v', mp4With(seasonTwoArt))
+      const found = await finder.find({
+        directory: `/lib/TV Shows/${name}`,
+        stem: 'Andor S2E9 - New',
+        isEpisode: true,
+        season: 2
+      })
+      expect(found, name).toBeUndefined()
+      expect(listed, name).not.toContain('/lib/TV Shows')
+    }
+  })
+
+  /*
+   * A listing that failed is not an answer, and the memo must not keep one.
+   *
+   * `names` answers a share that dropped and an empty folder with the same
+   * `[]`. Remembering the first would make a blip worse than it was before
+   * the memo existed: one season's `scans` key poisoned then, every season
+   * of the show now.
+   */
+  it('walks the show again after a listing that could not be read', async () => {
+    const real = host.list
+    let first = true
+    host.list = async (directory: string) => {
+      if (first) {
+        first = false
+        throw new Error('Operation timed out')
+      }
+      return real(directory)
+    }
+    expect(await finder.find(episodeRequest({ season: 2 })), 'the blip').toBeUndefined()
+    expect((await finder.find(episodeRequest({ season: 1 })))?.artwork.bytes).toEqual(seasonOneArt)
+  })
+
   it('keeps each season’s picture apart when they share one flat folder', async () => {
     files.clear()
     put(`${SHOW}/Andor S1E1 - Kassa.m4v`, mp4With(seasonOneArt))

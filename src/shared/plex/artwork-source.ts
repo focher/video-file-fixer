@@ -299,9 +299,19 @@ const READABLE = new Set(['.m4v', '.mp4', '.mov'])
  * Normalised to letters and digits with any trailing `s` dropped, so
  * `Deleted Scenes`, `deleted-scene` and `DELETED SCENES` are one entry.
  *
- * This list can only refuse. A suffix that is not on it is taken for an
- * edition exactly as before, so a word missing here costs one neighbour and
- * never puts a frame grab into somebody's film.
+ * This list can only ever subtract donors, which is the thing to hold on to
+ * when adding to it, and the two mistakes are not symmetrical.
+ *
+ * A word **missing** leaves the old behaviour exactly as it was: the suffix
+ * is read as an edition and that file still donates its picture. The known
+ * miss is `Film (1989) - Extended Scenes`, which donates today — "Extended"
+ * is an edition and "Scenes" is an extra, and nothing in a file name settles
+ * which was meant. A word **wrongly on** the list costs one neighbour: a real
+ * edition is passed over and the ladder goes to the next rung.
+ *
+ * So the risk of adding one is a picture not found, and the risk of leaving
+ * one out is a picture found that should not have been. Additions are the
+ * cheap direction.
  */
 const EXTRA_SUFFIXES = new Set([
   'behindthescene',
@@ -378,20 +388,32 @@ export function artworkFinder(deps: ArtworkDeps): {
   /** The bytes behind those paths, bounded. */
   const pictures = heldPictures()
 
-  async function names(directory: string): Promise<{ name: string; isDirectory: boolean }[]> {
+  /**
+   * A folder's entries, or none.
+   *
+   * `trouble` is how the caller tells "this folder is empty" from "this
+   * folder could not be read", which are the same `[]` here and must not be
+   * the same answer to anything that remembers one. Nothing in the walk
+   * itself behaves differently; it is written down for `treeUnder`.
+   */
+  async function names(
+    directory: string,
+    trouble?: { any: boolean }
+  ): Promise<{ name: string; isDirectory: boolean }[]> {
     try {
       return await host.list(directory)
     } catch {
+      if (trouble) trouble.any = true
       return []
     }
   }
 
-  async function filesUnder(directory: string, depth: number): Promise<string[]> {
+  async function filesUnder(directory: string, depth: number, trouble?: { any: boolean }): Promise<string[]> {
     const found: string[] = []
-    for (const entry of await names(directory)) {
+    for (const entry of await names(directory, trouble)) {
       const path = paths.join(directory, entry.name)
       if (entry.isDirectory) {
-        if (depth > 0) found.push(...(await filesUnder(path, depth - 1)))
+        if (depth > 0) found.push(...(await filesUnder(path, depth - 1, trouble)))
       } else {
         found.push(path)
       }
@@ -419,14 +441,30 @@ export function artworkFinder(deps: ArtworkDeps): {
    * bound on it, and this is the listing a scan would have had anyway. A
    * folder that changes under a run is read as it was when the run started,
    * which is already true of every answer in `scans`.
+   *
+   * **A walk that could not read something is not remembered.** `names`
+   * answers a share that dropped and an empty folder with the same `[]`, and
+   * caching the first would be this memo making a transient failure worse
+   * than it was: before it, a blip cost the one season whose `scans` key was
+   * being computed, and after it the blip would deny the neighbours rung to
+   * every season of that show for the rest of the run. What a retry costs is
+   * exactly what the walk cost before this memo existed, which is the right
+   * price for not knowing.
    */
   const listings = new Map<string, Promise<string[]>>()
   function treeUnder(directory: string): Promise<string[]> {
-    let walk = listings.get(directory)
-    if (!walk) {
-      walk = filesUnder(directory, DEPTH).catch(() => [])
-      listings.set(directory, walk)
-    }
+    const known = listings.get(directory)
+    if (known) return known
+    const walk = (async () => {
+      const trouble = { any: false }
+      const found = await filesUnder(directory, DEPTH, trouble).catch(() => {
+        trouble.any = true
+        return [] as string[]
+      })
+      if (trouble.any) listings.delete(directory)
+      return found
+    })()
+    listings.set(directory, walk)
     return walk
   }
 
