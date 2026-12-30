@@ -65,8 +65,28 @@ export default function ArtworkRunBanner({
       <strong>Artwork: {describeArtworkRun(report)}.</strong>{' '}
       {report.stopped ? `Stopped \u2014 ${report.notReached} not looked at, and untouched. ` : ''}
       <span className="muted">
+        {/*
+          What the run owns, and not a word past it.
+
+          This read "…which writes the picture into the header without
+          copying the film", and the write is the one thing the run does
+          not own. Finding a picture and queueing a repair is the whole of
+          what has happened by the time this is on screen; whether the
+          picture lands is the repair's own answer, given on the Jobs tab
+          when it runs. A file whose mode is Report only is the case that
+          makes the difference visible rather than theoretical: the run
+          stages its picture and counts it `given`, and the repair it
+          queues is then skipped without writing anything (`repairModeFor`
+          in `shared/mode.ts`, which report-only wins outright). See §8.2
+          of the artwork design.
+
+          So the repair is named by what it is for, which is true of every
+          one of them, and the Jobs tab is named as where the answer is.
+          What is promised outright is the only thing promised in every
+          branch: no film is copied for a poster.
+        */}
         {report.rows.some((row) => row.outcome === 'given')
-          ? 'Each file given one has a repair on the Jobs tab, which writes the picture into the header without copying the film. '
+          ? 'Each file given one has a repair on the Jobs tab to write the picture into the header without copying the film; each says there what it did once it has run. '
           : ''}
         {report.rows.some((row) => row.outcome !== 'given' && !isArtworkRefusal(row.outcome))
           ? 'The rest were left exactly as they were. '
