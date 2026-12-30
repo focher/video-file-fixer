@@ -85,12 +85,13 @@ export default function ArtworkRunBanner({
         {/*
           The refusals, which are not about the files at all.
           Said separately from the line above because they are
-          not "nothing to do": the picture was there to be
-          written, and the only way left to write it was to copy
-          the film — which is the one thing this app will not do
-          for a poster, over a selection, however many files it
-          is. Each row carries the same sentence; it is said once
-          here rather than four hundred times.
+          not a finding about a file: the run was never going to
+          look, because the only way left to write a picture was
+          to copy the film, which it will not do for a poster
+          over a selection however many files it is. So these
+          rows say nothing about whether a picture existed —
+          nobody asked. Each carries the same sentence; it is
+          said once here rather than four hundred times.
         */}
         {artworkSkipped(report, 'another-machine')}
         {artworkSkipped(report, 'not-in-place')}

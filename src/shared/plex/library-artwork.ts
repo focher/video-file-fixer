@@ -636,11 +636,18 @@ async function oneFileInTheRun(
     /*
      * And then whether this run may write a picture at all.
      *
-     * After the three answers above and before the ladder, so that the files
-     * this refuses are exactly the files it would otherwise have given a
-     * picture to — a selection that already had its pictures reads as having
-     * had them, not as four hundred refusals — and so that nothing is
-     * fetched or staged for a file that is not going to be queued.
+     * After the three answers above, so that a file this run can already
+     * answer for is reported as that answer: a selection that already had
+     * its pictures reads as having had them, not as four hundred refusals.
+     * Before the ladder, so that nothing is fetched or staged for a file
+     * that is not going to be queued.
+     *
+     * Which is as narrow as it goes, and not as narrow as "the files it
+     * would otherwise have given a picture to". Whether the ladder would
+     * have found one is only knowable by asking, and asking is the cost
+     * this refusal exists to avoid — so a file nothing would have been
+     * found for is refused too, under a sentence about the run rather than
+     * about that file.
      */
     const refusal = cannotWriteInPlace(deps)
     if (refusal) return { ...where, ...refusal }
@@ -715,11 +722,13 @@ export function artworkRunQueued(report: ArtworkRunReport): ArtworkRunRow[] {
  * library is and where repairs are written, and neither is a fact about any
  * one file. It is asked last, after the three per-file answers, so a refused
  * run still reports its `already-there`, `spoken-for` and `cannot-carry`
- * rows one by one — what it refuses is every file it would otherwise have
- * given a picture to. Those rows carry one sentence between them, identical
- * on every one, so a line each repeats that sentence as many times as there
- * are files and says nothing the count above them did not. It is said once
- * for the run instead, in the banner.
+ * rows one by one; everything the run had no answer for yet is refused,
+ * including the files the ladder would have come back empty for, because
+ * finding that out is the cost the refusal exists to avoid. Those rows
+ * carry one sentence between them, identical on every one, so a line each
+ * repeats that sentence as many times as there are files and says nothing
+ * the count above them did not. It is said once for the run instead, in the
+ * banner.
  *
  * `could-not-look` is the opposite: it is a file that could not be read, for
  * a reason the file carries, and over a library of this size the reasons do
