@@ -681,6 +681,30 @@ export default function MetadataDialog({
               * both of them, on a Matroska file, offer to copy the whole
               * film and write nothing into it.
               */}
+            {/*
+              * What both notes below say about where a picture comes from,
+              * and what neither of them says about what it costs.
+              *
+              * They used to describe the shipped ladder — the neighbours,
+              * then online — which stopped being a fact about this app in
+              * 0.8.10. The order is a list somebody sets, it can put Apple
+              * first or leave the folder out of it altogether, and a note
+              * naming an order is a sentence about somebody else's
+              * configuration. So they name the list instead, which is the
+              * thing that is true whatever is in it.
+              *
+              * And the second of them used to end "written into the header
+              * where the file lies, without copying the film", which is
+              * false for a film on another machine and for repairs written
+              * anywhere but over the original: `tryArtworkOnly` refuses
+              * both, and the ordinary remux takes it and copies the film.
+              * That claim is not this box's to make in any case — the line
+              * beside Save is `writeCost`, which asks the runner's own
+              * question of these exact settings and answers it in the
+              * runner's own words. One place saying what a write costs is
+              * the arrangement; two, one of them guessing, is how they came
+              * to disagree.
+              */}
             {!canCarryArtwork ? null : hasArtwork ? (
               <>
                 <label className="block-field block-inline">
@@ -692,8 +716,8 @@ export default function MetadataDialog({
                   <span>Replace the artwork this file already has</span>
                 </label>
                 <p className="block-note">
-                  Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one
-                  its neighbours in this folder use, or, when nobody is in, one looked up online.
+                  Left unticked, the picture this file carries is kept as it is. Ticked, it is given one
+                  from the sources you ticked under Settings → Metadata, in the order you put them in.
                 </p>
               </>
             ) : (
@@ -707,9 +731,8 @@ export default function MetadataDialog({
                   <span>Give this file artwork</span>
                 </label>
                 <p className="block-note">
-                  This file carries no picture. Ticked, it is given the one its neighbours in this folder use,
-                  or, when nobody is in, one looked up online — written into the header where the file lies,
-                  without copying the film.
+                  This file carries no picture. Ticked, it is given one from the sources you ticked under
+                  Settings → Metadata, in the order you put them in.
                 </p>
               </>
             )}

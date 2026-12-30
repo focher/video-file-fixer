@@ -205,12 +205,43 @@ describe('saying where artwork comes from', () => {
 
   it('does not name one database in the metadata dialog notes', () => {
     expect(notes()).toEqual([
-      'Left unticked, the picture this file carries is kept as it is. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online.',
-      'This file carries no picture. Ticked, it is given the one its neighbours in this folder use, or, when nobody is in, one looked up online — written into the header where the file lies, without copying the film.',
+      'Left unticked, the picture this file carries is kept as it is. Ticked, it is given one from the sources you ticked under Settings → Metadata, in the order you put them in.',
+      'This file carries no picture. Ticked, it is given one from the sources you ticked under Settings → Metadata, in the order you put them in.',
       // The correction both of the above need once a picture has been
       // pasted in, and the one that must not name a database either.
       'The picture pasted in above is the one that will be written. Nothing is looked for in the folder or online while it is there.'
     ])
+  })
+
+  /*
+   * And not an order either, which is the same defect one step out.
+   *
+   * These notes described the shipped ladder — the neighbours, then
+   * online — which has not been a fact about this app since 0.8.10: the
+   * order is a list somebody sets, and it can put Apple first or leave the
+   * folder out altogether. A note naming an order is a sentence about
+   * somebody else's configuration, and it is wrong for anybody who changed
+   * theirs.
+   */
+  it('does not describe an order in them either', () => {
+    for (const note of notes()) {
+      expect(note, note).not.toMatch(/neighbours|next door|then online|when nobody is in/i)
+    }
+  })
+
+  /*
+   * And no promise about what a write costs, which is not this box's to
+   * make: the line beside Save is `writeCost`, which asks the runner's own
+   * question of the real settings. The note said "without copying the
+   * film" under every setting, including the two that make it false — a
+   * film on another machine, and repairs written anywhere but over the
+   * original.
+   */
+  it('leaves what a write costs to the line that works it out', () => {
+    for (const note of notes()) {
+      expect(note, note).not.toMatch(/copying the film|nothing is copied|copies the file/i)
+    }
+    expect(metadata, 'which is on the same screen, beside Save').toContain('{aloneCost}')
   })
 
   it('does not tell anyone artwork needs a key, since Apple needs none', () => {
