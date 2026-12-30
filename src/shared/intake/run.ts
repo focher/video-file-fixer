@@ -1253,6 +1253,23 @@ export class IntakeRun {
   private hold(item: IntakeItem, reasons: string[]): IntakeItem {
     const held = { ...item, heldFor: reasons }
     const written = item.writtenTo
+    /*
+     * Whatever picture was waiting for this one goes now.
+     *
+     * `pendingArtwork` holds the bytes themselves — a few hundred kilobytes
+     * of JPEG each — for a file that had nothing to convert, because the
+     * finished file is the copy `place` has yet to make. Being held is
+     * `place` not happening. It was cleared by `place`, `retry` and
+     * `discard` and by nothing else, so an overnight batch that held thirty
+     * arrivals kept thirty pictures alive for the life of the process.
+     *
+     * It is the right moment and not merely a convenient one: the entry can
+     * only have been made on the branch that sets `writtenTo` to the source
+     * path, and `release` refuses exactly that shape — as does the button,
+     * which is drawn only for an item with a converted file. So there is no
+     * path from here back to a step that would have wanted the bytes.
+     */
+    this.pendingArtwork.delete(item.sourcePath)
     if (!written || written === item.sourcePath) {
       return moveTo(held, 'held', reasons[0] ?? 'Held.')
     }

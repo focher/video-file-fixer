@@ -116,7 +116,8 @@ async function arrive(folder: string, name: string): Promise<string> {
 async function finished(
   path: string,
   tags: Record<string, string>,
-  picture?: string
+  picture?: string,
+  { audio = 'eng' }: { audio?: string } = {}
 ): Promise<string> {
   await mkdir(join(path, '..'), { recursive: true })
   const metadata = Object.entries(tags).flatMap(([key, value]) => ['-metadata', `${key}=${value}`])
@@ -130,7 +131,10 @@ async function finished(
       '-map', '0:v', '-map', '1:a', ...(picture ? ['-map', '2:v'] : []),
       '-c:v:0', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
       ...(picture ? ['-c:v:1', 'copy', '-disposition:v:1', 'attached_pic'] : []),
-      '-metadata:s:v:0', 'language=eng', '-metadata:s:a:0', 'language=eng',
+      // The audio's language is a parameter for one reason: a film whose
+      // video says English and whose only audio track does not is the
+      // cheapest file the rules cannot repair and have to hand back.
+      '-metadata:s:v:0', 'language=eng', '-metadata:s:a:0', `language=${audio}`,
       ...metadata,
       '-movflags', '+faststart',
       '-y', path
@@ -483,6 +487,40 @@ describe.skipIf(!enabled)('an arrival that is already in the right shape', () =>
       ),
       kit.asked().join(' ')
     ).toBe(true)
+  }, 180_000)
+
+  /*
+   * The picture a held arrival was waiting for.
+   *
+   * It is parked whole — the bytes, not a path — because the finished file
+   * is the copy `place` has yet to make. Held is `place` not happening, and
+   * nothing cleared it there: an overnight batch that held thirty arrivals
+   * kept thirty JPEGs alive for the life of the process, with no way out
+   * but somebody pressing Retry or Discard on each row.
+   */
+  it('lets go of the picture it was holding when the file is held', async () => {
+    const picture = await poster(join(dir, 'poster.jpg'))
+    const fetched = new Uint8Array(await readFile(picture))
+    // Already in the right shape, so there is no conversion and the picture
+    // waits. And not placeable: the video says English and the only audio
+    // track is French, which is for somebody to decide and not for this.
+    const source = await finished(join(watch, 'Dune (2021).m4v'), FILM_TAGS, picture, { audio: 'fra' })
+    await strikePoster(source)
+
+    const kit = harness(
+      settings({ tmdbCredential: '0123456789abcdef0123456789abcdef' }),
+      {
+        claim: filmClaim(source),
+        images: { posters: [{ file_path: '/best.jpg', aspect_ratio: 0.667 }] },
+        image: fetched
+      },
+      true
+    )
+    const [held] = await kit.settle()
+
+    expect(held!.stage, said(held!)).toBe('held')
+    const waiting = (kit.run as unknown as { pendingArtwork: Map<string, unknown> }).pendingArtwork
+    expect(waiting.size, 'a few hundred kilobytes of JPEG with no reader left').toBe(0)
   }, 180_000)
 
   it('leaves a file that already has artwork alone', async () => {
