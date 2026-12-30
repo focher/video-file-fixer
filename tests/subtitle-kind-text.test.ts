@@ -1,0 +1,323 @@
+/**
+ * What reading a track's words is allowed to conclude about it.
+ *
+ * The count pass refuses two questions — full against SDH, and whether two
+ * tracks are the same track — and this is the half that answers them. Both
+ * answers carry a weight the count pass's do not. `sdh` writes `(SDH)` into a
+ * title that travels into Plex, and `duplicate` is the only classification in
+ * this release that takes a track out of somebody's film. So half of what is
+ * pinned here is the answer and half is the refusal: an empty file, a parse
+ * that comes back as something other than subtitles, a re-synced copy, a pair
+ * of tracks in different languages. Every one of those has to come back
+ * undecided, or come back as the track being kept, and none of them may
+ * raise — this code is built to run inside a repair that is already
+ * rewriting a file.
+ */
+
+import { describe, expect, it } from 'vitest'
+import {
+  classifyByCueText,
+  classifySubtitleIdentities,
+  type SubtitleTrackCues
+} from '@shared/plex/subtitle-kind.js'
+import { formatSrt } from '@shared/subtitles/cues.js'
+import type { SubtitleStream } from '@shared/types.js'
+import { subtitle } from './fixtures.js'
+
+/** An SRT file holding the given cue texts, two seconds apart, from the top. */
+function srt(texts: readonly string[], shiftMs = 0): string {
+  return formatSrt(
+    texts.map((text, i) => ({ startMs: shiftMs + i * 2000, endMs: shiftMs + i * 2000 + 1500, text }))
+  )
+}
+
+/** `marked` cues of sound description, padded out to `total` plain ones. */
+function mixture(marked: number, total: number, markedCue = '[DOOR CREAKS]'): string {
+  const texts: string[] = []
+  for (let i = 0; i < total; i++) texts.push(i < marked ? markedCue : `Line number ${i}.`)
+  return srt(texts)
+}
+
+/** A text subtitle track, indexed so a file can hold several. */
+function track(overrides: Partial<SubtitleStream> = {}): SubtitleStream {
+  return subtitle({ cueCount: 2_000, ...overrides })
+}
+
+/** The identities of a whole file's tracks, in file order. */
+function identitiesOf(tracks: readonly SubtitleTrackCues[]): (string | undefined)[] {
+  return classifySubtitleIdentities(tracks).map((verdict) => verdict?.identity)
+}
+
+describe('sdh against full, which is the question a count cannot answer', () => {
+  it('calls a track whose cues are 14% bracketed sdh, and says it read them', () => {
+    // 7 of 50, which is the higher of the two SDH tracks the threshold was
+    // measured on.
+    expect(classifyByCueText(mixture(7, 50))).toEqual({
+      identity: 'sdh',
+      identityConfidence: 'read'
+    })
+  })
+
+  it('calls a track with no marked-up cues at all full', () => {
+    expect(classifyByCueText(mixture(0, 50))).toEqual({
+      identity: 'full',
+      identityConfidence: 'read'
+    })
+  })
+
+  it('bites exactly at the threshold: 2.9% is full and 3.1% is sdh', () => {
+    expect(classifyByCueText(mixture(29, 1_000))?.identity).toBe('full')
+    expect(classifyByCueText(mixture(31, 1_000))?.identity).toBe('sdh')
+  })
+
+  it('counts a bracketed cue wearing the styling tags the parser keeps', () => {
+    // `cleanCueText` leaves `<i>` in the cue on purpose, because Plex renders
+    // it and throwing it away would flatten emphasis the author meant.
+    expect(classifyByCueText(mixture(7, 50, '<i>[DOOR CREAKS]</i>'))?.identity).toBe('sdh')
+    expect(classifyByCueText(mixture(7, 50, '<font color="#ffff00">(SIGHS)</font>'))?.identity).toBe('sdh')
+  })
+
+  it('counts a speaker label behind the styling tags, which is where they bite', () => {
+    // The bracket test finds its brackets wherever they sit, so the tags cost
+    // it nothing. The speaker-label test is anchored to the start of a line,
+    // and an italicised cue starts with `<` — so a whole SDH track set in
+    // italics, which is an ordinary way to mark off-screen speech, would read
+    // as a full track if the tags were not taken off first.
+    expect(classifyByCueText(mixture(7, 50, '<i>NARRATOR: And so it ended.</i>'))?.identity).toBe('sdh')
+    // The control: unstyled, the same cue is found either way, so the test
+    // above is the one that is actually about the tags.
+    expect(classifyByCueText(mixture(7, 50, 'NARRATOR: And so it ended.'))?.identity).toBe('sdh')
+  })
+
+  it('counts a parenthesised aside as well as a bracketed one', () => {
+    expect(classifyByCueText(mixture(7, 50, '(speaking Russian)'))?.identity).toBe('sdh')
+  })
+
+  it('counts a SPEAKER: prefix, and does not count a cue that merely has a colon', () => {
+    expect(classifyByCueText(mixture(7, 50, 'NARRATOR: And so it ended.'))?.identity).toBe('sdh')
+    expect(classifyByCueText(mixture(7, 50, '- WOMAN #2: Over here!'))?.identity).toBe('sdh')
+    // A colon in the middle of a sentence is what a colon is normally for,
+    // and so is a clock. Neither is a speaker label.
+    expect(classifyByCueText(mixture(20, 50, 'He said it plainly: we are leaving.'))?.identity).toBe('full')
+    expect(classifyByCueText(mixture(20, 50, 'The train goes at 12:30 sharp.'))?.identity).toBe('full')
+  })
+
+  it('does not read a long all-capitals sentence as a speaker label', () => {
+    expect(
+      classifyByCueText(mixture(20, 50, 'BUT THERE IS ONE THING I HAVE NEVER TOLD YOU: I LIED.'))?.identity
+    ).toBe('full')
+  })
+})
+
+describe('text that is not a subtitle, which leaves the track undecided', () => {
+  it('raises nothing and decides nothing on an empty file', () => {
+    expect(() => classifyByCueText('')).not.toThrow()
+    expect(classifyByCueText('')).toBeUndefined()
+    expect(classifyByCueText('   \n\n  ')).toBeUndefined()
+  })
+
+  it('raises nothing and decides nothing on text that is not subtitles', () => {
+    const notSubtitles = [
+      'This is a letter to my mother.',
+      '\u0000\u0001\u0002\ufffd\ufffd\ufffd binary rubbish',
+      '<html><body>404 Not Found</body></html>',
+      '1\n00:00:01 --> oops\n',
+      '{"error":"no such track"}'
+    ]
+    for (const text of notSubtitles) {
+      expect(() => classifyByCueText(text)).not.toThrow()
+      expect(classifyByCueText(text)).toBeUndefined()
+    }
+  })
+
+  it('raises nothing when handed something that is not even a string', () => {
+    // The caller is a repair, in TypeScript, but the text comes off a file
+    // read and a `JSON.parse` away from here. An undefined arriving where a
+    // string was promised must leave the track alone, not stop the repair.
+    const notAString = undefined as unknown as string
+    expect(() => classifyByCueText(notAString)).not.toThrow()
+    expect(classifyByCueText(notAString)).toBeUndefined()
+  })
+})
+
+describe('duplicate, the only classification that removes a track', () => {
+  const words = srt(['Hello there.', 'General Kenobi.', 'You are a bold one.'])
+
+  it('calls the second of two identical same-language tracks a duplicate', () => {
+    const first = track({ index: 2, language: 'eng' })
+    const second = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: first, text: words },
+        { stream: second, text: words }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+
+  it('says it read the words before dropping anything', () => {
+    const file: SubtitleTrackCues[] = [
+      { stream: track({ index: 2, language: 'eng' }), text: words },
+      { stream: track({ index: 3, language: 'eng' }), text: words }
+    ]
+    expect(classifySubtitleIdentities(file)[1]).toEqual({
+      identity: 'duplicate',
+      identityConfidence: 'read'
+    })
+  })
+
+  it('does not call two tracks in different languages duplicates', () => {
+    const english = track({ index: 2, language: 'eng' })
+    const spanish = track({ index: 3, language: 'spa' })
+    expect(
+      identitiesOf([
+        { stream: english, text: words },
+        { stream: spanish, text: words }
+      ])
+    ).toEqual(['full', 'full'])
+  })
+
+  it('drops a third copy too, and keeps the first', () => {
+    const file = [2, 3, 4].map((index) => ({
+      stream: track({ index, language: 'eng' }),
+      text: words
+    }))
+    expect(identitiesOf(file)).toEqual(['full', 'duplicate', 'duplicate'])
+  })
+
+  it('does not call a re-synced copy of a track a duplicate of it', () => {
+    // Same words, timings moved by two seconds. One of these two fits this
+    // cut of the film and the other does not, and nothing here has asked
+    // which — dropping the later one is as likely as not to drop the fixed
+    // one.
+    const original = track({ index: 2, language: 'eng' })
+    const resynced = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: original, text: words },
+        { stream: resynced, text: srt(['Hello there.', 'General Kenobi.', 'You are a bold one.'], 2_000) }
+      ])
+    ).toEqual(['full', 'full'])
+  })
+
+  it('does not call a track with one different word a duplicate', () => {
+    const first = track({ index: 2, language: 'eng' })
+    const second = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: first, text: words },
+        { stream: second, text: srt(['Hello there.', 'General Kenobi.', 'You are a brave one.']) }
+      ])
+    ).toEqual(['full', 'full'])
+  })
+
+  it('does not call two tracks that both failed to parse duplicates of each other', () => {
+    // Two unreadable tracks both come out as no cues at all, and no cues
+    // equals no cues. If an empty parse had a signature, the second track of
+    // every file whose subtitles ffmpeg mangled would be dropped.
+    const first = track({ index: 2, language: 'eng' })
+    const second = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: first, text: 'not a subtitle at all' },
+        { stream: second, text: 'also not a subtitle at all' }
+      ])
+    ).toEqual([undefined, undefined])
+  })
+
+  it('does not call a damaged track a duplicate of the clean one it parsed down to', () => {
+    // The second track carries a block with no timecode, which the parser
+    // drops and reports rather than raising over. What is left is cue for cue
+    // identical to the first track, and it is still not the same track: the
+    // part that would not parse is exactly the part nothing here can compare.
+    const first = track({ index: 2, language: 'eng' })
+    const damaged = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: first, text: words },
+        { stream: damaged, text: `${words}\n99\nnot a timecode, and not a cue\n` }
+      ])
+    ).toEqual(['full', 'full'])
+  })
+
+  it('ignores a wrapping difference, which is not a difference in the words', () => {
+    const first = track({ index: 2, language: 'eng' })
+    const second = track({ index: 3, language: 'eng' })
+    expect(
+      identitiesOf([
+        { stream: first, text: srt(['You are a bold one.']) },
+        { stream: second, text: srt(['You are\na bold one.']) }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+
+  it('treats two untagged tracks as sharing a language', () => {
+    const first = track({ index: 2, language: undefined })
+    const second = track({ index: 3, language: 'und' })
+    expect(
+      identitiesOf([
+        { stream: first, text: words },
+        { stream: second, text: words }
+      ])
+    ).toEqual(['full', 'duplicate'])
+  })
+})
+
+describe('the order of the ladder, where a track satisfies more than one test', () => {
+  const words = srt(['Allez-y.', 'Vite!'])
+
+  it('calls a duplicate of a forced track a duplicate, not forced', () => {
+    const first = track({ index: 2, language: 'fra', cueCount: 80 })
+    const second = track({ index: 3, language: 'fra', cueCount: 80 })
+    const full = track({ index: 4, language: 'eng', cueCount: 3_000 })
+    expect(
+      identitiesOf([
+        { stream: first, text: words },
+        { stream: second, text: words },
+        { stream: full, text: mixture(0, 50) }
+      ])
+    ).toEqual(['forced', 'duplicate', 'full'])
+  })
+
+  it('calls a junk track junk however its words read, and never compares them', () => {
+    // Five cues is five cues. And a junk track's text is kept out of the
+    // comparison, so a real track later in the file cannot be dropped as a
+    // duplicate of something that is itself about to go.
+    const junk = track({ index: 2, language: 'eng', cueCount: 3 })
+    const real = track({ index: 3, language: 'eng', cueCount: 2_000 })
+    expect(
+      identitiesOf([
+        { stream: junk, text: mixture(7, 50) },
+        { stream: real, text: mixture(7, 50) }
+      ])
+    ).toEqual(['junk', 'sdh'])
+  })
+
+  it('lets the text decide full against sdh where the count had given up', () => {
+    const plain = track({ index: 2, language: 'eng', cueCount: 2_000 })
+    const sdh = track({ index: 3, language: 'eng', cueCount: 2_100 })
+    expect(
+      identitiesOf([
+        { stream: plain, text: mixture(0, 200) },
+        { stream: sdh, text: mixture(28, 200) }
+      ])
+    ).toEqual(['full', 'sdh'])
+  })
+
+  it('leaves a track with no text on whatever its count said', () => {
+    // An image track and a Matroska track with no frame count both land here,
+    // and both have to come out exactly as they did before this release.
+    const pgs = track({ index: 2, codec: 'hdmv_pgs_subtitle', isImageBased: true, cueCount: 2_400 })
+    const unknown = track({ index: 3, cueCount: undefined })
+    const signs = track({ index: 4, cueCount: 90 })
+    expect(identitiesOf([{ stream: pgs }, { stream: unknown }, { stream: signs }])).toEqual([
+      undefined,
+      undefined,
+      'forced'
+    ])
+  })
+
+  it('classifies an empty file, and a lone track, without complaint', () => {
+    expect(classifySubtitleIdentities([])).toEqual([])
+    expect(identitiesOf([{ stream: track({ cueCount: 2_000 }), text: mixture(0, 50) }])).toEqual(['full'])
+  })
+})

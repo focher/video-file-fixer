@@ -1,32 +1,48 @@
 /**
- * What a subtitle track is for, worked out from how many cues it holds.
+ * What a subtitle track is for, worked out from its cues.
  *
  * Three subtitle rules in this app have never done anything, because they ask
  * a file what its subtitle tracks are and this library's files do not say:
- * no track titles, and largely no dispositions. The cheapest evidence that
- * survives that silence is the cue count, which the probe now reads off
- * ffprobe's frame count during an ordinary scan. This module is the half of
- * the classifier that reads counts and nothing else.
+ * no track titles, and largely no dispositions. So the app works it out from
+ * the cues instead, and it does that in two passes which cost wildly
+ * different amounts.
  *
- * It is deliberately a poor classifier, and that is the point. A count can
- * tell a junk track from a real one and a forced track from a full one,
- * because both of those distinctions are about size. It cannot tell a full
- * track from an SDH track — an SDH track of a film is a full track with the
- * sounds added, so both are large — and it cannot tell two tracks apart at
- * all, because two tracks with the same number of cues are not the same
- * track. Those answers need the words, they cost a full read of the film to
- * get, and they arrive from the text pass later. Here the honest answer is
- * no answer: this function returns `undefined` for a track it cannot place,
- * and `undefined` is a state the panel and the rules show rather than guess
- * at. Answering `full` would be the free pass asserting something it has no
- * evidence for, and what a later rule does with that assertion is write it
- * into the file as a track name that travels into Plex.
+ * The count pass is free. The probe reads ffprobe's frame count off every
+ * subtitle stream during an ordinary scan, so a count is in hand before
+ * anything has been opened for this question's sake. It is deliberately a
+ * poor classifier and that is the point. A count can tell a junk track from a
+ * real one and a forced track from a full one, because both of those
+ * distinctions are about size. It cannot tell a full track from an SDH track
+ * — an SDH track of a film is a full track with the sounds added, so both are
+ * large — and it cannot tell two tracks apart at all, because two tracks with
+ * the same number of cues are not the same track. For those two it gives no
+ * answer at all: `undefined` is a state the panel and the rules show rather
+ * than guess at, and answering `full` would be the free pass asserting the
+ * one thing it has no evidence for, which a later rule would write into the
+ * file as a track name that travels into Plex.
+ *
+ * The text pass is what lets it stop refusing, and it is not free: it needs
+ * the words, and the words cost a full read of the film. So its input is
+ * that text already in hand — strings, never a path — which means it can only
+ * be reached where something has read the subtitles out for its own reasons
+ * anyway. The reading, the decoding and the choosing of which tracks to read
+ * belong to the caller; the arithmetic belongs here.
+ *
+ * Nothing in the text pass may throw, and that is a requirement rather than
+ * good manners. It is built to be called from inside a repair, on text that
+ * came out of a film that may be truncated, malformed, or not subtitles at
+ * all. An empty
+ * file, a parse that comes back `unknown`, a track that decoded to garbage:
+ * every one of those leaves the track undecided and raises nothing, because a
+ * caller halfway through rewriting somebody's film must never have to wrap a
+ * classification in a `try`.
  *
  * Nothing here performs work or reads a file, and nothing here may start to:
  * it is imported by the probe's consumers, the rules and the panel, and a
  * classification is a question with one answer given the same inputs.
  */
 
+import { parseCues, type Cue, type ParsedCues } from '../subtitles/cues.js'
 import type { SubtitleKindConfidence, SubtitleStream, SubtitleTrackKind } from '../types.js'
 
 /*
@@ -65,9 +81,12 @@ export interface SubtitleIdentityVerdict {
  *   prefixed with a speaker label; the full tracks of the same two files came
  *   out at 0%. 3% sits well under the lower of the two observed SDH tracks and
  *   well clear of the noise in a full track, which is the shape a threshold
- *   between two separated populations should have. It is unused by the
- *   count-only pass below and belongs here anyway, because the text pass that
- *   does use it is the other half of this same decision.
+ *   between two separated populations should have. It is a share of the
+ *   track's own cues rather than a count of marked-up ones, because a
+ *   two-hour film's SDH track carries several times the sound descriptions of
+ *   a short's and both sit far above 3% of themselves; a count would have to
+ *   be set low enough for the short and would then catch a long full track
+ *   that happens to label a dozen off-screen speakers.
  * - `JUNK_AT_MOST` and `FORCED_FLOOR` and `FORCED_SHARE` are the design's
  *   figures, chosen to match what forced and junk tracks look like rather than
  *   derived from a measured distribution. A forced track carries the foreign
@@ -186,4 +205,292 @@ export function classifyByCueCount(
   // words. See the note at the top of the file: `full` is not an answer a
   // count is entitled to give, because an SDH track is the same size.
   return undefined
+}
+
+/* ------------------------------------------------------------------ *
+ * The text pass
+ * ------------------------------------------------------------------ */
+
+/**
+ * One subtitle track together with whatever text was read out of it.
+ *
+ * `text` is the subtitle file as extracted, undecoded by anything here and
+ * unparsed — the caller hands over what it has and this module decides what
+ * that is worth. It is optional because a file's tracks do not all have text:
+ * an image track has none and never will, and ffmpeg routinely refuses to
+ * decode one track of a file whose others come out cleanly. A track with no
+ * text is not an error and is not skipped; it is classified on its count like
+ * any other, which is the whole reason the two passes share a function.
+ */
+export interface SubtitleTrackCues {
+  stream: SubtitleStream
+  text?: string
+}
+
+/**
+ * Styling that SRT renders, which the cue parser keeps on purpose and these
+ * measurements have to see past.
+ *
+ * `cleanCueText` strips everything plain SRT cannot carry but deliberately
+ * leaves `<i>`, `<b>`, `<u>` and `<font>` in the cue, because Plex renders
+ * them and throwing them away would flatten emphasis the author meant. That
+ * is right for the cue and wrong for a test that asks what a cue starts with:
+ * `<i>[DOOR CREAKS]</i>` is a sound description with italics round it, and a
+ * speaker-label test reading the stored text would see a cue beginning with
+ * `<`. So both tests below run on a copy with the tags taken out. The cue
+ * itself is never touched — nothing in this module writes anything, and the
+ * text that goes back into the file is the caller's, not ours.
+ */
+const STYLE_TAGS = /<[^>]*>/g
+
+/**
+ * A sound description or a parenthesised aside: `[DOOR CREAKS]`, `(SIGHS)`,
+ * `[speaking Russian]`.
+ *
+ * Anywhere in the cue rather than only at its head, because SDH writes them
+ * mid-line as often as alone — `I'll be right there. [DOOR SLAMS]` is one
+ * cue. The span has to hold something, so a stray `[]` or a pair of brackets
+ * round nothing does not count, and the opposite bracket has to arrive before
+ * the end of the cue.
+ */
+const BRACKETED_SPAN = /\[[^\]]+\]|\([^)]+\)/
+
+/**
+ * A speaker label at the head of a line: `MAN:`, `NARRATOR:`, `- WOMAN #2:`.
+ *
+ * Three things keep this off ordinary dialogue. It is anchored to the start
+ * of a line, so a cue that merely contains a colon somewhere — which is most
+ * of what a colon is for — is not a label. It requires the label to open with
+ * an upper-case letter and to be made of upper-case letters, digits and a
+ * little punctuation throughout, which is the convention every SDH track in
+ * this library follows and which ordinary sentence-cased dialogue breaks at
+ * its second character. And it is short, because `BUT THERE IS ONE THING I
+ * WILL SAY:` in an all-capitals track is a sentence and not a speaker.
+ *
+ * A leading dash is allowed first: a two-speaker cue writes the second
+ * speaker as `- WOMAN:` and the dash is punctuation about the turn-taking,
+ * not part of the name.
+ *
+ * It finds nothing in a script with no letter case — Japanese, Chinese,
+ * Arabic, Hebrew. That is a real gap and it is left open deliberately: there
+ * is no case convention to key on, inventing one from a couple of guesses
+ * would cost those tracks a wrong title rather than buy them a right one, and
+ * the bracket test above still works on them because the brackets survive
+ * translation.
+ */
+const SPEAKER_LABEL = /^[-\u2013\u2014]?\s*\p{Lu}[\p{Lu}\p{N} .'\u2019#&_-]{0,23}:/u
+
+/**
+ * Whether one cue is the kind of cue an SDH track has and a full track does
+ * not.
+ *
+ * The two tests are deliberately generous about what counts, and the
+ * threshold rather than the test is what keeps a full track from being called
+ * SDH. A full track with one bracketed `[in Russian]` aside and two thousand
+ * other cues is at 0.05% and nowhere near 3%; a full track where a twentieth
+ * of the cues are bracketed is doing something an SDH track does. Tightening
+ * the test instead would mean guessing which SDH conventions this library
+ * uses, and the measurement is cheap enough to let the distribution answer.
+ */
+function isMarkedUpCue(text: string): boolean {
+  const plain = text.replace(STYLE_TAGS, '')
+  if (BRACKETED_SPAN.test(plain)) return true
+  return plain.split('\n').some((line) => SPEAKER_LABEL.test(line.trim()))
+}
+
+/**
+ * Parse a track's text, or decide there is nothing here to classify.
+ *
+ * This is the one place the "nothing may throw" promise is kept, and it is a
+ * `try` round a parser that is not supposed to need one. `parseCues` tolerates
+ * bad blocks by design and reports them rather than raising, so on everything
+ * known to us this catch never fires — but what reaches it is bytes out of a
+ * film, decoded by guesswork when they were not UTF-8, and the cost of being
+ * wrong about that would be an exception thrown up through a repair that is
+ * midway through rewriting somebody's file. The guard is cheap and the thing
+ * it guards is not.
+ *
+ * A format of `unknown` means the sniffer found no timecode and no script
+ * header, so the text is not a subtitle at all and there is nothing to
+ * measure. No cues means the same in the other direction: an empty file, or
+ * one where every block was skipped. Both are undecided rather than empty
+ * answers, because this track still exists and somebody may want it.
+ */
+function readTrackCues(text: string | undefined): ParsedCues | undefined {
+  if (typeof text !== 'string' || text.trim() === '') return undefined
+  let parsed: ParsedCues
+  try {
+    parsed = parseCues(text)
+  } catch {
+    return undefined
+  }
+  if (parsed.format === 'unknown' || parsed.cues.length === 0) return undefined
+  return parsed
+}
+
+/**
+ * Separate an SDH track from a full one by reading its cues.
+ *
+ * This is the answer the count pass refuses to give, and giving it is what
+ * the whole cost of reading the film buys. It is `read` rather than `counted`
+ * because the words were actually read; a caller that can tell the two apart
+ * is a caller that can decide how much to trust the answer, which is the
+ * reason the pair exists.
+ *
+ * Note what this cannot return: `junk`, `forced` or `duplicate`. The first
+ * two are size questions and the count pass already answers them better than
+ * a share of cues could, and the third needs another track to compare
+ * against, which a single string does not have. Taking just the text keeps
+ * this function the honest shape of what it knows.
+ */
+export function classifyByCueText(text: string): SubtitleIdentityVerdict | undefined {
+  const parsed = readTrackCues(text)
+  if (parsed == null) return undefined
+  return sdhOrFull(parsed.cues)
+}
+
+/**
+ * The bracketed-share test itself, as one expression both entry points call
+ * rather than each computing their own share of the same cues.
+ *
+ * It answers for every track that reaches it, which is the point of having
+ * read the words: once the cues are in hand there is no third state left to
+ * fall into, and a track that is not SDH is a full track. The caller is
+ * responsible for not reaching here with cues that mean something else — an
+ * empty parse, or a track the count pass already called junk.
+ */
+function sdhOrFull(cues: readonly Cue[]): SubtitleIdentityVerdict {
+  const markedUp = cues.filter((cue) => isMarkedUpCue(cue.text)).length
+  return markedUp / cues.length > SUBTITLE_KIND_THRESHOLDS.SDH_BRACKET_SHARE
+    ? { identity: 'sdh', identityConfidence: 'read' }
+    : { identity: 'full', identityConfidence: 'read' }
+}
+
+/**
+ * What one track's cues come to as a single comparable string.
+ *
+ * `duplicate` is the only classification in this release that causes a track
+ * to be removed from somebody's film, so everything about this comparison
+ * leans the same way: when it is unsure, it does not match, and the track
+ * survives. A missed duplicate costs a viewer one redundant line in a menu. A
+ * false one costs them a subtitle track, in a file this app has already told
+ * them is fixed.
+ *
+ * So the signature carries more than the words:
+ *
+ * - **Both timecodes of every cue.** The design called this a hash over the
+ *   cue text, and timings are the one addition worth arguing for. Two tracks
+ *   with the same words and different timings are not a copy and its
+ *   original; they are a subtitle and a re-synced version of it, and which of
+ *   the two fits this cut of the film is a question we have not asked. We
+ *   would drop the later one, which is as likely as not the one somebody
+ *   fixed. Including the timings costs nothing in the case this is for, since
+ *   a track and its duplicate were muxed from the same file and agree to the
+ *   millisecond.
+ * - **The number of blocks the parser had to skip.** It is free
+ *   conservatism: two copies of one file skip the same blocks, while a clean
+ *   track and a damaged one whose junk happened to drop out leaving the same
+ *   cues are not the same track and should not be treated as one.
+ * - **The cue count**, up front, so two tracks where one is a prefix of the
+ *   other cannot collide on a join.
+ *
+ * And one thing is normalised away. Runs of whitespace, including the line
+ * breaks inside a cue, collapse to a single space, because where a tool chose
+ * to wrap a line is not a difference in what the viewer reads. Nothing else
+ * is: case stays, punctuation stays, and the styling tags the parser kept
+ * stay, because every one of those surviving makes a match harder to get and
+ * a match is the only outcome that loses a track.
+ *
+ * The result is compared as a string rather than digested. The tracks in one
+ * file number a handful, the strings are tens of kilobytes, and a digest
+ * would add a collision to worry about and a layer to debug through in
+ * exchange for memory nobody is short of.
+ */
+function cueSignature(parsed: ParsedCues): string {
+  const cues = parsed.cues.map((cue) => `${cue.startMs}>${cue.endMs}|${collapseWhitespace(cue.text)}`)
+  return [`${parsed.cues.length}/${parsed.skipped}`, ...cues].join('\n')
+}
+
+/** Line breaks and runs of spaces, which say where a tool wrapped and nothing else. */
+function collapseWhitespace(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The language two tracks have to share before either can be the other's
+ * duplicate.
+ *
+ * Same-language is part of the test because of what a language tag means to
+ * the person watching: Plex offers the tracks of a file as a list of
+ * languages, and two differently-tagged tracks are two choices somebody can
+ * make. Dropping one of them changes what they are offered, in a language
+ * nobody here has verified — the whole premise of this release is that these
+ * files are badly described, so a pair of tracks tagged `eng` and `spa` whose
+ * cues come out identical is far more likely to be a tagging mistake we have
+ * not diagnosed than a redundant track we may discard. Keeping both leaves
+ * that mistake where it is, visible, for a language rule to fix. Dropping one
+ * resolves it in the dark and in the direction nobody asked for.
+ *
+ * A missing tag reads as `und`, and two `und` tracks can be duplicates of
+ * each other. That is a choice the design did not make, and it goes this way
+ * because an untagged pair whose cues match to the millisecond is the clearest
+ * duplicate there is: there is no second language on offer to take away.
+ */
+function languageKey(stream: SubtitleStream): string {
+  const tag = (stream.language ?? '').trim().toLowerCase()
+  return tag === '' ? 'und' : tag
+}
+
+/**
+ * Classify every subtitle track of one file, counts and text together.
+ *
+ * This is the whole ladder in one place, and it is one function rather than
+ * two halves for a caller to interleave because the order is the design's and
+ * a caller staging it in its own control flow would be free to get it wrong
+ * quietly. The order, which matters because a track can satisfy more than one
+ * test:
+ *
+ * 1. `junk`, from the count. Five cues is five cues, and nothing the words
+ *    say makes a five-cue track worth keeping.
+ * 2. `duplicate`, from the text, against an earlier track of the same
+ *    language. It sits above `forced` on purpose: a duplicate of a forced
+ *    track is still a duplicate, and dropping it is the useful answer.
+ * 3. `forced`, from the count.
+ * 4. `sdh` or `full`, from the text.
+ *
+ * "Earlier" is the order of the array, which is the order the tracks sit in
+ * the file. A caller that reorders them would change which of a pair is
+ * dropped, so they arrive in file order and the first copy is the keeper.
+ *
+ * A junk track's cues are never entered into the comparison, so a later track
+ * cannot be a duplicate of something that is about to be thrown away; the
+ * same goes for a track whose text would not parse. Both are the
+ * conservative direction, and both mean a track that survives this is only
+ * ever measured against another track that also survived it.
+ *
+ * Tracks with no text fall through to the count pass's answer exactly as they
+ * did before this release, which is the state an image track and a Matroska
+ * track with no frame count stay in.
+ */
+export function classifySubtitleIdentities(
+  tracks: readonly SubtitleTrackCues[]
+): (SubtitleIdentityVerdict | undefined)[] {
+  const streams = tracks.map((track) => track.stream)
+  const seen = new Set<string>()
+
+  return tracks.map((track) => {
+    const counted = classifyByCueCount(track.stream, streams)
+    if (counted?.identity === 'junk') return counted
+
+    const parsed = readTrackCues(track.text)
+    if (parsed == null) return counted
+
+    const signature = `${languageKey(track.stream)}\u0000${cueSignature(parsed)}`
+    if (seen.has(signature)) return { identity: 'duplicate', identityConfidence: 'read' }
+    seen.add(signature)
+
+    if (counted?.identity === 'forced') return counted
+
+    return sdhOrFull(parsed.cues)
+  })
 }
