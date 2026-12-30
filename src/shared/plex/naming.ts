@@ -247,7 +247,7 @@ export function nameFor(
 export function adviseProblem(problem: NamingProblem): string {
   return problem.kind === 'empty'
     ? 'Open Identify and fill in what is missing.'
-    : 'Set a naming pattern under Settings \u2192 Output \u2014 it names arrivals as well as repairs.'
+    : 'Set a naming pattern under Settings \u2192 Rules \u2014 it names arrivals as well as repairs.'
 }
 
 export function explainProblem(problem: NamingProblem): string {

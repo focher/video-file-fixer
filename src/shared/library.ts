@@ -146,5 +146,5 @@ export function unsupportedPickMessage(refused: string[], extensions: string[]):
     theirs.length > 0
       ? ` Add ${listOut(theirs)} to that list if you want ${theirs.length === 1 ? 'it' : 'them'} looked at.`
       : ''
-  return `${head}\n\nSettings, under FFmpeg, lists the extensions that are scanned: ${listOut(scanned)}.${settings}`
+  return `${head}\n\nSettings, under Advanced, lists the extensions that are scanned: ${listOut(scanned)}.${settings}`
 }

@@ -278,10 +278,12 @@ describe('saying where artwork comes from', () => {
     expect(comment).not.toMatch(/themoviedb/i)
   })
 
-  // The key field it counts moved to Connections in 0.8.14, which is not built yet. Skipped, not
-  // deleted: re-point it at that section when it lands.
-  it.skip('still names TMDB where the API key is the subject', () => {
-    expect(settings.match(/themoviedb\.org/g)!.length).toBe(3)
+  it('still names TMDB where the API key is the subject', () => {
+    // The key field is in Connections now, so that is what is counted: the
+    // introduction, the field's own label and the pointer to where the key is issued.
+    const from = settings.indexOf('export function ConnectionsSection')
+    const connections = settings.slice(from, settings.indexOf('<RemoteHost {...props} />', from))
+    expect(connections.match(/themoviedb\.org/g)!.length).toBe(3)
   })
 
   /*

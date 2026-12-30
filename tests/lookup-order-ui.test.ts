@@ -91,6 +91,11 @@ const naming = metadataSection.slice(
 )
 const artwork = metadataSection.slice(metadataSection.indexOf('label="Where artwork comes from"'))
 
+// The keys, the PIN and the services that need an address: Connections, which
+// ends where the remote host block is drawn into it.
+const connectionsStart = panel.indexOf('function ConnectionsSection')
+const connectionsSection = panel.slice(connectionsStart, panel.indexOf('<RemoteHost {...props} />', connectionsStart))
+
 describe('the Settings screen', () => {
   it('renders the naming list, then the artwork list, in the Actions section', () => {
     expect(metadataSection.split('<SourceOrderList').length - 1).toBe(2)
@@ -112,8 +117,12 @@ describe('the Settings screen', () => {
     expect(panel.split('is switched on under Actions').length - 1).toBe(2)
   })
 
-  it('still offers Bazarr its own switch', () => {
-    expect(panel).toContain('Look for subtitles here instead')
+  it('still offers Bazarr a switch, in Actions, and only there', () => {
+    // One writer for `subtitleProvider`: the switch carries the guard and the
+    // remedy text, and a second copy in Connections would disagree with it.
+    expect(metadataSection).toContain('Look for subtitles in Bazarr instead')
+    expect(connectionsSection).not.toContain('subtitleProvider: on')
+    expect(connectionsSection).not.toContain('type="checkbox"')
   })
 })
 
@@ -123,27 +132,25 @@ describe('the Settings screen', () => {
  * ticked, would never be set up, and nothing said why.
  */
 describe('the TheTVDB fields', () => {
-  const key = metadataSection.slice(
-    metadataSection.indexOf('label="TheTVDB API key"'),
-    metadataSection.indexOf('label="TheTVDB subscriber PIN"')
+  const key = connectionsSection.slice(
+    connectionsSection.indexOf('label="TheTVDB API key"'),
+    connectionsSection.indexOf('label="TheTVDB subscriber PIN"')
   )
-  const pin = metadataSection.slice(
-    metadataSection.indexOf('label="TheTVDB subscriber PIN"'),
-    metadataSection.indexOf('label="Who names a file"')
+  const pin = connectionsSection.slice(
+    connectionsSection.indexOf('label="TheTVDB subscriber PIN"'),
+    connectionsSection.indexOf('<h4>Finding subtitles</h4>')
   )
 
-  // The credential fields moved to Connections in 0.8.14 and that section is not built yet.
-  // Skipped, not deleted: re-point at the Connections section when it lands.
-  it.skip('gives the key and the PIN a field each, written like the key field above them', () => {
-    expect(metadataSection).toContain('label="TheTVDB API key"')
-    expect(metadataSection).toContain('label="TheTVDB subscriber PIN"')
+  it('gives the key and the PIN a field each, written like the key field above them', () => {
+    expect(connectionsSection).toContain('label="TheTVDB API key"')
+    expect(connectionsSection).toContain('label="TheTVDB subscriber PIN"')
     // "Like the key field above them" is the claim, so the field above them
     // is what the two are compared against rather than a list written out
     // here: a house pattern asserted as three literals is a house pattern
     // that drifts the day somebody changes the original.
-    const house = metadataSection.slice(
-      metadataSection.indexOf('label="themoviedb.org"'),
-      metadataSection.indexOf('label="TheTVDB API key"')
+    const house = connectionsSection.slice(
+      connectionsSection.indexOf('label="themoviedb.org"'),
+      connectionsSection.indexOf('label="TheTVDB API key"')
     )
     const attributes = ['type="password"', 'autoComplete="off"', 'spellCheck={false}']
     for (const attribute of attributes) expect(house, 'the field being copied').toContain(attribute)
@@ -156,9 +163,7 @@ describe('the TheTVDB fields', () => {
     expect(pin).toContain('onChange={(event) => set({ tvdbPin: event.target.value })}')
   })
 
-  // The credential fields moved to Connections in 0.8.14 and that section is not built yet.
-  // Skipped, not deleted: re-point at the Connections section when it lands.
-  it.skip('says the PIN belongs to a user-supported key and is left empty otherwise', () => {
+  it('says the PIN belongs to a user-supported key and is left empty otherwise', () => {
     // An empty PIN is not a blank one — TheTVDB ask that the field be left
     // out of the sign-in entirely — so somebody who types a placeholder into
     // it has broken their own sign-in, and the hint is what stops them.
@@ -196,9 +201,7 @@ describe('the TheTVDB fields', () => {
    * holds its own field name makes the credential name the field, and the
    * panel either mentions that field or it does not.
    */
-  // The credential fields moved to Connections in 0.8.14 and that section is not built yet.
-  // Skipped, not deleted: re-point at the Connections section when it lands.
-  it.skip('gives every provider that needs a key somewhere on this screen to type it', () => {
+  it('gives every provider that needs a key somewhere on this screen to type it', () => {
     const probe = {
       ...DEFAULT_SETTINGS,
       tmdbCredential: 'tmdbCredential',
@@ -213,10 +216,10 @@ describe('the TheTVDB fields', () => {
       // empty — which is the other half of the bug, and fails here too.
       const field = credentialFor(provider, probe).apiKey
       expect(field, `${provider.name} is handed no key by credentialFor`).toBeDefined()
-      expect(metadataSection, `${provider.name} has no field under Metadata`).toContain(
+      expect(connectionsSection, `${provider.name} has no field under Connections`).toContain(
         `value={settings.${field}}`
       )
-      expect(metadataSection, `${provider.name}'s field writes nothing back`).toContain(
+      expect(connectionsSection, `${provider.name}'s field writes nothing back`).toContain(
         `set({ ${field}: event.target.value })`
       )
     }

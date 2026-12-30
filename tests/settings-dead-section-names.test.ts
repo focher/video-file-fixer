@@ -56,4 +56,22 @@ describe('prose that points at a Settings section', () => {
     }
     expect(found).toEqual([])
   })
+
+  it('does not name Services, Output, Remote host or FFmpeg, which became Connections, Places and Advanced', () => {
+    // `Output` and `Services` are ordinary words, so only the shapes that point
+    // at a place count: a preposition or an arrow in front, or a section named
+    // as one. "Output folder" is a field, not a section, and is not flagged.
+    const pointer =
+      /\b(?:under|in|see|at|from|on|into|to) (?:Settings (?:→|\\u2192) )?(?:the )?(?:Services|Output|Remote host|FFmpeg)\b(?! (?:folder|file|path|and|or)\b)|Settings (?:→|\\u2192) (?:Services|Output|Remote host|FFmpeg)|\b(?:Services|Output|Remote host|FFmpeg) (?:section|settings)\b/
+    const found: string[] = []
+    for (const path of files(SRC)) {
+      readFileSync(path, 'utf8')
+        .split('\n')
+        .forEach((line, index) => {
+          if (/^\s*(\/\/|\/?\*)/.test(line)) return
+          if (pointer.test(line)) found.push(`${path.slice(SRC.length + 1)}:${index + 1}: ${line.trim().slice(0, 100)}`)
+        })
+    }
+    expect(found).toEqual([])
+  })
 })

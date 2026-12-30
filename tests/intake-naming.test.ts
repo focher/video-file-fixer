@@ -100,14 +100,14 @@ describe('what a held file is told to do about its name', () => {
     expect(adviseProblem({ kind: 'empty', token: 'year' })).toContain('Identify')
   })
 
-  it('sends a missing or broken pattern to Output', () => {
+  it('sends a missing or broken pattern to Rules, where the naming patterns are', () => {
     for (const problem of [
       { kind: 'no-template' },
       { kind: 'no-tokens' },
       { kind: 'unknown', token: 'nonsense' },
       { kind: 'unusable' }
     ] as const) {
-      expect(adviseProblem(problem), problem.kind).toContain('Output')
+      expect(adviseProblem(problem), problem.kind).toContain('Rules')
       expect(adviseProblem(problem), problem.kind).not.toContain('Identify')
     }
   })

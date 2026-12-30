@@ -20,12 +20,12 @@ import type { RepairModule } from '../framework.js'
 export const renameToPattern: RepairModule = {
   id: 'repair.rename-to-pattern',
   title: 'Rename to match the pattern',
-  summary: 'Renames a file to the Output pattern — the name only, nothing copied',
+  summary: 'Renames a file to the naming pattern — the name only, nothing copied',
   whatItDoes:
     'Gives the file the name your pattern asks for. Nothing inside it is read, copied or rewritten: this is ' +
     'the same operation as renaming it in Finder or Explorer, and takes about as long.',
   howItWorks:
-    'The name comes from the pattern under Settings → Output, filled in from what the file says about itself. ' +
+    'The name comes from the pattern under Settings → Rules, filled in from what the file says about itself. ' +
     'When a file needs nothing else, the rename is all that happens and the file is never opened. When it is ' +
     'being repaired anyway, the repaired file is written under the new name and the rename costs nothing ' +
     'extra.',

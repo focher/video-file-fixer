@@ -145,7 +145,7 @@ export function readiness(
     return { kind: 'wait', why: 'Still being written — the name says it is not finished.' }
   }
   if (!isMedia(file.fileName, options.extensions)) {
-    return { kind: 'ignore', why: 'Not one of the media extensions set under FFmpeg.' }
+    return { kind: 'ignore', why: 'Not one of the media extensions set under Advanced.' }
   }
   if (NOT_THE_FILM.test(file.fileName)) {
     return { kind: 'ignore', why: 'Named as a sample, trailer or proof rather than the film itself.' }

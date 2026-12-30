@@ -105,7 +105,7 @@ export function queueRequest(
   const base = baseUrl(credential.url)
   const name = SERVICE_NAME[service]
   if (!base) {
-    return { problem: `No ${name} address.`, hint: 'Set one under Services in Settings.', needsLogin: true }
+    return { problem: `No ${name} address.`, hint: 'Set one under Connections in Settings.', needsLogin: true }
   }
   if (!credential.apiKey) {
     return { problem: `No ${name} API key.`, hint: `Settings → General → Security in ${name}.`, needsLogin: true }
@@ -184,7 +184,7 @@ export function episodeMatch(record: Record<string, unknown>): MetadataMatch | u
 export function readQueue(reply: HttpReply, service: DownloadService): DownloadClaim[] | ProviderProblem {
   const name = SERVICE_NAME[service]
   if (reply.status === 401) {
-    return { problem: `${name} rejected the API key.`, hint: 'Check it under Services in Settings.', needsLogin: true }
+    return { problem: `${name} rejected the API key.`, hint: 'Check it under Connections in Settings.', needsLogin: true }
   }
   if (reply.status >= 400) return { problem: `${name} answered ${reply.status}.` }
 

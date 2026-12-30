@@ -55,7 +55,7 @@ function header(credential: ServiceCredential): Record<string, string> {
 
 function ready(credential: ServiceCredential): { base: string } | { problem: string; hint?: string; needsLogin?: boolean } {
   const base = baseUrl(credential.url)
-  if (!base) return { problem: 'No Sonarr address.', hint: 'Set one under Services in Settings.', needsLogin: true }
+  if (!base) return { problem: 'No Sonarr address.', hint: 'Set one under Connections in Settings.', needsLogin: true }
   if (!credential.apiKey) {
     return { problem: 'No Sonarr API key.', hint: 'Settings → General → Security in Sonarr.', needsLogin: true }
   }
@@ -80,7 +80,7 @@ export const sonarr: MetadataProvider = {
 
   readSearch(reply, query) {
     if (reply.status === 401) {
-      return { problem: 'Sonarr rejected the API key.', hint: 'Check it under Services in Settings.', needsLogin: true }
+      return { problem: 'Sonarr rejected the API key.', hint: 'Check it under Connections in Settings.', needsLogin: true }
     }
     if (reply.status >= 400) return { problem: `Sonarr answered ${reply.status}.` }
 

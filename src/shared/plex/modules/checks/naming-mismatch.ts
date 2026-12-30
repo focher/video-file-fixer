@@ -57,13 +57,13 @@ import { extensionForName } from '../../output.js'
 export const namingMismatch: CheckModule = {
   id: 'check.naming-mismatch',
   title: 'Name does not match the pattern',
-  summary: 'Files whose names do not match the Output naming pattern',
+  summary: 'Files whose names do not match the naming pattern',
   whatItDoes:
     'Reports a file whose name is not the one your naming pattern asks for, so it can be put right. The fix ' +
     'is a rename and nothing else: no part of the file is read, copied or rewritten, and it takes no longer ' +
     'than renaming it in Finder or Explorer would.',
   howItWorks:
-    'The pattern under Settings → Output is filled in from what the file says about itself — its title, its ' +
+    'The pattern under Settings → Rules is filled in from what the file says about itself — its title, its ' +
     'series, its season and episode — and the result is compared with the name the file has. It is raised ' +
     'when there is a pattern to compare against and every field in it has something behind it. When a ' +
     'field has nothing behind it — the file does not say what it is — that is reported instead, and the ' +
@@ -193,7 +193,7 @@ export const namingMismatch: CheckModule = {
           detail:
             (named.problem
               ? `This file would be written as “${wanted}”. ${explainProblem(named.problem)} ` +
-                'The extension is settled separately, under Output, and that is what differs here. '
+                'The extension is settled separately, under Places, and that is what differs here. '
               : `Your pattern would call this file “${wanted}”. `) +
             'Renaming costs nothing — no part of the file is read or written, only its name changes — and ' +
             'it is what Plex matches on, so a file named the way you asked is one Plex identifies without ' +

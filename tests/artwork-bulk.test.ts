@@ -1464,7 +1464,7 @@ describe('giving a whole selection its artwork', () => {
     expect(report.rows.map((row) => row.outcome)).toEqual(['not-in-place', 'not-in-place'])
     expect(report.rows.map((row) => row.problem)).toEqual(Array(2).fill(ARTWORK_REFUSAL_WORDS['not-in-place']))
     // Actionable, and it says precisely what to change.
-    expect(report.rows[0].problem).toContain('Settings \u2192 Output')
+    expect(report.rows[0].problem).toContain('Settings \u2192 Places')
     expect(describeArtworkRun(report)).toBe('2 would have had to be copied')
     expect(report.rows.map((row) => row.artworkPath)).toEqual([undefined, undefined])
     expect(listed(), 'not one folder read').toEqual([])

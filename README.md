@@ -362,8 +362,8 @@ place, lists five sources:
 | --- | --- |
 | **Files next door** | The picture another file in the same folder already carries. For a film, another copy or edition of that film, matched by name. For an episode, another episode of the same series where the series is known, the nearest season first. A folder looking alike is why it is first by default. |
 | **Apple TV** | Apple's catalogue. Needs no key and no account. |
-| **Radarr** | The picture Radarr already holds for the film, fetched from Radarr itself. Films only. Needs its address and key under Services. |
-| **Sonarr** | The picture Sonarr already holds for the series, fetched from Sonarr itself; every episode gets the series' own. Series only. Needs its address and key under Services. |
+| **Radarr** | The picture Radarr already holds for the film, fetched from Radarr itself. Films only. Needs its address and key under Connections. |
+| **Sonarr** | The picture Sonarr already holds for the series, fetched from Sonarr itself; every episode gets the series' own. Series only. Needs its address and key under Connections. |
 | **themoviedb.org** | A poster or backdrop for almost anything. Needs the key from Settings → Connections. |
 
 **The list is the order and the switch.** A ticked source is asked from the
@@ -414,13 +414,13 @@ When it finishes, the banner counts what became of every file, in these words:
 | **already waiting on one** | A picture is already waiting beside it — one you pasted and have not saved, or one staged for a repair that has not run. Left alone, because it is your choice. |
 | **nothing found** | The sources had no picture for it, or could not be asked. The file is untouched. |
 | **cannot carry one** | Not an MP4, judged by what is inside as well as by the name; there is nowhere to put a picture. |
-| **on another machine** | The film is on another machine, with Settings → Remote host switched on. Skipped. |
+| **on another machine** | The film is on another machine, with Settings → Connections → Remote host switched on. Skipped. |
 | **would have had to be copied** | Repairs are set to be written somewhere other than over the original. Skipped. |
 | **could not be looked at** | The one failure. Listed by name with the reason, and the rest of the run carries on. |
 
 The last two before it are refusals and not faults in a file. The banner says
 once, for the whole run, how many files each skipped and why. For the second the
-fix is Settings → Output → *Write repaired files* → *Replace the original*,
+fix is Settings → Places → *Write repaired files* → *Replace the original*,
 and then running it again. Three answers are decided before either refusal —
 *already had one*, *already waiting on one* and *cannot carry one* — so a
 selection that already had its pictures says so and is not reported as refused;
@@ -497,7 +497,7 @@ it came from, or as a new one.
 
 **Finding one.** Settings → Connections takes an OpenSubtitles API key, which is
 yours rather than one shipped with Video File Fixer for the same reason as the TMDB
-one. (If you run Bazarr, switch it on under Services instead and these fields
+one. (If you run Bazarr, switch it on under Actions instead and these fields
 stop being used — see **Your own services** above.) Searching needs only the key; *downloading* spends one of a daily
 allowance that belongs to an account, so that needs a username and password
 too. Both go into `settings.json` in the clear, like every other credential
@@ -848,7 +848,7 @@ npm run dev
 
 Video File Fixer needs `ffmpeg` and `ffprobe`. `npm run fetch:ffmpeg` downloads them
 into `resources/bin/<platform>-<arch>/`; failing that the app falls back to
-whatever is on `PATH` (Homebrew's `ffmpeg` works), and Settings → FFmpeg lets
+whatever is on `PATH` (Homebrew's `ffmpeg` works), and Settings → Advanced lets
 you point at a specific binary. Add `--force` to replace binaries already
 there, or name a platform (`linux-x64`) to fetch one we do not ship.
 

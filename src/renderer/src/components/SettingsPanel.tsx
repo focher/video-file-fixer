@@ -20,6 +20,7 @@ import { ASR_SERVICES, asrService } from '@shared/subtitles/asr.js'
 import { BAZARR_ID, OPENSUBTITLES_ID } from '@shared/subtitles/providers/index.js'
 import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js'
 import { savedOrder } from '@shared/metadata/order.js'
+import { readCredential } from '@shared/tmdb.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER, type ArtworkSourceNeeds } from '@shared/plex/artwork-order.js'
 import WhisperBuild from './WhisperBuild.js'
@@ -223,43 +224,14 @@ export default function SettingsPanel(props: SettingsPanelProps): React.JSX.Elem
         {section === 'rules' ? <RulesSection {...props} /> : null}
         {section === 'actions' ? <ActionsSection {...props} /> : null}
         {section === 'modes' ? <ModesSection {...props} /> : null}
-        {section === 'places' ? <StubSection title="Places" /> : null}
-        {section === 'connections' ? <StubSection title="Connections" /> : null}
+        {section === 'places' ? <PlacesSection {...props} /> : null}
+        {section === 'connections' ? <ConnectionsSection {...props} /> : null}
         {section === 'watch' ? <WatchSection {...props} /> : null}
-        {section === 'advanced' ? <StubSection title="Advanced" /> : null}
+        {section === 'advanced' ? <AdvancedSection {...props} /> : null}
       </div>
     </div>
   )
 }
-
-/** A section whose contents have not been moved in yet: its heading and nothing else. */
-function StubSection({ title }: { title: string }): React.JSX.Element {
-  return (
-    <section>
-      <h3>{title}</h3>
-    </section>
-  )
-}
-
-/**
- * The sections whose controls have not found their new home yet. They are listed
- * here only so the compiler does not call them dead while their stubs stand in
- * for them; each one is deleted from this list as the section that takes its
- * controls is built.
- */
-export const NOT_YET_MOVED = [
-  ServicesSection,
-  // Orphaned by Actions: `WhisperBuild` installs a whisper.cpp build and
-  // `WhisperModels` fetches a model, and both belong on Advanced beside
-  // `whisperPath` and `whisperModelPath`. The Advanced task must render them
-  // and delete them from this list. `subtitles/service.ts` already tells a
-  // user "Settings → Advanced can install a build and fetch a model".
-  WhisperBuild,
-  WhisperModels,
-  OutputSection,
-  RemoteSection,
-  FfmpegSection
-]
 
 /** A rule's name for the line that says another rule reads the same dial. */
 function ruleTitle(id: string): string {
@@ -998,12 +970,17 @@ export function RulesSection(props: SettingsPanelProps): React.JSX.Element {
 }
 
 /**
- * One service of one's own: an address, a key, and whether to ask it.
+ * One service of one's own: an address and a key.
  *
  * The three are the same shape, so they are one component. The address is the
  * part that matters for more than convenience — a service is reachable at all
  * only because a field here names it, and the network layer reads that from
  * the saved settings rather than from whatever asked for the request.
+ *
+ * It does not carry the switch for using the service. Whether Bazarr is asked
+ * for subtitles is `subtitleProvider`, which Actions draws with the guard and
+ * the remedy text that belong to it; a second switch here would be a second
+ * writer of one key, and the two would disagree about when it may be turned on.
  */
 function ServiceFields(props: {
   name: string
@@ -1013,21 +990,19 @@ function ServiceFields(props: {
   example: string
   url: string
   apiKey: string
+  urlSetting: keyof AppSettings
+  apiKeySetting: keyof AppSettings
   onUrl: (value: string) => void
   onApiKey: (value: string) => void
-} & (
-  | { enabled?: undefined; toggleLabel?: undefined; onEnabled?: undefined }
-  /** Where the switch lives here, rather than under Metadata. */
-  | { enabled: boolean; toggleLabel: string; onEnabled: (value: boolean) => void }
-)): React.JSX.Element {
+}): React.JSX.Element {
   const configured = props.url.trim() !== '' && props.apiKey.trim() !== ''
-  const onEnabled = props.onEnabled
 
   return (
     <>
       <Field label={props.name} hint={props.hint}>
         <input
           type="url"
+          data-setting={props.urlSetting}
           value={props.url}
           placeholder={props.example}
           autoComplete="off"
@@ -1036,24 +1011,13 @@ function ServiceFields(props: {
         />
         <input
           type="password"
+          data-setting={props.apiKeySetting}
           value={props.apiKey}
           placeholder="API key"
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => props.onApiKey(event.target.value)}
         />
-        {onEnabled ? (
-          <label className={`toggle${props.enabled ? ' on' : ''}`}>
-            <input
-              type="checkbox"
-              checked={props.enabled}
-              disabled={!configured}
-              onChange={(event) => onEnabled(event.target.checked)}
-            />
-            <span className="switch" aria-hidden="true" />
-            {props.toggleLabel}
-          </label>
-        ) : null}
       </Field>
       <p className="section-hint">
         {configured
@@ -1064,13 +1028,28 @@ function ServiceFields(props: {
   )
 }
 
-function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
+/**
+ * How to reach everything that is not this machine, and the keys for it.
+ *
+ * The services Video File Fixer asks, the accounts it signs in to, and the
+ * remote host. Whether a service is asked, and in what order, is chosen under
+ * Actions; this is only the address and the key that make it askable.
+ */
+export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
+  const credential = readCredential(settings.tmdbCredential)
+  // Through `savedOrder`, as every other reader of this setting is: a
+  // hand-edited `"namingOrder": 7` must not take the whole window down, and
+  // the attribution below is decided by what this says.
+  const namesFiles = savedOrder(settings.namingOrder)
+  const engine = llmEngine(settings.translationEngine)
+  const local = settings.transcriptionEngine === 'whisper-local'
+  const speech = asrService(settings.transcriptionEngine)
 
   return (
     <section>
-      <h3>Services</h3>
+      <h3>Connections</h3>
       <p className="section-hint">
         If you run Radarr or Sonarr, they already know what every file in your library is — they put it there.
         That is a better answer than the one Video File Fixer gets by reading a title out of a file name, and it is
@@ -1079,6 +1058,7 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         titles come from themoviedb.org and subtitles from OpenSubtitles, as before.
       </p>
 
+      <h4>Your library</h4>
       <ServiceFields
         name="Radarr"
         example="http://nas:7878"
@@ -1086,6 +1066,8 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         where="Radarr identifies a film by where the file is, so it is right even when the file name is not. Whether to ask it, and before or after what, is switched on under Actions."
         url={settings.radarrUrl}
         apiKey={settings.radarrApiKey}
+        urlSetting="radarrUrl"
+        apiKeySetting="radarrApiKey"
         onUrl={(radarrUrl) => set({ radarrUrl })}
         onApiKey={(radarrApiKey) => set({ radarrApiKey })}
       />
@@ -1097,6 +1079,8 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         where="Sonarr knows which episode a file is because it imported it — which beats the numbers in the name whenever a release is numbered differently from the series itself. Whether to ask it, and before or after what, is switched on under Actions."
         url={settings.sonarrUrl}
         apiKey={settings.sonarrApiKey}
+        urlSetting="sonarrUrl"
+        apiKeySetting="sonarrApiKey"
         onUrl={(sonarrUrl) => set({ sonarrUrl })}
         onApiKey={(sonarrApiKey) => set({ sonarrApiKey })}
       />
@@ -1105,14 +1089,13 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         name="Bazarr"
         example="http://nas:6767"
         hint="Subtitles. The address you open it at, and the key from Settings → General inside Bazarr."
-        where="Asking Bazarr is asking every provider you have set up in it, under your own languages and scoring, instead of asking OpenSubtitles directly. It saves the subtitle into the film’s own folder and answers with nothing, so Video File Fixer waits for the file to appear and reads what actually arrived — up to a minute, and it says so if nothing does."
-        toggleLabel="Look for subtitles here instead"
+        where="Asking Bazarr is asking every provider you have set up in it, under your own languages and scoring, instead of asking OpenSubtitles directly. It saves the subtitle into the film’s own folder and answers with nothing, so Video File Fixer waits for the file to appear and reads what actually arrived — up to a minute, and it says so if nothing does. Whether to ask it is chosen under Actions, in Find subtitles."
         url={settings.bazarrUrl}
         apiKey={settings.bazarrApiKey}
-        enabled={settings.subtitleProvider === BAZARR_ID}
+        urlSetting="bazarrUrl"
+        apiKeySetting="bazarrApiKey"
         onUrl={(bazarrUrl) => set({ bazarrUrl })}
         onApiKey={(bazarrApiKey) => set({ bazarrApiKey })}
-        onEnabled={(on) => set({ subtitleProvider: on ? BAZARR_ID : OPENSUBTITLES_ID })}
       />
 
       <p className="section-hint">
@@ -1120,6 +1103,195 @@ function ServicesSection(props: SettingsPanelProps): React.JSX.Element {
         it. They are read from your saved settings when a request is made, never passed in alongside one — so
         naming Radarr on one port does not let anything reach a different service on another.
       </p>
+
+      <h4>Looking titles and artwork up</h4>
+      <Field
+        label="themoviedb.org"
+        setting="tmdbCredential"
+        hint="Your own, not one shipped with Video File Fixer. TMDB gives these away for the asking and asks that they not be passed around — which rules out putting one inside a program anybody can open."
+      >
+        <input
+          type="password"
+          value={settings.tmdbCredential}
+          placeholder="API Key, or API Read Access Token"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ tmdbCredential: event.target.value })}
+        />
+      </Field>
+
+      <p className="section-hint">
+        {credential === undefined
+          ? 'Either of the two will do, and Video File Fixer works out which you pasted. Without one, everything on the metadata screen still works — you just fill it in yourself.'
+          : credential.kind === 'token'
+            ? 'That is a read access token, and it is sent as a header rather than in the address. Searching sends the title you typed and nothing else about the file.'
+            : 'That is an API key, and it is sent in the address. Searching sends the title you typed and nothing else about the file.'}
+      </p>
+      <p className="section-hint">
+        Both are free, on <code>themoviedb.org</code> → your account → Settings → API, where they are listed as
+        <strong> API Key</strong> and <strong>API Read Access Token</strong>. Either works; you do not need both.
+        Video File Fixer is not endorsed by or affiliated with TMDB.
+      </p>
+
+      <Field
+        label="TheTVDB API key"
+        setting="tvdbApiKey"
+        hint="Television, in depth: the episode’s own title, air date and summary, which is what a number read out of a file name usually gets wrong. Yours rather than one shipped inside this program, for the same reason as the key above — TheTVDB licenses by the revenue of whoever uses the key."
+      >
+        <input
+          type="password"
+          value={settings.tvdbApiKey}
+          placeholder="API Key"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ tvdbApiKey: event.target.value })}
+        />
+      </Field>
+
+      <Field
+        label="TheTVDB subscriber PIN"
+        setting="tvdbPin"
+        hint="Only for a user-supported key, which is the kind that comes with a TheTVDB subscription. Leave it empty otherwise: an empty PIN is not the same as a blank one, and TheTVDB’s own instruction is to leave the field out of the sign-in entirely when there is none."
+      >
+        <input
+          type="password"
+          value={settings.tvdbPin}
+          placeholder="Leave empty unless your key is user-supported"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ tvdbPin: event.target.value })}
+        />
+      </Field>
+
+      <p className="section-hint">
+        A key is free to register at <code>thetvdb.com</code> → your account → API, under the revenue the project
+        using it earns. Video File Fixer is not endorsed by or affiliated with TheTVDB.
+      </p>
+
+      {/*
+        * The attribution, which is a licence term and not decoration.
+        *
+        * Written in `TvdbCredit`, shown wherever a TheTVDB answer is, and here
+        * too because this is the screen somebody pastes the key on, so the
+        * credit belongs beside the field. Under the same condition as in
+        * Actions: only while TheTVDB is among the services that name files.
+        */}
+      {namesFiles.includes(TVDB_ID) ? <TvdbCredit className="section-hint" /> : null}
+
+      <h4>Finding subtitles</h4>
+      {settings.subtitleProvider === BAZARR_ID ? (
+        <p className="section-hint">
+          Subtitles are being looked for through <strong>Bazarr</strong>, set up above. These OpenSubtitles fields
+          are kept and are not being used; turning Bazarr off under Actions brings them back into play.
+        </p>
+      ) : null}
+      <Field
+        label="OpenSubtitles API key"
+        setting="openSubtitlesKey"
+        hint="Your own, like the TMDB one and for the same reason: they give these away for the asking and ask that they not be passed around, which rules out shipping one inside a program anybody can open."
+      >
+        <input
+          type="password"
+          value={settings.openSubtitlesKey}
+          placeholder="Api-Key from your consumer settings"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ openSubtitlesKey: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Username"
+        setting="openSubtitlesUsername"
+        hint="Searching needs only the key. Downloading spends one of a daily allowance that belongs to an account, so it needs the account."
+      >
+        <input
+          type="text"
+          value={settings.openSubtitlesUsername}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ openSubtitlesUsername: event.target.value })}
+        />
+      </Field>
+      <Field label="Password" setting="openSubtitlesPassword">
+        <input
+          type="password"
+          value={settings.openSubtitlesPassword}
+          autoComplete="off"
+          onChange={(event) => set({ openSubtitlesPassword: event.target.value })}
+        />
+      </Field>
+      <p className="section-hint">
+        Worth knowing before you type it: this goes into <code>settings.json</code> in the clear, like every other
+        credential here, because Video File Fixer has no keychain integration. It is an account for downloading subtitles,
+        which is about the lowest-value password there is — and it is still a password. Leave it empty and
+        everything else here still works; only downloading needs it.
+      </p>
+
+      <h4>Writing subtitles from the audio</h4>
+      <p className="section-hint">
+        {local
+          ? 'Whisper on this machine needs no key and nothing to pay for; its files are set under Advanced. The fields below are for a hosted service, chosen under Actions.'
+          : speech?.summary}
+      </p>
+      <Field label="API token" setting="subtitleTranscriptionCredential">
+        <input
+          type="password"
+          value={settings.subtitleTranscriptionCredential}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ subtitleTranscriptionCredential: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Endpoint"
+        setting="subtitleTranscriptionEndpoint"
+        hint={`Blank uses ${speech?.defaultEndpoint ?? 'the service’s own address'}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
+      >
+        <input
+          type="text"
+          value={settings.subtitleTranscriptionEndpoint}
+          placeholder={speech?.defaultEndpoint}
+          spellCheck={false}
+          onChange={(event) => set({ subtitleTranscriptionEndpoint: event.target.value })}
+        />
+      </Field>
+      {speech ? (
+        <p className="section-hint">
+          A hosted endpoint has to be sent the audio, so this needs the film on this machine. With a remote host
+          switched on, use a local Whisper instead.
+        </p>
+      ) : null}
+
+      <h4>Translating subtitles</h4>
+      <p className="section-hint">{engine?.summary}</p>
+      <Field
+        label="API token"
+        setting="subtitleTranslationCredential"
+        hint={engine?.needsKey ? undefined : 'The engine chosen under Actions needs none.'}
+      >
+        <input
+          type="password"
+          value={settings.subtitleTranslationCredential}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => set({ subtitleTranslationCredential: event.target.value })}
+        />
+      </Field>
+      <Field
+        label="Endpoint"
+        setting="subtitleTranslationEndpoint"
+        hint={`Blank uses ${engine?.defaultEndpoint ?? ''}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
+      >
+        <input
+          type="text"
+          value={settings.subtitleTranslationEndpoint}
+          placeholder={engine?.defaultEndpoint}
+          spellCheck={false}
+          onChange={(event) => set({ subtitleTranslationEndpoint: event.target.value })}
+        />
+      </Field>
+
+      <RemoteHost {...props} />
     </section>
   )
 }
@@ -1644,7 +1816,7 @@ function ModesSection(props: SettingsPanelProps): React.JSX.Element {
         details.
       </p>
 
-      <Field label="Default mode" hint="Used by any file with no setting of its own, and no overridden folder above it.">
+      <Field label="Default mode" setting="defaultMode" hint="Used by any file with no setting of its own, and no overridden folder above it.">
         <select value={settings.defaultMode} onChange={(event) => set({ defaultMode: event.target.value as RepairMode })}>
           <option value="report">Report only — never write</option>
           <option value="safe-remux">Safe remux — lossless fixes, flag the rest</option>
@@ -1881,6 +2053,7 @@ function CopyBackField({
     <>
       <Field
         label="Copy several back at once"
+        setting="copyBackParallel"
         inline
         hint="Leave this off unless the queue says otherwise. It watches what the link carries at each setting and offers the faster one while files are copying."
       >
@@ -1899,6 +2072,7 @@ function CopyBackField({
       {settings.copyBackParallel ? (
         <Field
           label="How many at once"
+          setting="copyBackAtOnce"
           hint={`At most ${ceiling} — how many files are worked on at once; raise Files at once first for more. The temp folder then holds up to ${ceiling + asked} films, because a repair that is copying lets another file start being read.`}
         >
           <input
@@ -1938,6 +2112,7 @@ function ScratchFolderField({
     <>
       <Field
         label="Write through a temp folder"
+        setting="scratchDirectory"
         hint="For a library on a network share. Point this at a fast local disk and the share sees one sequential copy instead of a whole mux."
       >
         <div className="control inline">
@@ -1970,16 +2145,19 @@ function ScratchFolderField({
   )
 }
 
-function OutputSection(props: SettingsPanelProps): React.JSX.Element {
+export function PlacesSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings } = props
   const set = props.onChange
 
   return (
     <section>
-      <h3>Output</h3>
-      <p className="section-hint">Where repaired files go, and whether the originals are kept.</p>
+      <h3>Places</h3>
+      <p className="section-hint">
+        What a repaired file is called, where it and the original go, and the temporary copy a slow share is
+        written through.
+      </p>
 
-      <Field label="Write repaired files">
+      <Field label="Write repaired files" setting="outputPlacement">
         <select
           value={settings.outputPlacement}
           onChange={(event) => set({ outputPlacement: event.target.value as AppSettings['outputPlacement'] })}
@@ -1991,7 +2169,7 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       {settings.outputPlacement === 'sibling' ? (
-        <Field label="Filename suffix">
+        <Field label="Filename suffix" setting="outputSuffix">
           <input
             type="text"
             value={settings.outputSuffix}
@@ -2001,7 +2179,7 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
       ) : null}
 
       {settings.outputPlacement === 'output-dir' ? (
-        <Field label="Output folder" hint="The source folder structure is mirrored inside it.">
+        <Field label="Output folder" setting="outputDirectory" hint="The source folder structure is mirrored inside it.">
           <div className="control inline">
             <input type="text" value={settings.outputDirectory} readOnly placeholder="Not set" />
             <button onClick={() => props.onPickDirectory('outputDirectory')}>Choose…</button>
@@ -2013,6 +2191,7 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="MP4 extension"
+        setting="mp4Extension"
         hint="An .m4v file is an MP4 — Apple's name for one with video in it. Plex plays either."
       >
         <select
@@ -2025,9 +2204,9 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
-
       <Field
         label="Originals"
+        setting="keepBackups"
         inline
         hint={`Moved to a "${'.videofilefixer-backups'}" folder beside the file rather than deleted.`}
       >
@@ -2041,6 +2220,7 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
 
       <Field
         label="Delete backups after"
+        setting="backupRetentionDays"
         hint="Long enough to notice a repair that went wrong. Backups are full-size copies, so they add up."
       >
         <select
@@ -2082,25 +2262,6 @@ function OutputSection(props: SettingsPanelProps): React.JSX.Element {
           {props.removingDuplicates ? 'Working…' : 'Remove duplicate copies…'}
         </button>
       </Field>
-
-      <Field label="Files at once" hint="Higher values saturate a slow disk or network share.">
-        <input
-          type="number"
-          min={1}
-          max={8}
-          value={settings.concurrency}
-          onChange={(event) => set({ concurrency: Math.max(1, Math.min(8, Number(event.target.value) || 1)) })}
-        />
-      </Field>
-
-      <Field label="Scan subfolders" inline>
-        <input
-          type="checkbox"
-          checked={settings.recursive}
-          onChange={(event) => set({ recursive: event.target.checked })}
-        />
-        <span className="muted">Walk into subfolders when a folder is scanned</span>
-      </Field>
     </section>
   )
 }
@@ -2130,6 +2291,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
       </p>
 
       <Field
+        setting="intakeEnabled"
         label="Watching"
         inline
         hint="Nothing is read, converted or written until this is on."
@@ -2150,7 +2312,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
         </p>
       ) : null}
 
-      <Field label="Folders to watch" hint="Where your download client finishes files. Read only — nothing in them is moved, renamed or deleted.">
+      <Field setting="intakeWatchFolders" label="Folders to watch" hint="Where your download client finishes files. Read only — nothing in them is moved, renamed or deleted.">
         <div className="watch-folders">
           {folders.length === 0 ? <p className="block-note">None yet.</p> : null}
           {folders.map((folder) => (
@@ -2170,14 +2332,14 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
         </div>
       </Field>
 
-      <Field label="Films go in" hint="A folder per film underneath, named the same as the film, which is what Plex asks for.">
+      <Field setting="intakeMoviesRoot" label="Films go in" hint="A folder per film underneath, named the same as the film, which is what Plex asks for.">
         <div className="control inline">
           <input type="text" value={settings.intakeMoviesRoot} readOnly placeholder="Not set" />
           <button onClick={() => props.onPickDirectory('intakeMoviesRoot')}>Choose…</button>
         </div>
       </Field>
 
-      <Field label="Series go in" hint="A folder per series, then Season 01, Season 02 — and Specials for season zero.">
+      <Field setting="intakeSeriesRoot" label="Series go in" hint="A folder per series, then Season 01, Season 02 — and Specials for season zero.">
         <div className="control inline">
           <input type="text" value={settings.intakeSeriesRoot} readOnly placeholder="Not set" />
           <button onClick={() => props.onPickDirectory('intakeSeriesRoot')}>Choose…</button>
@@ -2185,6 +2347,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       <Field
+        setting="intakeHoldFolder"
         label="Hold folder"
         hint={`Where a file that fails the rules is parked. Empty puts it in a "${'.videofilefixer-hold'}" folder under the library root it would have gone to, which costs a rename rather than a copy.`}
       >
@@ -2198,12 +2361,13 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       <p className="section-hint">
-        Arrivals are named by the patterns under <strong>Output</strong>, the same ones a repair uses — so a
+        Arrivals are named by the patterns under <strong>Rules</strong>, the same ones a repair uses — so a
         file is called the same thing however it reached the library. A file whose pattern cannot be filled in
         is held rather than filed under a name nobody can read.
       </p>
 
       <Field
+        setting="intakeMode"
         label="Conversion"
         hint="Safe remux holds anything that would need its video re-encoded, rather than spending hours on it unattended."
       >
@@ -2216,7 +2380,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
         </select>
       </Field>
 
-      <Field label="Check every" hint="How often the folders and the Radarr/Sonarr queues are read.">
+      <Field setting="intakePollSeconds" label="Check every" hint="How often the folders and the Radarr/Sonarr queues are read.">
         <div className="control inline">
           <input
             type="number"
@@ -2230,6 +2394,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       <Field
+        setting="intakeTakeUnclaimed"
         label="Files nobody claimed"
         inline
         hint="Radarr and Sonarr saying a download is finished is a statement and is acted on at once. This is the fallback for anything they have never heard of."
@@ -2243,7 +2408,7 @@ function WatchSection(props: SettingsPanelProps): React.JSX.Element {
       </Field>
 
       {settings.intakeTakeUnclaimed ? (
-        <Field label="Quiet period" hint="How long an unclaimed file must hold still — same size, same timestamp — before it counts as finished.">
+        <Field setting="intakeQuietSeconds" label="Quiet period" hint="How long an unclaimed file must hold still — same size, same timestamp — before it counts as finished.">
           <div className="control inline">
             <input
               type="number"
@@ -2285,6 +2450,7 @@ function DismissRules(props: SettingsPanelProps): React.JSX.Element {
 
   return (
     <Field
+      setting="intakeDismissPatterns"
       label="Dismiss on sight"
       hint="Anything whose path contains one of these is dismissed as it is found and left exactly where it is. Matched as words, so “The Daily Show” catches “The.Daily.Show.2026.12.19”."
     >
@@ -2316,13 +2482,21 @@ function DismissRules(props: SettingsPanelProps): React.JSX.Element {
   )
 }
 
-function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
+/**
+ * The binaries on this machine, what is scanned, and how hard it works.
+ *
+ * Nothing here is a choice about a file: it is what the machine has, and how
+ * much of it Video File Fixer may use. The Whisper installer and model fetcher
+ * sit beside the two paths they fill in, because "Settings → Advanced can
+ * install a build and fetch a model" is what the rest of the app tells people.
+ */
+export function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
   const { settings, environment } = props
   const set = props.onChange
 
   return (
     <section>
-      <h3>FFmpeg</h3>
+      <h3>Advanced</h3>
       <p className="section-hint">
         {environment?.ready
           ? environment.ffmpegVersion ?? 'Found and working.'
@@ -2344,11 +2518,11 @@ function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
       {settings.remoteEnabled && environment?.remote ? (
         <p className="section-hint">
           These are the binaries on <strong>this</strong> machine. Scans and repairs are running on{' '}
-          <strong>{environment.remote.host}</strong>, which has its own pair — set those under Remote host.
+          <strong>{environment.remote.host}</strong>, which has its own pair — set those under Connections.
         </p>
       ) : null}
 
-      <Field label="ffmpeg" hint="Leave blank to use the bundled copy, or whatever is on PATH.">
+      <Field label="ffmpeg" setting="ffmpegPath" hint="Leave blank to use the bundled copy, or whatever is on PATH.">
         <div className="control inline">
           <input
             type="text"
@@ -2360,7 +2534,7 @@ function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
         </div>
       </Field>
 
-      <Field label="ffprobe">
+      <Field label="ffprobe" setting="ffprobePath">
         <div className="control inline">
           <input
             type="text"
@@ -2385,7 +2559,55 @@ function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
         </div>
       </Field>
 
-      <Field label="File extensions" hint="Comma-separated. Only these are scanned.">
+      <h4>Whisper, on this machine</h4>
+      <p className="section-hint">
+        Used when subtitles are written from the audio with Whisper on this machine, chosen under Actions. It wants
+        two files — whisper.cpp itself and a model — and Video File Fixer will fetch both. Nothing leaves this
+        machine, and nothing is installed system-wide.
+      </p>
+      <Field
+        label="Build"
+        hint="whisper.cpp itself. Video File Fixer will download and unpack one into its own folder — nothing is installed system-wide."
+      >
+        <WhisperBuild binaryPath={settings.whisperPath} onChoose={(path) => set({ whisperPath: path })} />
+      </Field>
+      <Field
+        label="Whisper binary"
+        setting="whisperPath"
+        hint="Where the chosen build is. Fill this in by hand to use a whisper-cli of your own; empty means whichever one Video File Fixer found."
+      >
+        <input
+          type="text"
+          value={settings.whisperPath}
+          placeholder="/usr/local/bin/whisper-cli"
+          spellCheck={false}
+          onChange={(event) => set({ whisperPath: event.target.value })}
+        />
+        <button onClick={() => props.onPickBinary('whisper')}>Choose…</button>
+      </Field>
+      <Field
+        label="Model"
+        hint="Nothing installs one of these, so Video File Fixer will fetch it. The large models are markedly better at accents and at names, and markedly slower."
+      >
+        <WhisperModels modelPath={settings.whisperModelPath} onChoose={(path) => set({ whisperModelPath: path })} />
+      </Field>
+      <Field
+        label="Model file"
+        setting="whisperModelPath"
+        hint="Where the chosen model is. Fill this in by hand if you keep your models somewhere of your own."
+      >
+        <input
+          type="text"
+          value={settings.whisperModelPath}
+          placeholder="ggml-large-v3-turbo-q5_0.bin"
+          spellCheck={false}
+          onChange={(event) => set({ whisperModelPath: event.target.value })}
+        />
+        <button onClick={() => props.onPickBinary('whisper-model')}>Choose…</button>
+      </Field>
+
+      <h4>Scanning</h4>
+      <Field label="File extensions" setting="mediaExtensions" hint="Comma-separated. Only these are scanned.">
         <input
           type="text"
           value={settings.mediaExtensions.join(', ')}
@@ -2398,6 +2620,25 @@ function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
             })
           }
         />
+      </Field>
+
+      <Field label="Files at once" setting="concurrency" hint="Higher values saturate a slow disk or network share.">
+        <input
+          type="number"
+          min={1}
+          max={8}
+          value={settings.concurrency}
+          onChange={(event) => set({ concurrency: Math.max(1, Math.min(8, Number(event.target.value) || 1)) })}
+        />
+      </Field>
+
+      <Field label="Scan subfolders" setting="recursive" inline>
+        <input
+          type="checkbox"
+          checked={settings.recursive}
+          onChange={(event) => set({ recursive: event.target.checked })}
+        />
+        <span className="muted">Walk into subfolders when a folder is scanned</span>
       </Field>
     </section>
   )
@@ -2412,15 +2653,7 @@ function FfmpegSection(props: SettingsPanelProps): React.JSX.Element {
  * and every utility the repair flow shells out to — so "it says no" is never
  * the whole message.
  */
-function RemoteSection({
-  settings,
-  environment,
-  onChange
-}: {
-  settings: AppSettings
-  environment?: EnvironmentInfo
-  onChange: (patch: Partial<AppSettings>) => void
-}): React.JSX.Element {
+function RemoteHost({ settings, environment, onChange }: SettingsPanelProps): React.JSX.Element {
   const [check, setCheck] = useState<RemoteCheck>()
   const [testing, setTesting] = useState(false)
   const [trusting, setTrusting] = useState(false)
@@ -2464,8 +2697,8 @@ function RemoteSection({
   }, [asFailure, check])
 
   return (
-    <section>
-      <h3>Remote host</h3>
+    <div data-block="remote-host">
+      <h4>Remote host</h4>
       <p className="section-hint">
         Run ffprobe and ffmpeg on the machine that holds the files, over SSH. A remux copies every byte: across a
         mounted share that is two network trips per byte, and on the machine itself it is one local copy. Video File Fixer
@@ -2473,7 +2706,7 @@ function RemoteSection({
         it never asks for a password, so key-based login has to work on its own.
       </p>
 
-      <Field label="Host" hint="user@host, or a Host alias from your ssh config.">
+      <Field label="Host" setting="remoteHost" hint="user@host, or a Host alias from your ssh config.">
         <div className="control inline">
           <input
             type="text"
@@ -2488,7 +2721,7 @@ function RemoteSection({
         </div>
       </Field>
 
-      <Field label="Use a remote host" hint="Scans and repairs run there instead of here.">
+      <Field label="Use a remote host" setting="remoteEnabled" hint="Scans and repairs run there instead of here.">
         <label className={`toggle${settings.remoteEnabled ? ' on' : ''}`}>
           <input
             type="checkbox"
@@ -2503,7 +2736,7 @@ function RemoteSection({
 
       {settings.remoteHost.trim() ? (
         <>
-          <Field label="Port" hint="Leave at 0 to use whatever ssh would.">
+          <Field label="Port" setting="remotePort" hint="Leave at 0 to use whatever ssh would.">
             <input
               type="number"
               min={0}
@@ -2515,6 +2748,7 @@ function RemoteSection({
 
           <Field
             label="Private key"
+            setting="remoteKeyPath"
             hint="Blank uses your agent and ssh's usual identities, which is what most setups want."
           >
             <div className="control inline">
@@ -2545,6 +2779,7 @@ function RemoteSection({
 
           <Field
             label="Default folder"
+            setting="remoteDefaultPath"
             hint="Where Browse opens. Blank starts in the account's home folder, which is rarely the library."
           >
             <input
@@ -2556,7 +2791,7 @@ function RemoteSection({
             />
           </Field>
 
-          <Field label="Remote ffmpeg" hint="Blank means whatever is on the remote PATH.">
+          <Field label="Remote ffmpeg" setting="remoteFfmpegPath" hint="Blank means whatever is on the remote PATH.">
             <input
               type="text"
               value={settings.remoteFfmpegPath}
@@ -2566,7 +2801,7 @@ function RemoteSection({
             />
           </Field>
 
-          <Field label="Remote ffprobe">
+          <Field label="Remote ffprobe" setting="remoteFfprobePath">
             <input
               type="text"
               value={settings.remoteFfprobePath}
@@ -2587,7 +2822,7 @@ function RemoteSection({
           only done on this machine; a remote repair always rewrites the file.
         </p>
       ) : null}
-    </section>
+    </div>
   )
 }
 

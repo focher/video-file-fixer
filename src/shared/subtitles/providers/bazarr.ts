@@ -111,7 +111,7 @@ function headers(credential: ProviderCredential): Record<string, string> {
 function ready(credential: ProviderCredential): { base: string } | ProviderProblem {
   const base = bazarrBase(credential.url)
   if (!base) {
-    return { problem: 'No Bazarr address.', hint: 'Set one under Services in Settings.', needsLogin: true }
+    return { problem: 'No Bazarr address.', hint: 'Set one under Connections in Settings.', needsLogin: true }
   }
   if (!credential.apiKey) {
     return { problem: 'No Bazarr API key.', hint: 'Settings → General → Security inside Bazarr.', needsLogin: true }
@@ -257,7 +257,7 @@ export const bazarr: SubtitleProvider = {
     if (isProblem(start)) return start
 
     if (reply.status === 401) {
-      return { problem: 'Bazarr rejected the API key.', hint: 'Check it under Services in Settings.', needsLogin: true }
+      return { problem: 'Bazarr rejected the API key.', hint: 'Check it under Connections in Settings.', needsLogin: true }
     }
     if (reply.status >= 400) return { problem: `Bazarr answered ${reply.status}.` }
 

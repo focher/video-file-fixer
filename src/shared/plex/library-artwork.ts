@@ -435,7 +435,7 @@ export const ARTWORK_REFUSAL_WORDS: Record<ArtworkRefusal, string> = {
     'copying a film for.',
   'not-in-place':
     'Repairs are set to be written somewhere other than over the original, so a picture could only go in as a ' +
-    'copy of the whole film. Set Settings \u2192 Output \u2192 “Write repaired files” to “Replace the original” ' +
+    'copy of the whole film. Set Settings \u2192 Places \u2192 “Write repaired files” to “Replace the original” ' +
     'and run this again.'
 }
 

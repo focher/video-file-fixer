@@ -47,7 +47,7 @@ export const radarr: MetadataProvider = {
   search(query, credential) {
     const base = baseUrl(credential.url)
     if (!base) {
-      return { problem: 'No Radarr address.', hint: 'Set one under Services in Settings.', needsLogin: true }
+      return { problem: 'No Radarr address.', hint: 'Set one under Connections in Settings.', needsLogin: true }
     }
     if (!credential.apiKey) {
       return { problem: 'No Radarr API key.', hint: 'Settings → General → Security in Radarr.', needsLogin: true }
@@ -69,7 +69,7 @@ export const radarr: MetadataProvider = {
 
   readSearch(reply, query) {
     if (reply.status === 401) {
-      return { problem: 'Radarr rejected the API key.', hint: 'Check it under Services in Settings.', needsLogin: true }
+      return { problem: 'Radarr rejected the API key.', hint: 'Check it under Connections in Settings.', needsLogin: true }
     }
     if (reply.status >= 400) return { problem: `Radarr answered ${reply.status}.` }
 
