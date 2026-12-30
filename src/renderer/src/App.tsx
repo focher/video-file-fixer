@@ -1590,7 +1590,18 @@ export default function App(): React.JSX.Element {
                       // over nineteen hundred files renames all of them
                       // before anybody can react, and this hint is the last
                       // place they find that out beforehand.
-                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why. Every file it does not skip is also renamed to your naming pattern, where that changes the name, as any repair does',
+                      //
+                      // It says which files, and that is the correction
+                      // this sentence needed. It read "every file it does
+                      // not skip", whose own list of skips is the three
+                      // refusals above — so a file the sources had no
+                      // picture for was not skipped by that reckoning and
+                      // was renamed by it, when in fact nothing is queued
+                      // for one. A repair is queued per file a picture was
+                      // found for (`artworkRunQueued`), and the rename is
+                      // that repair's, so the sentence is about those files
+                      // and says what becomes of the rest.
+                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why. A file one is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which

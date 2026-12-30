@@ -1453,6 +1453,22 @@ describe('giving a whole selection its artwork', () => {
      * it renames a whole library before anybody can react, and the trailing
      * clause is what keeps it from reading as a power this button alone has.
      */
+    /*
+     * And which files those are, which is where the sentence was wrong.
+     *
+     * It read "every file it does not skip", whose own list of skips is
+     * the three refusals above it — so a file the sources had no picture
+     * for was not skipped by that reckoning, and was promised a rename it
+     * never gets. `artworkRunQueued` filters to `given`, so a repair, and
+     * with it the rename, exists only for the files a picture was found
+     * for. The hint has to say that and say what becomes of the rest.
+     */
+    expect(hint, 'the rename is scoped to the files a picture was found for').not.toContain(
+      'Every file it does not skip'
+    )
+    expect(hint, 'and the hint says what happens to the others').toContain(
+      'nothing is found for is left exactly as it was'
+    )
     expect(hint, 'the hint says the files are renamed').toContain('renamed to your naming pattern')
     expect(hint, 'and that this is what every repair does').toContain('as any repair does')
     // Not of a file whose name the pattern already agrees with, and not at
