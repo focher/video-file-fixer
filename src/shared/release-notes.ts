@@ -34,6 +34,83 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.12',
+    headline: 'Your subtitle tracks say what they are, worked out from the subtitles themselves rather than a name nobody wrote.',
+    changes: [
+      {
+        title: 'Three subtitle rules were switched on and blind',
+        body:
+          'Whether a subtitle track is the forced one, the hearing-impaired one or the full one was decided ' +
+          'by reading its title \u2014 and almost nothing in a real library has a track title. So three rules ' +
+          'that have been switched on all along have been quietly agreeing with every file they ever met. ' +
+          'They now work it out from the track itself: how many subtitles it holds, how that compares with ' +
+          'the other tracks in the same file, and what the words look like. The moment they can see, they ' +
+          'will have opinions about files they passed before \u2014 that is the rules finally working, not ' +
+          'something breaking, but a scan after updating will find more than the last one did.'
+      },
+      {
+        title: 'A file that already said something is believed',
+        body:
+          'A track carrying a forced or hearing-impaired flag is taken at its word: the flag is the file\u2019s ' +
+          'own deliberate statement, and it wins over anything measured. What is new reaches only the tracks ' +
+          'that said nothing at all. So this does not fix a file whose flags are set wrongly \u2014 a stale ' +
+          'forced flag survives untouched, and clearing it is still a hand edit.'
+      },
+      {
+        title: 'Naming your subtitle tracks, when you ask for it',
+        body:
+          'A new check under Rules writes English, English (SDH) or English (Forced) onto subtitle tracks, ' +
+          'with the flags to match. It ships switched off. A name is not a fixed-width field, so writing one ' +
+          'rewrites the file \u2014 switching this on will flag most of a library at once, which is why it is ' +
+          'yours to turn on rather than ours.'
+      },
+      {
+        title: 'Some names arrive on the second pass',
+        body:
+          'Telling a forced track from a full one is free: the count is in the file\u2019s own header. Telling ' +
+          'the hearing-impaired one from the plain one means reading the words, which costs a pass over the ' +
+          'film, so that half rides along with a repair that was already opening it. A track that could not ' +
+          'be settled from the header alone is left unnamed rather than guessed at, and gets its name on the ' +
+          'next repair. A wrong name is harder to undo than a missing one \u2014 it survives into Plex, and ' +
+          'the next scan reads it back as truth. A file with nothing else wrong is never opened, so a track ' +
+          'waiting to be read waits for a repair that has some other reason to run.'
+      },
+      {
+        title: 'The track list says what each subtitle is',
+        body:
+          'Every subtitle row now shows what the track is and how many subtitles it holds, whether or not ' +
+          'anything is ever written to the file. A track that has not been settled says so, and one that can ' +
+          'never be settled from the file alone \u2014 a picture subtitle has no words to read \u2014 says that ' +
+          'differently, so you are not invited to run a repair that cannot help.'
+      },
+      {
+        title: 'Subtitle timing was measured against a film a thousand times too long',
+        body:
+          'The check that works out whether subtitles are in step with the speech was being handed the ' +
+          'film\u2019s length in milliseconds where it expects seconds. Every timing check inside a repair was ' +
+          'therefore measured against a timeline a thousand times too long: the share of the film with ' +
+          'speech in it, which is shown to you, came out a thousandth of its real value; the floor that says ' +
+          'a clip is too short to measure could never apply; and a two-hour film spent minutes correlating ' +
+          'empty space. The Subtitles panel\u2019s own measurement was always right \u2014 only the one inside a ' +
+          'repair was wrong.'
+      },
+      {
+        title: 'TheTVDB is credited wherever its answers show',
+        body:
+          'A job whose episode title or air date came from TheTVDB now says so in the job log and in a saved ' +
+          'report, not only on screen. Its licence asks for that wherever its answers appear, and a report ' +
+          'leaving the app is exactly where it matters.'
+      },
+      {
+        title: 'A description no longer arrives under the wrong service\u2019s name',
+        body:
+          'When one service worked out what a file was and another filled in its cast, the second ' +
+          'service\u2019s description could be written in under the first one\u2019s name. An episode\u2019s own ' +
+          'description, title and air date now stay with the service that identified it.'
+      }
+    ]
+  },
+  {
     version: '0.8.11',
     headline: 'TheTVDB names your episodes, and a source that cannot be used stops costing you a lookup.',
     changes: [
