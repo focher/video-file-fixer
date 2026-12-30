@@ -352,9 +352,12 @@ describe('copy that used to describe the old order', () => {
     }
     expect(service).toContain("hint: howToSetUpNaming(settings, 'either')")
     // And no hint in the family is left offering a bare key.
-    for (const text of [app, dialog, bulk, bridge, service]) {
-      expect(text).not.toContain('themoviedb.org key under Settings → Connections, or')
-      expect(text).not.toContain('themoviedb.org key under Connections, or')
+    // The old guards named the section the hint used to point at and are
+    // covered by settings-dead-section-names.test.ts. What is still forbidden
+    // is any of these writing a key hint of its own instead of asking
+    // howToSetUpNaming for it.
+    for (const text of [app, dialog, bulk, bridge]) {
+      expect(text).not.toContain('themoviedb.org key under')
     }
   })
 
@@ -476,7 +479,7 @@ describe('copy that used to describe the old order', () => {
     const arrivals = app.slice(app.indexOf('const canLookUpArrivals'), app.indexOf('const libraryRoots'))
     expect(arrivals).toContain("anythingAskable(settings, 'movie') || anythingAskable(settings, 'tv')")
     expect(app).not.toContain("settings.tmdbCredential.trim() === ''")
-    expect(app).not.toContain('Add your themoviedb.org key under Settings → Connections first')
+    expect(app).not.toContain('Add your themoviedb.org key under')
   })
 })
 

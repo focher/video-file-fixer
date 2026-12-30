@@ -22,6 +22,8 @@ import { METADATA_PROVIDERS, TVDB_ID } from '@shared/metadata/providers/index.js
 import { savedOrder } from '@shared/metadata/order.js'
 import { isSetUp } from '@shared/metadata/credentials.js'
 import { ARTWORK_SOURCES, ARTWORK_SOURCE_ORDER, type ArtworkSourceNeeds } from '@shared/plex/artwork-order.js'
+import WhisperBuild from './WhisperBuild.js'
+import WhisperModels from './WhisperModels.js'
 import SourceOrderList, { type SourceRow } from './SourceOrderList.js'
 import TvdbCredit from './TvdbCredit.js'
 import {
@@ -247,6 +249,13 @@ function StubSection({ title }: { title: string }): React.JSX.Element {
  */
 export const NOT_YET_MOVED = [
   ServicesSection,
+  // Orphaned by Actions: `WhisperBuild` installs a whisper.cpp build and
+  // `WhisperModels` fetches a model, and both belong on Advanced beside
+  // `whisperPath` and `whisperModelPath`. The Advanced task must render them
+  // and delete them from this list. `subtitles/service.ts` already tells a
+  // user "Settings → Advanced can install a build and fetch a model".
+  WhisperBuild,
+  WhisperModels,
   OutputSection,
   RemoteSection,
   FfmpegSection
@@ -1187,6 +1196,7 @@ export function ActionsSection(props: SettingsPanelProps): React.JSX.Element {
   const local = settings.transcriptionEngine === 'whisper-local'
   const speech = asrService(settings.transcriptionEngine)
   const viaBazarr = settings.subtitleProvider === BAZARR_ID
+  const bazarrReady = settings.bazarrUrl.trim() !== '' && settings.bazarrApiKey.trim() !== ''
   // Through `savedOrder`, as every other reader of this setting is: a
   // hand-edited `"namingOrder": 7` must not take the whole window down, and
   // the attribution below is decided by what this says.
@@ -1229,14 +1239,23 @@ export function ActionsSection(props: SettingsPanelProps): React.JSX.Element {
           <input
             type="checkbox"
             checked={viaBazarr}
+            // Cannot be switched on before there is anywhere to ask. Left
+            // enabled while it is already on, so a half-set-up Bazarr can
+            // still be switched off.
+            disabled={!viaBazarr && !bazarrReady}
             onChange={(event) => set({ subtitleProvider: event.target.checked ? BAZARR_ID : OPENSUBTITLES_ID })}
           />
           <span className="muted">Use Bazarr</span>
         </Field>
+        {!viaBazarr && !bazarrReady ? (
+          <p className="section-hint" data-bazarr-disabled>
+            Bazarr needs its address and key before it can be asked anything. {whereToSetUp('url-and-api-key')}
+          </p>
+        ) : null}
         {viaBazarr
-          ? settings.bazarrUrl.trim() === '' || settings.bazarrApiKey.trim() === ''
-            ? missingKey('url-and-api-key')
-            : null
+          ? bazarrReady
+            ? null
+            : missingKey('url-and-api-key')
           : settings.openSubtitlesKey.trim() === ''
             ? missingKey('api-key')
             : null}

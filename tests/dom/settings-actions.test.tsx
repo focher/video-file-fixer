@@ -70,6 +70,36 @@ describe('Actions', () => {
     expect(card('find-subtitles').querySelector('[data-needs-connection]')?.textContent).toMatch(/address and key.*Connections/)
   })
 
+  it('asks for OpenSubtitles’ key when subtitles are looked for there and it has none', () => {
+    render(<Harness initial={{ subtitleProvider: 'opensubtitles', openSubtitlesKey: '' }} />)
+    expect(card('find-subtitles').querySelector('[data-needs-connection]')?.textContent).toContain('Connections')
+  })
+
+  it('stops asking for OpenSubtitles’ key once it has one', () => {
+    render(<Harness initial={{ subtitleProvider: 'opensubtitles', openSubtitlesKey: 'os-x' }} />)
+    expect(card('find-subtitles').querySelector('[data-needs-connection]')).toBeNull()
+  })
+
+  it('will not switch Bazarr on before it has an address and key, and says why', () => {
+    render(<Harness initial={{ subtitleProvider: 'opensubtitles', bazarrUrl: '', bazarrApiKey: '' }} />)
+    const box = document.querySelector<HTMLInputElement>('[data-setting="subtitleProvider"] input[type="checkbox"]')
+    expect(box?.disabled).toBe(true)
+    expect(card('find-subtitles').querySelector('[data-bazarr-disabled]')?.textContent).toContain('Connections')
+  })
+
+  it('lets Bazarr be switched on once it has an address and key', () => {
+    render(<Harness initial={{ bazarrUrl: 'http://nas:6767', bazarrApiKey: 'k' }} />)
+    const box = document.querySelector<HTMLInputElement>('[data-setting="subtitleProvider"] input[type="checkbox"]')
+    expect(box?.disabled).toBe(false)
+    expect(card('find-subtitles').querySelector('[data-bazarr-disabled]')).toBeNull()
+  })
+
+  it('lets a half-set-up Bazarr be switched off', () => {
+    render(<Harness initial={{ subtitleProvider: 'bazarr', bazarrUrl: '', bazarrApiKey: '' }} />)
+    const box = document.querySelector<HTMLInputElement>('[data-setting="subtitleProvider"] input[type="checkbox"]')
+    expect(box?.disabled).toBe(false)
+  })
+
   it('choosing Whisper points at Advanced for the binary', () => {
     render(<Harness initial={{ transcriptionEngine: 'whisper-local' }} />)
     const note = card('write-subtitles').querySelector('[data-needs-advanced]')

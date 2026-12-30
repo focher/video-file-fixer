@@ -208,7 +208,7 @@ describe('the artwork list as Settings builds it', () => {
     // A TMDB key set and Radarr's own key not: the artwork row must answer
     // out of what Radarr needs, not out of the key that is there.
     expect(screen.getByText('Switched on, but not set up. Add its address and key under Connections.')).not.toBeNull()
-    expect(screen.queryByText(/Paste a key in the field above/)).toBeNull()
+    expect(screen.queryByText(/Paste a key under Connections/)).toBeNull()
   })
 
   it('says what a source needs before anybody ticks it, under Not asked', () => {
