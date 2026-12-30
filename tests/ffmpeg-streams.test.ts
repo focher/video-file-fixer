@@ -474,8 +474,8 @@ describe('a refusal that names a stream the repair replaced', () => {
  * whether artwork survives a repair; it was never a track to lose instead.
  */
 describe('cover art does not make a lone track losable', () => {
-  const settings = { ...DEFAULT_SETTINGS, allowHevc: true }
-
+  // The outputs are built by hand below rather than planned, so no settings:
+  // the question is what the adviser makes of a file, not what a repair does.
   const withArt = mp4([
     video({ index: 0, codec: 'hevc', language: 'eng' }),
     mainAudio({ index: 1, codec: 'aac', language: 'eng' }),
