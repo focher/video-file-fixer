@@ -106,6 +106,14 @@ part that acts unattended) and **Advanced** (binaries, extensions, and how hard
 this machine works). A dial that more than one rule reads appears on each of
 their cards, edits the same value, and says which other rules use it.
 
+Every connection has a **Test** button under its fields. It asks that service,
+with the keys as they stand, and says either what answered — the version Radarr
+gave back — or which half of it went wrong: a key that was refused, a port with
+something else listening on it, a host that is not there, an address whose path
+a proxy is eating. Each test is the cheapest call the service offers, and none
+of them spends anything: the speech and translation endpoints are asked to list
+their models rather than to transcribe or translate.
+
 ### Checks and repairs are modules
 
 The rules are not one long function with a settings object threaded through it.

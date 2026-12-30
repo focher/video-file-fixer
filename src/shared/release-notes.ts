@@ -34,6 +34,71 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.15',
+    headline:
+      'Every connection has a Test button, films over four gigabytes show their artwork and tags again, and arrivals look for a picture in your library rather than in the hold folder.',
+    changes: [
+      {
+        title: 'A Test button beside every connection',
+        body:
+          'Radarr, Sonarr, Bazarr, themoviedb.org, TheTVDB, OpenSubtitles, the speech endpoint and the ' +
+          'translation endpoint each have a Test button under their fields. It asks that service, with the ' +
+          'keys as they stand, and says what came back \u2014 the version Radarr answered with, or which half ' +
+          'of it went wrong: a key that was refused, a port with something else listening on it, a host that ' +
+          'is not there, an address whose path a proxy is eating. Each test is the cheapest call the service ' +
+          'offers and none of them spends anything: the two model endpoints are asked to list their models ' +
+          'rather than to translate or transcribe, and nothing is downloaded or written. Whisper running on ' +
+          'this machine has no button, because it is two files on your disk rather than a connection; ' +
+          'Advanced already says whether it found them.'
+      },
+      {
+        title: 'Films over four gigabytes show their artwork and their tags again',
+        body:
+          'A file that big records its length in a wider field, and the reader that walks a header looking ' +
+          'for the tags refused to step over it \u2014 so on any such film whose header sits behind the film ' +
+          'data, which is most of what other tools write, the app found nothing. The picture was really ' +
+          'there: Finder showed it, and the file\u2019s own track list said there was artwork, which is why ' +
+          'the pane could claim one and show a blank square at the same time. It reads properly now, and the ' +
+          'tags that were coming back empty on those files come back with it.'
+      },
+      {
+        title: 'An arrival looks for its picture where the film belongs',
+        body:
+          'The search for a picture to copy from a neighbour was reading the hold folder for anything held or ' +
+          'converted on request \u2014 this app\u2019s own scratch space, and the one folder in the library ' +
+          'certain to hold nothing of the kind. It now reads the folder under \u201CFilms go in\u201D or ' +
+          '\u201CSeries go in\u201D that your naming patterns give the file, whether or not this run is going ' +
+          'to file it there. A file you named by hand is also asked about now: the title you typed is enough ' +
+          'to ask Apple or themoviedb.org with, where before only a service\u2019s own answer was, so those ' +
+          'files reached no catalogue at all.'
+      },
+      {
+        title: 'Dismiss on sight reaches the arrivals already on the list',
+        body:
+          'A rule only ever took rows that had just been seen. Nobody writes a rule for a programme they have ' +
+          'not watched arrive several times, by which point its rows are held \u2014 so the rule appeared to ' +
+          'do nothing, with no way to tell a pattern that did not match from one that was never asked. It now ' +
+          'takes any row that has not got work in flight and is not already in your library. Nothing changed ' +
+          'about matching: dots, dashes, underscores and spaces have always been read as the same separator.'
+      },
+      {
+        title: 'An arrival converted into the hold folder is not offered again',
+        body:
+          'Whatever arrived stays exactly where it is \u2014 it is never this app\u2019s to move \u2014 so ' +
+          'nothing on disk said the file had been dealt with, and the next restart offered it and converted ' +
+          'it over again. A conversion somebody asked for was already written down; one the automatic pass ' +
+          'made and then held was not, which is most of them. The row keeps its stage, its reasons and its ' +
+          'buttons, and \u201CPlace it anyway\u201D still works.'
+      },
+      {
+        title: 'Arrivals has one fewer button',
+        body:
+          'The \u201CSettings\u2026\u201D button on the Arrivals toolbar went to the same place as the ' +
+          'Settings tab above it. It is gone; the tab is the way there.'
+      }
+    ]
+  },
+  {
     version: '0.8.14',
     headline:
       'Settings is seven sections instead of twelve, and the toolbar menu is now called Actions \u2014 nothing you set has changed.',

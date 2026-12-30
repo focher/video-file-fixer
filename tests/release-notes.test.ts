@@ -142,3 +142,33 @@ describe('the notes that ship', () => {
     expect(said![1] === 'on', `0.8.9 says artwork is ${said![1]} by default`).toBe(DEFAULT_SETTINGS.artwork)
   })
 })
+
+/*
+ * The notes and the version the app reports have to be the same release.
+ *
+ * Nothing used to say so, and the two are written at different moments: the
+ * notes while the work is being done, the version numbers at the moment of
+ * tagging. Either order leaves a window where they disagree, and the way
+ * that shows up is the worst available one — the What's new dialog opens on
+ * first run of the new build and shows the *previous* release's notes, or
+ * opens on nothing at all, which looks like the release having no notes
+ * rather than like a step somebody missed.
+ *
+ * Pinned against `package.json` rather than against a constant, because
+ * that file is what the build stamps into the binary.
+ */
+describe('the notes and the build agree about which release this is', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const manifest = JSON.parse(readFileSync(`${root}package.json`, 'utf8')) as { version: string }
+
+  it('has notes for the version this build calls itself', () => {
+    expect(RELEASE_NOTES[0]?.version).toBe(manifest.version)
+  })
+
+  it('keeps every manifest on that same version', () => {
+    const cargo = readFileSync(`${root}src-tauri/Cargo.toml`, 'utf8')
+    const tauri = JSON.parse(readFileSync(`${root}src-tauri/tauri.conf.json`, 'utf8')) as { version: string }
+    expect(cargo).toContain(`version = "${manifest.version}"`)
+    expect(tauri.version).toBe(manifest.version)
+  })
+})
