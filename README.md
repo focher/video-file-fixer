@@ -400,7 +400,7 @@ choose **Bulk → Give artwork**. It goes through them one file at a time, and
 was. It does not write into the films itself: it finds each picture, puts it
 beside the film, and queues one repair per file that was given one, to write
 it into the header; each shows on the Jobs tab and says there what it did.
-Each of those repairs
+Each of those repairs that runs
 takes an instant backup first where the file system can, and also gives the
 file its name under your naming pattern, where that changes it, as any repair
 does.

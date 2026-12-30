@@ -655,7 +655,11 @@ async function oneFileInTheRun(
     const refusal = cannotWriteInPlace(deps)
     if (refusal) return { ...where, ...refusal }
     /*
-     * Always as a repair that writes, whatever this file's own mode says.
+     * Staged as a repair that writes, whatever this file's own mode says —
+     * but the repair that is queued takes the file's own mode, so a file in
+     * Report only is counted as given a picture and then has nothing written
+     * into it. See §8.2 of the artwork design.
+     *
      * Pressing the button is the instruction, exactly as pressing Save on
      * the metadata screen is, and a file sitting in Report only is not a
      * reason to drop it on the floor. See `applyMetadata`.

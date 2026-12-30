@@ -246,4 +246,30 @@ describe('the banner a finished artwork run leaves behind', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
+
+  /*
+   * The sentence a person reads to find out what happens next, pinned here
+   * because the one thing it must not do is promise the write.
+   *
+   * It used to say the repair "writes the picture into the header", which
+   * is false for a file whose own mode is Report only: the run stages it
+   * and counts it as given, and the repair it queues then writes nothing
+   * (§8.2 of the artwork design). What it says now is what the code
+   * knows in every branch — that a repair exists, what it is for, and
+   * that the repair itself reports what it did.
+   */
+  it('promises a repair on the Jobs tab, not a picture in the header', () => {
+    show(ran([row('Heat (1995).m4v', 'given')]))
+    const said = document.body.textContent ?? ''
+    expect(said).toContain('has a repair on the Jobs tab to write the picture into the header')
+    expect(said).toContain('each says there what it did once it has run')
+    // The claim that cost this release its last finding.
+    expect(said, 'must not promise the write itself').not.toContain('which writes the picture into the header')
+  })
+
+  /** No file was given one, so there is no repair to send anybody to. */
+  it('says nothing about the Jobs tab when nothing was given a picture', () => {
+    show(ran([row('Dune (2021).m4v', 'could-not-look', 'Permission denied')]))
+    expect(document.body.textContent ?? '').not.toContain('Jobs tab')
+  })
 })

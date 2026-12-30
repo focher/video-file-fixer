@@ -1486,7 +1486,7 @@ describe('giving a whole selection its artwork', () => {
    * per-file answers and the refusal never coexist in one run, no fixture
    * reaches two points in the sequence at once, and moving
    * `cannotWriteInPlace` to the top of the function — which turns all four
-   * of these rows into `another-machine` — passed all 82 tests in this file.
+   * of these rows into `another-machine` — passed every test in this file.
    *
    * This is the run where they do coexist. Each of the three keeps its own
    * answer; only the file nothing else could answer for is refused.

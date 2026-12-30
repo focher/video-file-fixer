@@ -474,7 +474,7 @@ It was checked by reading, and no test pins it (see the last paragraph).
   (`artwork-source.ts:620`), the run over a selection's staging step
   (`library-artwork.ts:234`) and its start (`library-artwork.ts:541`), the
   conveyor's lookup (`intake/run.ts:683`), and the greyed *Give artwork*
-  menu item (`App.tsx:1625`). Those are the only reads of `settings.artwork`
+  menu item (`App.tsx:1627`). Those are the only reads of `settings.artwork`
   outside the Settings screen itself.
 - **The paste does not pass through any of them.** The metadata screen puts
   the staged picture on the edit as `artworkPath` (`MetadataDialog.tsx:291`)
