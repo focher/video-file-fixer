@@ -786,7 +786,7 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
       <Field
         label="Artwork"
         inline
-        hint="Switches artwork on or off. Where it comes from, and in what order, is the list below. A file that already has artwork is left alone."
+        hint="Switches the automatic search for artwork on or off. Where it looks, and in what order, is the list below. The search leaves a file that already has artwork alone unless you ask for it to be replaced. A picture you paste in yourself on a file’s metadata screen is not held back by this setting."
       >
         <input
           type="checkbox"

@@ -453,6 +453,58 @@ cache, the never-replace rule and the never-remux-for-a-picture rule are all
 behaviour this design fixes rather than things to configure. Each is a line in
 the code with a comment, not a checkbox.
 
+### 8.1 What `artwork` governs: the search, not a paste
+
+**Decision: a picture pasted in by hand is not held back by `artwork`.**
+Switching the setting off stops the app *looking* for pictures. It does not
+stop it writing one the user has handed it.
+
+The reason is what the setting asks. It answers one question — "may this app
+go and find a picture for a file?" — and a user who pastes a picture on a
+file's metadata screen has already answered a different one, by doing it. A
+paste that did nothing because a box elsewhere was unticked would be the worst
+behaviour on offer: an explicit act, no result, and no sentence saying why.
+
+This records what the code already does; nothing was changed to make it so.
+It was checked by reading, and no test pins it (see the last paragraph).
+
+- **Every place that reads the setting is a search.** The finder
+  (`artwork-source.ts:620`), the run over a selection's staging step
+  (`library-artwork.ts:234`) and its start (`library-artwork.ts:538`), the
+  conveyor's lookup (`intake/run.ts:683`), and the greyed *Give artwork*
+  menu item (`App.tsx:1625`). Those are the only reads of `settings.artwork`
+  outside the Settings screen itself.
+- **The paste does not pass through any of them.** The metadata screen puts
+  the staged picture on the edit as `artworkPath` (`MetadataDialog.tsx:291`)
+  and ticks the box that asks for it (`MetadataDialog.tsx:369-370`). Staging
+  the file reads the settings only to find out which machine the file is on
+  (`tauri.ts:962-964`). The staging step hands a chosen picture straight back
+  at `library-artwork.ts:233`, which is *above* the gate at `:234`; that
+  ordering is what makes this true, and is commented there for the sake of
+  cleanup, so it should be kept for this reason as well. The write itself,
+  `putArtworkInPlace` (`runner.ts:1786-1792`), and the remux that carries the
+  picture in (`runner.ts:2415-2426`) read `edits.artworkPath` and no setting.
+- **The paste does not stop at a picture the file already has.** The staging
+  step returns before it asks whether the file has one (`library-artwork.ts:233`
+  against `:256`), whatever the setting says. Where the picture goes in by a
+  full repair, that repair leaves out the one the file arrived with rather than
+  carrying both (`command.ts:299-301`). How the in-header write treats an
+  existing picture was not traced for this note.
+
+What this does *not* say. "Not held back" is about the setting, not a promise
+that the picture lands: the write can still be refused for the reasons it
+always could — no room beside the header, a file that is not an MP4, a picture
+that is gone by the time the job runs — and each says so in the log
+(`runner.ts:1812-1852`). The paste control is also only offered where the
+answer is a write to the file in front of the user and the container can hold
+a picture (`pasted-artwork.ts:128`, `:142`); on the arrivals screen it is
+absent, because nothing in the conveyor would read it. The setting's hint says
+the first of these in its own words.
+
+No test pins a paste with the setting off, so nothing would fail if a read of
+`settings.artwork` were added to the write path. Anyone adding one should check
+which side of `library-artwork.ts:233` it is on.
+
 ---
 
 ## 9. Left to the builder
@@ -478,3 +530,40 @@ the code with a comment, not a checkbox.
 §5.6: the app writes episodes into `Show/Season NN/` while the entire existing
 library is flat `Show/`. This splits a show across two layouts. It was found
 while measuring artwork and is not fixed by this design.
+
+### 10.1 Removing a picture is not an action the app offers
+
+**Decision: the app has no control whose purpose is to remove artwork, and
+none is to be added.**
+
+This app exists to put a picture on a file that has none, because a blank
+tile is the fault it is here to fix (§1). A control whose only effect is a
+blank tile is a way of making that fault on purpose. Nobody has asked for one.
+Declining costs a user who wants an empty header a trip to another tool, which
+is a small cost and a fair one; building it costs a destructive action with no
+repair purpose, in an app whose job is repair.
+
+A user who wants a file's picture gone should use a tag editor such as Subler.
+Afterwards the file is a file with none, which is what this app looks for: with
+*Give files artwork* on, a later repair or *Give artwork* run over it would
+find it a picture. Switch the setting off, or leave the file out of the
+selection, if that is not wanted.
+
+Three things this is **not**, because each could be read into it:
+
+- It is not "the app never takes a picture out of a file". A repair into
+  Matroska leaves embedded artwork behind, because Matroska has no way to mark
+  a still image as cover art (`command.ts:296-301`), and the plan says so
+  (`drop-cover-art.ts:29-35`). That is a consequence of the container, not a
+  removal feature, and it is why §3 rules Matroska out.
+- It is not "the metadata screen cannot remove one". Its track table lists an
+  embedded picture as a video track and offers *Remove* on it
+  (`MetadataDialog.tsx:878-944`, `metadata.ts:419`), which `whyKeepTrack`
+  allows on purpose (`metadata.ts:402-404`). That is a track removal and is
+  planned as a rewrite of the file (`manual-metadata.ts:98`); it is the same
+  button as for a spare subtitle track. It is recorded rather than blessed:
+  no control says "artwork" on it, and nothing here decides whether it should.
+- It is not "replacing is removing". A new picture over an old one is a
+  replacement the user asks for by hand (`library-artwork.ts:255-256`), and
+  where a full repair carries it in, it takes the old one's place rather than
+  joining it (`command.ts:299-301`).
