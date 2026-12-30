@@ -351,7 +351,6 @@ export class RepairRunner {
     this.refused.set(id, [...(this.refused.get(id) ?? []), text])
   }
 
-  /** Say that a job owns a working file, so nothing else sweeps it away. */
   /**
    * The retimed subtitle tracks each running job has written, by job.
    *
@@ -398,6 +397,7 @@ export class RepairRunner {
     }
   }
 
+  /** Say that a job owns a working file, so nothing else sweeps it away. */
   private claim(id: string, path: string): void {
     const owned = this.writingTo.get(id) ?? new Set<string>()
     owned.add(path)
