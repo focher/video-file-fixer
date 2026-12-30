@@ -104,18 +104,23 @@ Two things that belong together because they touch the same files.
    `docs/superpowers/reviews/2026-12-21-artwork-final-review.md`. Triaged
    first — some will have been overtaken by 0.8.9 and 0.8.10 — then fixed.
 
-## Release 0.8.14 — the restructure
+## Release 0.8.14 — the restructure (shipped)
 
-Rules-and-actions **Part 4**, specified at the same file, line 451. The
-largest piece and deliberately last, so Settings is reorganised around the
-final rule list rather than being done twice.
+The restructure half of Part 4: *Bulk* became **Actions** in all three lists,
+with a row menu built from the same list; Force lossless remux and Force
+transcode became options inside Repair; Rescan moved to the list controls;
+selection behaves the same in the Library, Arrivals and the Queue; and Settings
+went from twelve sections to seven, with each rule's dials on its own card.
+
+## Release 0.8.15 — the workbench
+
+The other half of Part 4, from the audit at
+`docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.
 
 The Library panel becomes the workbench: a fixed action bar, actions opening
-inline, `SubtitleDialog` deleted, per-track Translate and Resync becoming
-queued actions like everything else. *Bulk* is renamed **Actions**. Force
-lossless remux and Force transcode become options under Repair. Selection
-behaves the same in all three lists. Settings goes from twelve sections to
-seven.
+inline beneath it with the track list still visible, `SubtitleDialog` deleted,
+and per-track Translate and Resync becoming queued actions like everything
+else.
 
 ---
 

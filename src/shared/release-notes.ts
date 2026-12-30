@@ -34,6 +34,49 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.14',
+    headline:
+      'Settings is seven sections instead of twelve, and the toolbar menu is now called Actions \u2014 nothing you set has changed.',
+    changes: [
+      {
+        title: 'Settings is seven sections, and every rule carries its own dials',
+        body:
+          'The twelve sections are now Rules, Actions, Repair modes, Places, Connections, Watch folders and ' +
+          'Advanced. Nothing you had set has changed its value and nothing needs reconfiguring: the settings ' +
+          'are stored exactly as before, and if Settings last opened on a section that has moved, it opens on ' +
+          'the section that holds it now. What moved is where a control lives. A rule\u2019s card now carries the ' +
+          'dials that rule reads, so the encoding a video check wants is on that check rather than in a section ' +
+          'of its own. A dial more than one rule reads \u2014 the preferred encoding, the preferred subtitle ' +
+          'language, the audio bitrate, the naming patterns \u2014 appears on each of their cards, edits the same ' +
+          'value, and says which other rules use it.'
+      },
+      {
+        title: 'The toolbar menu is called Actions, in all three lists',
+        body:
+          'The toolbar menu above the Library, Arrivals and the Queue is called Actions. A row has an Actions ' +
+          'menu of its own, and the toolbar\u2019s carries the same list of things, applied to what is ticked. ' +
+          'Rescan is no longer in it: it re-reads the list rather than doing anything to a file, so it sits ' +
+          'with the list controls.'
+      },
+      {
+        title: 'Repair carries its own options',
+        body:
+          'Force lossless remux and Force transcode are no longer separate menu items. Repair opens a choice of ' +
+          'how this run goes \u2014 each file\u2019s own mode, lossless fixes only, or allow a re-encode \u2014 and ' +
+          'counts what will happen again as you change it. The row keeps a direct Repair button, which uses the ' +
+          'file\u2019s own mode and now refuses a file that mode cannot fix, saying why.'
+      },
+      {
+        title: 'Ticking works the same in every list',
+        body:
+          'Select-all in the Library, Arrivals and the Queue adds the rows on screen to what is already ticked ' +
+          'instead of replacing it, and takes them out again when everything on screen is ticked. A filter can ' +
+          'hide rows you ticked; each list now says how many, so the count on the Actions menu and the rows you ' +
+          'can see agree about what it will touch.'
+      }
+    ]
+  },
+  {
     version: '0.8.13',
     headline:
       'Give artwork no longer copies a film to put a picture on it \u2014 and where it cannot, it says so instead of quietly doing the slow thing.',

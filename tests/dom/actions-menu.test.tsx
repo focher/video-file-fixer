@@ -113,7 +113,7 @@ describe('the toolbar menu', () => {
     ;(window as unknown as { videofilefixer: unknown }).videofilefixer = quietBridge({
       settings: { get: () => Promise.resolve(DEFAULT_SETTINGS) },
       overrides: { get: () => Promise.resolve({}) },
-      app: { about: () => Promise.resolve({ version: '0.8.14' }), initialPaths: () => Promise.resolve([]) },
+      app: { about: () => Promise.resolve({ version: '0.0.0' }), initialPaths: () => Promise.resolve([]) },
       environment: { get: () => Promise.resolve({ ready: true }) },
       intake: { list: () => Promise.resolve([]), sync: () => Promise.resolve() }
     })

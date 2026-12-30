@@ -239,8 +239,11 @@ knobs belonging to rules listed elsewhere.
   component (`onTrack` → `api.translate` directly), outside the queue. Closing
   the panel or opening another file orphans the work — the defect fixed for the
   dialog in 0.7.11 and still present here. Translation exists twice, two ways.
-- The **Queue** list has row selection and shift-range but **no header
-  select-all box**; the Library and Arrivals lists both have one.
+- ~~The **Queue** list has row selection and shift-range but **no header
+  select-all box**; the Library and Arrivals lists both have one.~~ *Stale,
+  found while building 0.8.14: the Queue has a header select-all box, and
+  shift-click works there. What differed was what the three boxes did with a
+  selection a filter was covering, which 0.8.14 made the same.*
 - M4V stores chapters as a `text` track. ffprobe does not list it as a subtitle
   stream, so the existing probe is safe — but anything reading the container
   directly must not rename or drop it.
@@ -274,9 +277,13 @@ already has, and the list above answers it.
 | **B** | A, **plus** an Actions list with the defaults for invoked work. 12 → 7. | **Chosen.** Settings uses the same two words the Library does, so the vocabulary exists everywhere or not at all. |
 | C | Keep the sections, add cross-links between rule and dial. | Cheap and non-destructive; reduces nothing. Rejected. |
 
-**Shared dials.** Exactly two settings are read by more than one rule —
-`preferredSubtitleLanguage` and `aacBitratePerChannel`. They appear in both
-cards, editing the same value, each noting the other rules that use it. No
+**Shared dials.** ~~Exactly two settings are read by more than one rule —
+`preferredSubtitleLanguage` and `aacBitratePerChannel`.~~ *The count was stale;
+building 0.8.14 found four: `preferredVideoEncoding` (3 rules),
+`preferredSubtitleLanguage` (2), `aacBitratePerChannel` (2), and the naming
+templates.* The rule below held and was applied to all four: they appear in
+every card that reads them, editing the same value, each noting the other rules
+that use it. No
 "shared settings" page: that would rebuild the problem being removed.
 
 ### 7.3 Identification
@@ -450,7 +457,14 @@ Writing a poster must never leave a file's index at the end.
 
 ### Part 4 — The restructure
 
-**The Library panel is the workbench.** Opening a file gives a fixed action bar
+> **Split across two releases.** The restructure half — **One word: Actions**,
+> **Selection, consistently** and **Settings: 12 sections → 7** — shipped in
+> **0.8.14**. The workbench half — the fixed action bar, deleting
+> `SubtitleDialog`, and per-track Translate and Resync becoming queued actions —
+> is **release 0.8.15**, not shipped in 0.8.14. Its audit is at
+> `docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.
+
+**The Library panel is the workbench.** *(Release 0.8.15.)* Opening a file gives a fixed action bar
 — *Repair · Subtitles · Audio · Metadata · Name* — and each action opens inline
 beneath it with the track list still visible. `SubtitleDialog` is deleted; its
 contents become inline steps. The per-track **Translate** and **Resync** become
@@ -458,7 +472,9 @@ queued actions like every other, removing the second implementation and the
 orphaning defect.
 
 **One word: Actions.** The toolbar menu is renamed from *Bulk* to **Actions**
-and carries the same list as the per-file menu, applied to the selection.
+and carries the same list a row's own Actions menu does, applied to the selection.
+~~There was no per-file menu to carry the same list as~~ — *0.8.14 created the
+one list (`LIBRARY_ACTIONS`) and both menus that render it.*
 *Repair* is one item in it. The row keeps a direct *Repair* button.
 
 *Force lossless remux* and *Force transcode* stop being separate menu items and
@@ -471,7 +487,8 @@ is `SubtitleDialog`.
 
 **Selection, consistently.** The header select-all box and shift-click range
 selection work the same in all three lists; the Queue gains the header box it
-lacks.
+lacks. *(It already had one; 0.8.14 made the three lists agree on what the
+boxes and shift-click do with ticks a filter covers.)*
 
 **Settings: 12 sections → 7.**
 

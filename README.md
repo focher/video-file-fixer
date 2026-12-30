@@ -20,7 +20,7 @@ commentary track — carries the default flag.
 ## What it checks
 
 Every check in the list below is a module of its own, and so is every repair.
-**Settings → Checks & repairs** lists all forty, each with a switch and a plain
+**Settings → Rules** lists all forty, each with a switch and a plain
 English account of what it looks for, how it decides, and what you give up by
 turning it off. Nothing is hidden behind a general "strictness" dial: if a rule
 is reporting something you do not care about, you can read exactly what it does
@@ -75,13 +75,34 @@ and the **Fixable** and **Blocked** chips split the library by whether
 Video File Fixer can repair a file at all. **Clear list** empties the library —
 Video File Fixer forgets what it has scanned, and the files themselves are untouched.
 
-Nothing is written until you ask, per file or for the selection:
+Nothing is written until you ask, per file or for the selection. A row has an
+**Actions** menu, and the toolbar above each list has one that does the same
+things to whatever is ticked. **Repair** is one of them, and it carries its own
+options for how this run goes:
 
-| Action | Behaviour |
+| Repair option | Behaviour |
 | --- | --- |
-| **Repair** | Use the file's own mode — see *Repair modes* below. |
-| **Safe remux** | Apply every fix that is a stream copy. Skips files needing a re-encode. |
-| **Force transcode** | Also re-encode the video, with GPU acceleration where available. |
+| **Each file's own mode** | Use the file's own mode — see *Repair modes* below. |
+| **Lossless fixes only** | Apply every fix that is a stream copy. A file needing a re-encode is skipped. |
+| **Allow a re-encode** | Also re-encode the video where a remux cannot fix it, with GPU acceleration where available. |
+
+The dialog re-counts what will happen as you change the option. The row also keeps
+a direct **Repair** button, which uses the file's own mode and refuses a file that
+mode cannot fix, saying why.
+
+Rescan is not an action: it re-reads the list, and sits with the list controls.
+
+### Settings
+
+Settings has seven sections, each named for the question you arrive with:
+**Rules** (what makes a file correct, with the dials each rule reads on its own
+card), **Actions** (what you can ask for on a file, and what each does by
+default), **Repair modes** (what a repair may do, per folder and file),
+**Places** (where repaired files, originals and temporary copies go),
+**Connections** (services, keys and the remote host), **Watch folders** (the one
+part that acts unattended) and **Advanced** (binaries, extensions, and how hard
+this machine works). A dial that more than one rule reads appears on each of
+their cards, edits the same value, and says which other rules use it.
 
 ### Checks and repairs are modules
 
@@ -120,7 +141,7 @@ there would be nowhere to keep a change to one.
 
 ### Writing your own rule
 
-**Settings → Checks & repairs → New rule** opens an editor with two views of
+**Settings → Rules → New rule** opens an editor with two views of
 the same rule, switchable at any time.
 
 **Blocks** is the one that opens first. Everything a rule can ask about is
@@ -295,7 +316,7 @@ Settings → Actions, and wherever you put them in it; a service that does not
 know the file is skipped and the next is tried. Put them ahead of themoviedb.org
 and it is asked only about files they have never heard of, which is the
 ordinary case for anything imported by hand. A path match is stated as such on
-screen, and in a bulk lookup those rows arrive ticked: a file name whose year
+screen, and in a lookup over a selection those rows arrive ticked: a file name whose year
 disagrees with the film's is a fact about the file name.
 
 An episode is taken from the file Sonarr imported rather than from the numbers
@@ -342,7 +363,7 @@ ships on. With it off nothing is read and nothing is asked. Some
 files are not given one: a file on its way to Matroska, which has nowhere to
 hold a picture, and a file that already carries one. A repair set to Report
 only is not given one either, because a hidden picture left beside a film is a
-thing written. **Bulk → Give artwork**, below, is the exception to the
+thing written. **Actions → Give artwork**, below, is the exception to the
 *looking*: pressing it is the instruction, so Report only is not a reason for
 the run to pass a file over, and a picture found for one is counted as *given
 a picture* like any other. Writing is not excepted. The repair the run queues
@@ -389,13 +410,13 @@ Tick one to switch it on, and move it where you want it.
 film or series, so something has to say which it is. That is the same naming
 list as everywhere else (Settings → Actions → *Who names a file*). It is
 consulted at most once for a file and only when the walk reaches a source that
-needs the answer, and a bulk run takes its answer only when it is confident: a
+needs the answer, and a run over a selection takes its answer only when it is confident: a
 wrong poster written into somebody's film is worse than none. With nothing in
-that list set up, a bulk run can only look next door. Apple is sent the title it is asked
+that list set up, such a run can only look next door. Apple is sent the title it is asked
 about and nothing else about the file.
 
 **Giving a whole selection artwork.** In the Library, select the files and
-choose **Bulk → Give artwork**. It goes through them one file at a time, and
+choose **Actions → Give artwork**. It goes through them one file at a time, and
 **Stop** ends it after the file it is on, which is finished first; what it never reached is left as it
 was. It does not write into the films itself: it finds each picture, puts it
 beside the film, and queues one repair per file that was given one, to write
@@ -645,8 +666,8 @@ Set a folder, or a single file, from the row's details in the library; Settings 
 the library yet. A row whose mode is not the default says so next to its
 *details* link.
 
-**Safe remux** and **Force transcode** are one-off actions and ignore the mode —
-except report-only, which is never written to by either.
+Repair's **Lossless fixes only** and **Allow a re-encode** options are for one run
+and override the mode — except report-only, which is never written to by either.
 
 A repair uses the stored scan only if the file on disk has not changed since
 (same size and modification time); otherwise it probes the file again first.
@@ -1216,7 +1237,7 @@ command will run before anything touches the disk.
   the preferred
   final encoding, and the H.264 level ceiling.
 - Dolby Vision profile 5 can be converted to plain HDR10, which is off by
-  default (Settings → Compatibility). It is a full re-encode through
+  default (Settings → Rules, on the Dolby Vision card). It is a full re-encode through
   libplacebo, and the Dolby Vision layer is deliberately dropped: profile 5
   has no HDR10 base layer, so relabelling it 8.1 leaves a file that still
   renders with the wrong colours. The conversion is only offered where the
