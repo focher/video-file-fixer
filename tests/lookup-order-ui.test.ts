@@ -83,9 +83,23 @@ describe('whether a source is set up', () => {
   })
 })
 
-const metadataStart = panel.indexOf('function ActionsSection')
-const metadataEnd = panel.indexOf('\n}\n', metadataStart)
-const metadataSection = panel.slice(metadataStart, metadataEnd === -1 ? undefined : metadataEnd)
+/**
+ * The source from `start` to the first `end` after it. A marker that is not
+ * there throws: an `indexOf` of -1 would quietly turn the slice into "the rest
+ * of the file", which still contains everything these tests look for, and a
+ * test that cannot fail is worse than none.
+ */
+function sliceBetween(source: string, start: string, end: string): string {
+  const from = source.indexOf(start)
+  if (from === -1) throw new Error(`start marker not found: ${start}`)
+  const to = source.indexOf(end, from)
+  if (to === -1) throw new Error(`end marker not found after "${start}": ${end}`)
+  return source.slice(from, to)
+}
+
+// The source is read with its whitespace collapsed, so a closing brace on its own
+// line cannot be searched for; the next function down is the end of this one.
+const metadataSection = sliceBetween(panel, 'function ActionsSection', 'function ModelField(')
 const naming = metadataSection.slice(
   metadataSection.indexOf('label="Who names a file"'),
   metadataSection.indexOf('label="Artwork"')
@@ -94,8 +108,7 @@ const artwork = metadataSection.slice(metadataSection.indexOf('label="Where artw
 
 // The keys, the PIN and the services that need an address: Connections, which
 // ends where the remote host block is drawn into it.
-const connectionsStart = panel.indexOf('function ConnectionsSection')
-const connectionsSection = panel.slice(connectionsStart, panel.indexOf('<RemoteHost {...props} />', connectionsStart))
+const connectionsSection = sliceBetween(panel, 'function ConnectionsSection', '<RemoteHost {...props} />')
 
 describe('the Settings screen', () => {
   it('renders the naming list, then the artwork list, in the Actions section', () => {

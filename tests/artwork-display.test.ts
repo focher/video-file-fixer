@@ -281,8 +281,11 @@ describe('saying where artwork comes from', () => {
   it('still names TMDB where the API key is the subject', () => {
     // The key field is in Connections now, so that is what is counted: the
     // introduction, the field's own label and the pointer to where the key is issued.
+    // A missing marker must fail, not widen the slice to the rest of the file.
     const from = settings.indexOf('export function ConnectionsSection')
-    const connections = settings.slice(from, settings.indexOf('<RemoteHost {...props} />', from))
+    const to = settings.indexOf('<RemoteHost {...props} />', from)
+    if (from === -1 || to === -1) throw new Error('the Connections section markers are not in SettingsPanel.tsx')
+    const connections = settings.slice(from, to)
     expect(connections.match(/themoviedb\.org/g)!.length).toBe(3)
   })
 
