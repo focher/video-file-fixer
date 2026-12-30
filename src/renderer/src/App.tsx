@@ -1591,8 +1591,18 @@ export default function App(): React.JSX.Element {
                       // before anybody can react, and this hint is the last
                       // place they find that out beforehand.
                       //
-                      // It says which files, and that is the correction
-                      // this sentence needed. It read "every file it does
+                      // And "how many and why", not "which and why".
+                      // `artworkRunProblems` filters to `could-not-look`
+                      // alone, so the only outcome the banner names file
+                      // by file is the one that is not in this sentence's
+                      // list. The two refusals and "not an MP4" reach the
+                      // screen as a count and one sentence shared between
+                      // them, which is deliberate — four hundred copies of
+                      // one reason is a wall of text — but it is not
+                      // "which".
+                      //
+                      // It says which files are renamed, and that is the
+                      // correction this sentence needed. It read "every file it does
                       // not skip", whose own list of skips is the three
                       // refusals above — so a file the sources had no
                       // picture for was not skipped by that reckoning and
@@ -1601,7 +1611,7 @@ export default function App(): React.JSX.Element {
                       // found for (`artworkRunQueued`), and the rename is
                       // that repair's, so the sentence is about those files
                       // and says what becomes of the rest.
-                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why. A file a picture is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
+                      hint: 'Find a picture for the selected files that have none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says how many and why. A file a picture is found for is also renamed to your naming pattern, where that changes the name, as any repair does; one nothing is found for is left exactly as it was',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which
