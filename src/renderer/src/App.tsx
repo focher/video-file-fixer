@@ -39,14 +39,7 @@ import { summarizeRepair, type RepairSummary } from '@shared/bulk.js'
 import { looksLikeEpisode } from '@shared/plex/naming.js'
 import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
-import {
-  ARTWORK_REFUSAL_WORDS,
-  artworkRunQueued,
-  describeArtworkRun,
-  isArtworkRefusal,
-  type ArtworkRefusal,
-  type ArtworkRunReport
-} from '@shared/plex/library-artwork.js'
+import { artworkRunQueued, type ArtworkRunReport } from '@shared/plex/library-artwork.js'
 import {
   anythingAskable,
   howToSetUpNaming,
@@ -62,6 +55,7 @@ import WhatsNewDialog from './components/WhatsNewDialog.js'
 import SubtitleDialog from './components/SubtitleDialog.js'
 import RemoteBrowser from './components/RemoteBrowser.js'
 import JobsPanel from './components/JobsPanel.js'
+import ArtworkRunBanner from './components/ArtworkRunBanner.js'
 import SettingsPanel from './components/SettingsPanel.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { actionableSelection, pruneSelection, selectThrough } from '@shared/selection.js'
@@ -158,21 +152,6 @@ function readArrivalSort(): IntakeSortState {
   } catch {
     return DEFAULT_INTAKE_SORT
   }
-}
-
-/**
- * How many files one refusal skipped, and why, or nothing if it skipped none.
- *
- * One sentence for the whole run rather than one per row: the reason is the
- * same for every file it refused — a setting, or where the library is — and
- * four hundred copies of it is a wall of text saying one thing four hundred
- * times. The rows keep their own copy for anything that lists them.
- */
-function artworkSkipped(report: ArtworkRunReport, outcome: ArtworkRefusal): string {
-  const skipped = report.rows.filter((row) => row.outcome === outcome).length
-  if (skipped === 0) return ''
-  const them = skipped === 1 ? '1 file was' : `${skipped} files were`
-  return `${them} skipped rather than copied. ${ARTWORK_REFUSAL_WORDS[outcome]} `
 }
 
 /** The folders to re-scan for "Refresh all": every scan root, minus any inside another. */
@@ -1755,49 +1734,11 @@ export default function App(): React.JSX.Element {
               ) : null}
 
               {artworkReport ? (
-                <div className="banner">
-                  <strong>Artwork: {describeArtworkRun(artworkReport)}.</strong>{' '}
-                  {artworkReport.stopped
-                    ? `Stopped \u2014 ${artworkReport.notReached} not looked at, and untouched. `
-                    : ''}
-                  <span className="muted">
-                    {artworkReport.rows.some((row) => row.outcome === 'given')
-                      ? 'Each file given one has a repair on the Jobs tab, which writes the picture into the header without copying the film. '
-                      : ''}
-                    {artworkReport.rows.some((row) => row.outcome !== 'given' && !isArtworkRefusal(row.outcome))
-                      ? 'The rest were left exactly as they were. Nothing found and nothing to put it in are not faults \u2014 those files are fine and are missing only a picture. '
-                      : ''}
-                    {/*
-                      The refusals, which are not about the files at all.
-                      Said separately from the line above because they are
-                      not "nothing to do": the picture was there to be
-                      written, and the only way left to write it was to copy
-                      the film — which is the one thing this app will not do
-                      for a poster, over a selection, however many files it
-                      is. Each row carries the same sentence; it is said once
-                      here rather than four hundred times.
-                    */}
-                    {artworkSkipped(artworkReport, 'another-machine')}
-                    {artworkSkipped(artworkReport, 'not-in-place')}
-                    {/*
-                      Said only when it is both true and worth acting on: a
-                      file nobody is beside can only be given a picture once
-                      something has identified it, and nothing here can.
-                      Precisely what is missing, too \u2014 the pictures are
-                      looked up online and want no key; it is the matching
-                      that wants a service.
-                    */}
-                    {artworkReport.rows.some((row) => row.outcome === 'nothing-found') &&
-                    settings &&
-                    !anythingAskable(settings, 'movie') &&
-                    !anythingAskable(settings, 'tv')
-                      ? `Nothing is set up to work out which film or episode a file is, so this could only look at the files beside each one. ${howToSetUpNaming(settings, 'either')} The pictures themselves are looked up online and need no key of their own.`
-                      : ''}
-                  </span>
-                  <button className="ghost" style={{ marginLeft: 8 }} onClick={() => setArtworkReport(undefined)}>
-                    Dismiss
-                  </button>
-                </div>
+                <ArtworkRunBanner
+                  report={artworkReport}
+                  settings={settings}
+                  onDismiss={() => setArtworkReport(undefined)}
+                />
               ) : null}
 
               {cleaned.length > 0 ? (

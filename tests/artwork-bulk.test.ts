@@ -1376,7 +1376,7 @@ describe('giving a whole selection its artwork', () => {
    * keeps coming back in, so both halves are held here: the promise stays,
    * and beside it the sentence that makes it true.
    */
-  it('says on the button and in the banner what the run will not do', async () => {
+  it('says on the button what the run will not do', async () => {
     const source = await readFile(app, 'utf8')
     const item = source.slice(source.indexOf("key: 'artwork'"), source.indexOf("key: 'metadata'"))
     // The hint itself, not the comment above it: a comment explaining the
@@ -1412,10 +1412,15 @@ describe('giving a whole selection its artwork', () => {
     // all for somebody who has cleared the pattern — for whom "leave names
     // alone" is a real answer and nothing is renamed.
     expect(hint, 'and only where it changes the name').toContain('where that changes the name')
-    // The banner names each refusal by itself, so the one somebody can undo
-    // is not counted in with the one they cannot.
-    expect(source).toContain("artworkSkipped(artworkReport, 'another-machine')")
-    expect(source).toContain("artworkSkipped(artworkReport, 'not-in-place')")
+    /*
+     * The banner's half of this moved out of `App.tsx` and into
+     * `ArtworkRunBanner`, and with it out of a source-text assertion: that
+     * each refusal is named by itself — so the one somebody can undo is not
+     * counted in with the one they cannot — is now pressed on the rendered
+     * banner, which is now a component that can be mounted and asked —
+     * which a sentence buried four levels inside the Library tab could not
+     * be, and which is why it moved.
+     */
   })
 
   /*
