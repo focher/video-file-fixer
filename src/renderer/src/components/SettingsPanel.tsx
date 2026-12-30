@@ -823,6 +823,27 @@ function MetadataSection(props: SettingsPanelProps): React.JSX.Element {
         />
       </Field>
 
+      {/*
+        * Where Apple's pictures come from, said beside the list that offers them.
+        *
+        * Not a licence term, and not written as one. TheTVDB's credit exists
+        * because its terms require it; Apple's does not, because this program
+        * reaches tv.apple.com through the addresses its own web player uses,
+        * with no key and no registration, so there is no agreement for a
+        * notice to satisfy. The reason for it is smaller and still enough: a
+        * person looking at a picture should be able to find out where it came
+        * from, as they can for the other two sources, and the disclaimer is
+        * true.
+        *
+        * Unconditional, like the TMDB one beside its field, rather than hung
+        * off the order, because a condition that happens to be false is how an
+        * attribution goes missing, and this one costs a line.
+        */}
+      <p className="section-hint">
+        Pictures from Apple TV are fetched from tv.apple.com. Video File Fixer is not endorsed by or affiliated with
+        Apple.
+      </p>
+
     </section>
   )
 }

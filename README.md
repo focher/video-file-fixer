@@ -330,6 +330,123 @@ the ones built into it, and they are read from the saved settings when a
 request is made rather than passed in alongside one. Naming Radarr on one port
 does not let anything reach a different service on another.
 
+### Artwork
+
+A file's picture is the cover art in its MP4 header, which is what Plex shows
+as its poster. Video File Fixer can find one for a file that has none, from
+several places you choose and order, and over a selection it writes it in
+without copying the film.
+
+It is on or off with **Give files artwork** under Settings → Metadata, and it
+ships on. With it off nothing is read and nothing is asked. Two kinds of
+file are not given one: a file on its way to Matroska, which has nowhere to
+hold a picture, and a file that already carries one. Whoever put that picture there knew something Video File Fixer
+does not, so replacing it is something you ask for by hand, for the one file
+you are looking at, with **Replace the artwork this file already has** on its
+metadata screen. That screen also shows the picture a file carries, lets you
+copy it out of a file that has one, and takes one pasted in, which is then the
+picture that is written; nothing is looked for while one is there.
+
+**Where a picture comes from.** *Where artwork comes from*, in the same
+place, lists five sources:
+
+| | |
+| --- | --- |
+| **Files next door** | The picture another file in the same folder already carries. For a film, another copy or edition of that film, matched by name. For an episode, another episode of the same series where the series is known, the nearest season first. A folder looking alike is why it is first by default. |
+| **Apple TV** | The catalogue at tv.apple.com. Needs no key and no account. |
+| **Radarr** | The picture Radarr already holds for the film, fetched from Radarr itself. Films only. Needs its address and key under Services. |
+| **Sonarr** | The picture Sonarr already holds for the series, fetched from Sonarr itself; every episode gets the series' own. Series only. Needs its address and key under Services. |
+| **themoviedb.org** | A poster or backdrop for almost anything. Needs the key from Settings → Metadata. |
+
+**The list is the order and the switch.** A ticked source is asked from the
+top down and the first with a picture for the file is used. A source that is not
+ticked, which Settings lists under *Not asked*, is not asked at all: there is
+no separate on/off beside each one, because being in the list is the switch. A
+source that has no picture for the file, or that fails, is skipped and the next
+is tried. **Shape to fetch** chooses a tall poster or
+a wide image from the services, which each give the nearest they have; a
+picture copied from a neighbour keeps the shape that neighbour has.
+
+A source can be ticked and still not asked, because it is not set up. Radarr
+without an address, themoviedb.org without a key: the row says *Switched on, but
+not set up* and says what is missing, and the file is not looked up on its
+behalf. Neighbours and Apple need nothing, so they are never in that state.
+
+Radarr and Sonarr ship unticked, for a machine that already has settings as
+well as for a new one, so neither is asked about anything until you tick it.
+Out of the box the order is files next door, then Apple, then themoviedb.org.
+Ticking Radarr or Sonarr puts it ahead of the next source after it in the list
+Settings keeps (Radarr, then Sonarr, then themoviedb.org, after Apple), which
+from the default is before themoviedb.org, and you can move it from there.
+
+**Who the file is.** Every source but the folder is asked about a particular
+film or series, so something has to say which it is. That is the same naming
+list as everywhere else (Settings → Metadata → *Who names a file*). It is
+consulted at most once for a file and only when the walk reaches a source that
+needs the answer, and a bulk run takes its answer only when it is confident: a
+wrong poster written into somebody's film is worse than none. With nothing in
+that list set up, a bulk run can only look next door. Apple is sent the title it is asked
+about and nothing else about the file.
+
+**Giving a whole selection artwork.** In the Library, select the files and
+choose **Bulk → Give artwork**. It goes through them one file at a time, and
+**Stop** ends it within the file it is on; what it never reached is left as it
+was. It does not write into the films itself: it finds each picture, puts it
+beside the film, and queues one repair per file that was given one, which
+writes it into the header and shows on the Jobs tab. Each of those repairs
+takes an instant backup first where the file system can, and also gives the
+file its name under your naming pattern, where that changes it, as any repair
+does.
+
+When it finishes, the banner counts what became of every file, in these words:
+
+| | |
+| --- | --- |
+| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header turns out to have no room the repair says *no room beside the header for a picture* and the file is unchanged. |
+| **already had one** | The file already carries one, and nothing was asked. |
+| **already waiting on one** | A picture is already waiting beside it — one you pasted and have not saved, or one staged for a repair that has not run. Left alone, because it is your choice. |
+| **nothing found** | The sources had no picture for it, or could not be asked. The file is untouched. |
+| **cannot carry one** | Not an MP4, judged by what is inside as well as by the name; there is nowhere to put a picture. |
+| **on another machine** | The film is on the machine Settings → Remote host points at. Skipped. |
+| **would have had to be copied** | Repairs are set to be written somewhere other than over the original. Skipped. |
+| **could not be looked at** | The one failure. Listed by name with the reason, and the rest of the run carries on. |
+
+The last two before it are refusals and not faults in a file. The banner says
+once, for the whole run, how many files each skipped and why. For the second the
+fix is Settings → Output → *Write repaired files* → *Replace the original*,
+and then running it again. The three answers above them are decided first, so a
+selection that already had its pictures says so and is not reported as refused;
+any other file is refused before a picture is looked for.
+
+**It never copies a film for a picture.** A run over a selection refuses what
+it could only do by writing the whole film out again, which is what the two
+refusals are: a library on another machine, and repairs set to be written
+anywhere but over the original. A run over four hundred files would otherwise
+be four hundred copies of a library this app is only supposed to read. The one
+file whose metadata screen you opened is different, and is treated as such: you
+chose it and can watch it finish, so under those same two conditions it takes
+the ordinary repair, which does copy the film.
+
+**It never appends a header.** A picture written into a header that is not
+being rewritten goes only where there is room already: the header's own space
+and the padding directly behind it, which `+faststart` often leaves a few
+megabytes of, against a poster's hundred-odd kilobytes. Where it does not fit
+it is not written, and the job log says why. Making room would mean putting the
+header after the film, which is the fault this app exists to fix, and a poster
+is not worth that. The rule is the same in Arrivals and for a picture you
+pasted. When a file is being rewritten anyway the picture goes in with the
+rewrite.
+
+**Arrivals** gives a file coming through a watch folder a picture from the same
+list, skipping the same two kinds of file, on the file it makes — the one in the
+watch folder is not written to.
+
+Pictures from Apple TV are fetched from tv.apple.com through the addresses its
+own web player uses, which are not a published API: there is no key to give and
+no agreement behind them, so Apple could change them without notice, and when
+that happens the source simply stops answering and the next is tried. Video
+File Fixer is not endorsed by or affiliated with Apple.
+
 ### Subtitles
 
 **Subtitles**, on any row, is a workshop for one film. It is deliberately not
