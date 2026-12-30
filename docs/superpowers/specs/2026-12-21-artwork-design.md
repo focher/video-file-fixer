@@ -449,8 +449,10 @@ not used for images — it is text-only and scoped to `api.themoviedb.org/3/`.
 `withDefaults` iterates `DEFAULT_SETTINGS`, so no migration is needed.
 
 Two settings and no more is **my call**: the source ladder, the per-season
-cache, the never-replace rule and the never-remux-for-a-picture rule are all
-behaviour this design fixes rather than things to configure. Each is a line in
+cache, the rule that a file's existing picture is replaced only when asked for
+by hand, and the rule that a run over a selection does not copy a film for a
+picture (a single file somebody is looking at may be; `runner.ts:1880-1911`)
+are all behaviour this design fixes rather than things to configure. Each is a line in
 the code with a comment, not a checkbox.
 
 ### 8.1 What `artwork` governs: the search, not a paste
@@ -478,7 +480,7 @@ It was checked by reading, and no test pins it (see the last paragraph).
   the staged picture on the edit as `artworkPath` (`MetadataDialog.tsx:291`)
   and ticks the box that asks for it (`MetadataDialog.tsx:369-370`). Staging
   the file reads the settings only to find out which machine the file is on
-  (`tauri.ts:962-964`). The staging step hands a chosen picture straight back
+  (`bridge/tauri.ts:962-964`). The staging step hands a chosen picture straight back
   at `library-artwork.ts:233`, which is *above* the gate at `:234`; that
   ordering is what makes this true, and is commented there for the sake of
   cleanup, so it should be kept for this reason as well. The write itself,
@@ -494,8 +496,11 @@ It was checked by reading, and no test pins it (see the last paragraph).
 What this does *not* say. "Not held back" is about the setting, not a promise
 that the picture lands: the write can still be refused for the reasons it
 always could — no room beside the header, a file that is not an MP4, a picture
-that is gone by the time the job runs — and each says so in the log
-(`runner.ts:1812-1852`). The paste control is also only offered where the
+that is gone by the time the job runs. The in-header write logs its own
+refusals (`runner.ts:1812-1855`), but not every refusal reaches it: a file
+that is not an MP4 is declined silently before it (`runner.ts:1921`), and on
+the remux path a staged picture that has vanished is left out without a line
+(`runner.ts:2415-2426`). The paste control is also only offered where the
 answer is a write to the file in front of the user and the container can hold
 a picture (`pasted-artwork.ts:128`, `:142`); on the arrivals screen it is
 absent, because nothing in the conveyor would read it. The setting's hint says
@@ -546,15 +551,15 @@ repair purpose, in an app whose job is repair.
 A user who wants a file's picture gone should use a tag editor such as Subler.
 Afterwards the file is a file with none, which is what this app looks for: with
 *Give files artwork* on, a later repair or *Give artwork* run over it would
-find it a picture. Switch the setting off, or leave the file out of the
+look for a picture for it. Switch the setting off, or leave the file out of the
 selection, if that is not wanted.
 
 Three things this is **not**, because each could be read into it:
 
 - It is not "the app never takes a picture out of a file". A repair into
   Matroska leaves embedded artwork behind, because Matroska has no way to mark
-  a still image as cover art (`command.ts:296-301`), and the plan says so
-  (`drop-cover-art.ts:29-35`). That is a consequence of the container, not a
+  a still image as cover art (`command.ts:296-301`), and the plan says so,
+  when that rule is on and the repair does something (`drop-cover-art.ts:21-23`, `:29-35`). That is a consequence of the container, not a
   removal feature, and it is why §3 rules Matroska out.
 - It is not "the metadata screen cannot remove one". Its track table lists an
   embedded picture as a video track and offers *Remove* on it
