@@ -31,7 +31,7 @@
  */
 
 import type { CheckModule } from '../framework.js'
-import { isUndefinedLanguage, languageName, normalizeLanguage } from '../../../languages.js'
+import { isKnownLanguage, isUndefinedLanguage, languageName, normalizeLanguage } from '../../../languages.js'
 import { isTextSubtitle } from '../../rules.js'
 import { forcedAgainstALargerTrack } from '../../subtitle-kind.js'
 import { effectiveLanguage } from './track-language.js'
@@ -89,7 +89,9 @@ export const subtitleTrackNames: CheckModule = {
     'full set of names can take two runs. A forced name is only written where the track was measured ' +
     'against a larger subtitle track in the same file, because the alternative is flagging the only ' +
     'subtitle track on a short episode as forced, which makes Plex hide it. A track the file has already ' +
-    'flagged is taken at its word, and a track with no language tag is left to the language rules.',
+    'flagged is taken at its word. A track with no language tag of its own is named in whatever language ' +
+    'the language rules are about to give it, so that the name and the tag agree — which on a file they ' +
+    'have nothing to go on means neither, and the track is left alone.',
   ifDisabled:
     'Subtitle tracks keep whatever names they have, which in most libraries is none at all, and the client ' +
     'subtitle menu shows a list of identical entries. Nothing is dropped and no flag is changed.',
@@ -152,6 +154,16 @@ export const subtitleTrackNames: CheckModule = {
       // language rules are what fill that in, and a file where they have
       // nothing to go on is a file to leave alone.
       if (isUndefinedLanguage(language)) continue
+      /*
+       * And a tag this app does not recognise is not a language either.
+       * `normalizeLanguage` passes an unknown code straight through and
+       * `languageName` then shouts it back — a track tagged `qaa` would be
+       * named `QAA (SDH)`, which says nothing to anybody. One of those is
+       * worse than ugly: a tag of `cc` yields the name `CC`, which this
+       * app's own `looksSdh` reads back as hearing-impaired. A name we
+       * cannot read correctly is the one thing this rule must not write.
+       */
+      if (!isKnownLanguage(language)) continue
 
       if (identity === 'forced' && !stream.disposition.forced && !forcedAgainstALargerTrack(stream, subtitles)) {
         // Nothing larger in the file to have measured it against, so the
@@ -162,8 +174,24 @@ export const subtitleTrackNames: CheckModule = {
       }
 
       const title = nameFor(identity, language)
+      /*
+       * Asked of the plan as it stands and not only of the file, the same
+       * way the language above is. `track-forced-subtitle` is not
+       * `startsOff`, so on the common case — a classified forced track with
+       * a larger sibling — it has already put this exact instruction on the
+       * plan. The mux merges the two and writes the flag once, but every
+       * line that counts changes counts them both, and the plan would
+       * announce two flag fixes for one flag on one track.
+       *
+       * Only `forced` needs the question. Nothing else in the app writes a
+       * hearing-impaired flag or a track name, and a guard against a writer
+       * that does not exist is a guard nobody will maintain.
+       */
+      const askedAlready = state.trackChanges.some(
+        (change) => change.streamIndex === stream.index && change.setForced === true
+      )
       const wantsName = (stream.title ?? '') !== title
-      const wantsForced = identity === 'forced' && !stream.disposition.forced
+      const wantsForced = identity === 'forced' && !stream.disposition.forced && !askedAlready
       const wantsHearingImpaired = identity === 'sdh' && !stream.disposition.hearingImpaired
       if (!wantsName && !wantsForced && !wantsHearingImpaired) continue
 
@@ -220,6 +248,10 @@ export const subtitleTrackNames: CheckModule = {
       }
     ]
 
-    return { findings, signals: { trackChanges: changes, readSubtitleText: toRead } }
+    // `dropStreams` as well as the change itself, which is what every other
+    // dropping check signals. The checks after this one — `track-order`
+    // among them — filter on that list, and without it they go on reasoning
+    // about a track that will not be in the output.
+    return { findings, signals: { trackChanges: changes, dropStreams: leftOut, readSubtitleText: toRead } }
   }
 }

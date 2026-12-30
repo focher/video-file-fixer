@@ -1,10 +1,11 @@
 /**
  * What a track change says, in the words every surface uses to say it.
  *
- * A `TrackPlanChange` is read in five places that all have to enumerate its
+ * A `TrackPlanChange` is read in six places that all have to enumerate its
  * fields: the shared report, the job log, the facet chips, the edit-only
- * plan's summary line, and the repair that announces the metadata pass. Each
- * of them had its own list, and the lists had drifted — the report never
+ * plan's summary line, the repair that announces the metadata pass, and the
+ * repair that withdraws a subtitle default MP4 will not honour. Each of them
+ * had its own list, and the lists had drifted — the report never
  * mentioned a track's name or its retiming, the facets never counted a
  * hearing-impaired flag, and the repair that writes the flags would not say
  * it was writing one.

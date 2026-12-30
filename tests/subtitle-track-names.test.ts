@@ -46,6 +46,18 @@ const changesTo = (result: AnalysisResult, index: number) =>
 const isDropped = (result: AnalysisResult, index: number): boolean =>
   changesTo(result, index).some((change) => change.drop === true)
 
+/**
+ * The forced flag as *this* rule asked for it.
+ *
+ * Asked of the change carrying the name, because `track-forced-subtitle` is
+ * not `startsOff` and writes the same flag from the same classification: a
+ * predicate that scanned every change touching the track would stay green
+ * with this rule's own instruction deleted.
+ */
+const nameChangeFlaggedForced = (result: AnalysisResult, index: number): boolean =>
+  changesTo(result, index).find((change) => change.setTitle !== undefined)?.setForced === true
+
+/** The flag as the plan carries it, whichever rule put it there. */
 const wasFlaggedForced = (result: AnalysisResult, index: number): boolean =>
   changesTo(result, index).some((change) => change.setForced === true)
 
@@ -95,6 +107,38 @@ describe('the names it writes', () => {
     expect(wasFlaggedForced(result, 2)).toBe(true)
   })
 
+  it('asks for the forced flag once, where the rule next door has asked already', () => {
+    // Both rules read the same classification and `track-forced-subtitle`
+    // ships switched on, so this is the ordinary case rather than a corner.
+    // The mux merges two changes on one stream; every line that counts them
+    // does not, and the plan announced two flag fixes for one flag.
+    // "Prefer forced subtitles" off, so the default-subtitle rule has no
+    // view about this track and the forced flag is the only one in play.
+    const result = analyse(
+      [
+        subtitle({ index: 2, cueCount: 120, identity: 'forced', identityConfidence: 'counted' }),
+        subtitle({ index: 3, cueCount: 3_000 })
+      ],
+      { ...ON, preferForcedSubtitles: false }
+    )
+
+    expect(changesTo(result, 2).filter((change) => change.setForced === true)).toHaveLength(1)
+    const labels = result.plan.actions.map((action) => action.label)
+    expect(labels.some((label) => label.includes('1 track flag and 1 track name'))).toBe(true)
+  })
+
+  it('writes the forced flag itself where the rule next door is switched off', () => {
+    const result = analyse(
+      [
+        subtitle({ index: 2, cueCount: 120, identity: 'forced', identityConfidence: 'counted' }),
+        subtitle({ index: 3, cueCount: 3_000 })
+      ],
+      { ...ON, disabledModules: ['check.track-forced-subtitle'] }
+    )
+
+    expect(nameChangeFlaggedForced(result, 2)).toBe(true)
+  })
+
   it('names a hearing-impaired track and flags it, once the words have been read', () => {
     const result = analyse([subtitle({ index: 2, cueCount: 2_000, identity: 'sdh', identityConfidence: 'read' })])
 
@@ -132,6 +176,17 @@ describe('the names it writes', () => {
       [subtitle({ index: 2, language: 'und', cueCount: 2_000, identity: 'full', identityConfidence: 'read' })],
       { ...ON, disabledModules: ['check.track-language-missing'] }
     )
+    expect(nameOf(result, 2)).toBeUndefined()
+  })
+
+  it('leaves a tag this app does not recognise unnamed', () => {
+    // `languageName` shouts an unknown code back at you, so this would be
+    // `QAA (SDH)`. One such tag is worse than ugly: `cc` would be written as
+    // the name `CC`, which this app's own `looksSdh` reads back as
+    // hearing-impaired.
+    const result = analyse([
+      subtitle({ index: 2, language: 'qaa', cueCount: 2_000, identity: 'sdh', identityConfidence: 'read' })
+    ])
     expect(nameOf(result, 2)).toBeUndefined()
   })
 
@@ -189,8 +244,12 @@ describe('the app can read back what it writes', () => {
     expect(looksForced(asWritten(nameOf(sdh, 2)))).toBe(false)
 
     // And the plain name says neither, which is the whole of what it claims.
-    expect(looksForced(asWritten(nameOf(full, 2)))).toBe(false)
-    expect(looksSdh(asWritten(nameOf(full, 2)))).toBe(false)
+    // Asserted present first: both predicates answer no to a track with no
+    // name at all, so without this the half that matters passes vacuously.
+    const plain = nameOf(full, 2)
+    expect(plain).toBe('English')
+    expect(looksForced(asWritten(plain))).toBe(false)
+    expect(looksSdh(asWritten(plain))).toBe(false)
   })
 })
 
@@ -199,12 +258,31 @@ describe('the app can read back what it writes', () => {
  * ------------------------------------------------------------------ */
 
 describe('the tracks it leaves out', () => {
-  it('drops a junk track', () => {
+  it('drops a junk track, and says so once', () => {
     const result = analyse([
       subtitle({ index: 2, cueCount: 3, identity: 'junk', identityConfidence: 'counted' }),
       subtitle({ index: 3, cueCount: 2_000, identity: 'full', identityConfidence: 'read' })
     ])
+
     expect(isDropped(result, 2)).toBe(true)
+    // The drop is signalled to the checks after this one as well as written
+    // as a change, and the repair that acts on that signal must not then
+    // announce the same drop again under the container's name.
+    expect(changesTo(result, 2).filter((change) => change.drop === true)).toHaveLength(1)
+  })
+
+  it('hides the track it is dropping from the checks that come after it', () => {
+    // `track-order` reasons about the first subtitle track in the file. A
+    // junk French track ahead of the real English one would otherwise be
+    // reported as the wrong first track and moved, both about a track that
+    // will not be in the output.
+    const result = analyse([
+      subtitle({ index: 2, language: 'fra', cueCount: 3, identity: 'junk', identityConfidence: 'counted' }),
+      subtitle({ index: 3, language: 'eng', cueCount: 2_000, identity: 'full', identityConfidence: 'read' })
+    ])
+
+    expect(result.findings.some((f) => f.code === 'subtitle-order-first-wrong')).toBe(false)
+    expect(result.plan.firstTracks?.subtitleStreamIndex).toBeUndefined()
   })
 
   it('keeps a junk track the file itself has flagged', () => {

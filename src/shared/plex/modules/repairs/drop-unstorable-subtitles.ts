@@ -25,10 +25,15 @@ export const dropUnstorableSubtitles: RepairModule = {
     if (state.dropStreams.length === 0) return {}
 
     const byIndex = new Map(subtitles.map((s) => [s.index, s]))
+    // A track another check has already planned to leave out is not this
+    // module's to announce. The two would be one drop in the output and two
+    // lines in the plan, and the second line would give the container as the
+    // reason for a track that is being left out for holding nothing.
+    const spokenFor = new Set(state.trackChanges.filter((change) => change.drop).map((c) => c.streamIndex))
     const trackChanges: TrackPlanChange[] = []
     for (const index of state.dropStreams) {
       const stream = byIndex.get(index)
-      if (!stream) continue
+      if (!stream || spokenFor.has(index)) continue
       trackChanges.push({
         streamIndex: stream.index,
         kind: 'subtitle',

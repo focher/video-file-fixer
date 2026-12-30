@@ -1,5 +1,5 @@
 /**
- * Writing the corrected language tags and default/forced flags.
+ * Writing the corrected language tags, track flags and track names.
  */
 
 import type { RepairModule } from '../framework.js'
@@ -8,19 +8,21 @@ import { tallyTrackChanges } from '../../track-changes.js'
 
 export const fixTrackMetadata: RepairModule = {
   id: 'repair.fix-track-metadata',
-  title: 'Fix track languages and flags',
-  summary: 'Writes the language tags and default/forced flags the checks worked out',
+  title: 'Fix track languages, flags and names',
+  summary: 'Writes the language tags, flags and track names the checks worked out',
   whatItDoes:
     'Carries out what the track checks decided: the language tags that were missing or written in a form no ' +
-    'player matches, and the default and forced flags that decide what plays when nobody chooses. The streams ' +
-    'themselves are copied untouched — this is a metadata rewrite, as fast as copying the file.',
+    'player matches, the default, forced and hearing-impaired flags that decide what plays and what comes up ' +
+    'when nobody chooses, and the names saying what each track is where a check worked one out. The streams ' +
+    'themselves are copied untouched — writing a flag or a tag is a metadata rewrite, as fast as copying the ' +
+    'file, though a name is not a fixed-width field and means the file is written again in full.',
   howItWorks:
-    'Collects every change the language, default-audio, default-subtitle and forced-subtitle checks produced ' +
-    'and writes them in one pass. Each change carries its own reason, listed in the plan before anything is ' +
-    'written, so there is no mystery about why a flag moved.',
+    'Collects every change the language, default-audio, default-subtitle, forced-subtitle and subtitle-name ' +
+    'checks produced and writes them in one pass. Each change carries its own reason, listed in the plan ' +
+    'before anything is written, so there is no mystery about why a flag moved or where a name came from.',
   ifDisabled:
     'The checks still report what is wrong with the track metadata, but nothing is corrected — the file comes ' +
-    'back with the same tags and flags it went in with.',
+    'back with the same tags, flags and names it went in with.',
   answers: [
     'language-missing',
     'language-nonstandard',
