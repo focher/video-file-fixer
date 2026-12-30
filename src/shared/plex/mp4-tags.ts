@@ -186,11 +186,16 @@ const PLAN_FIELDS: Record<keyof RepairPlan, 'header-safe' | 'needs-a-rewrite'> =
   requiresTranscode: 'header-safe',
   resyncSubtitles: 'header-safe',
   // Reading a track's words writes nothing into the file, so it is no reason
-  // to copy one. It is not a reason to skip the reading either: the header
-  // path runs the subtitle pass itself before it finishes, which costs a
-  // read of the film and is still far cheaper than rewriting one to find out
-  // what its subtitles are. An earlier note here said the tracks simply
-  // stayed undecided, and that was this field quietly turning a rule off.
+  // to copy one. It is not a reason to skip the reading either: all three
+  // header paths — the tag write, the picture, and the in-place edit — run
+  // the subtitle pass themselves before they finish, which costs a read of
+  // the film and is still far cheaper than rewriting one to find out what
+  // its subtitles are. Three, because this table governs all three and the
+  // first version of this fix reached only the last of them: an MP4 whose
+  // repair writes metadata tags takes the tag path, which runs ahead of the
+  // in-place edit, and that is the commonest shape on a library like this
+  // one. An earlier note here said the tracks simply stayed undecided, and
+  // that was this field quietly turning a rule off.
   readSubtitleText: 'header-safe',
   strategy: 'header-safe',
   targetContainer: 'header-safe',

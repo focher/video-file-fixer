@@ -284,6 +284,20 @@ interface RetimeOptions {
    */
   workingDirectory: string
   /**
+   * Where the repaired file ends up — `outputPath`, which is the path the
+   * next probe of this film will use.
+   *
+   * The classifier writes its verdicts down against this and not against
+   * the file it read them out of. On the common repair the two are the same
+   * string. Where they differ — a rename, or an output folder of its own —
+   * keying on the source would file the answers under a path nothing will
+   * ever probe again, and the read would be wasted on exactly the repairs
+   * that move a file. A repair that then fails leaves an entry under a path
+   * the film never reached, which nothing looks up and the next attempt
+   * re-reads: a miss, never a wrong answer.
+   */
+  destinationPath: string
+  /**
    * Read the words and do nothing else, for a caller with no mux to feed a
    * retimed track to. See the note where it is read.
    */
@@ -1605,34 +1619,8 @@ export class RepairRunner {
      */
     if (isMp4Container(result.file.extension)) await this.putArtworkInPlace(id, options, result.file.path)
 
-    /*
-     * And the words, where a rule asked for them.
-     *
-     * `readSubtitleText` is `header-safe`, which is right — reading a
-     * track's words writes nothing into the film — but this path used to
-     * return before the subtitle pass ever ran, so a language-tag and
-     * default-flag plan, which is the common shape on this library, never
-     * read a thing. Between that and the `strategy: 'none'` skip, a rule
-     * that asks for the words would almost never have got them.
-     *
-     * It is not free, and saying so is the honest part: an instant header
-     * edit becomes a pass over the film. The user reaches it only by
-     * switching on a rule that ships off, and having switched it on they
-     * want the names — so the rule's own description says what it costs.
-     *
-     * After the verify and before the rename, so the pass reads the file
-     * the patches went into and reads it under the path the classifier will
-     * key its answers on.
-     */
-    if (result.plan.readSubtitleText.length > 0) {
-      const scratch = await chooseScratch(outputPath, settings, this.host)
-      await this.retimeSubtitles(id, result, settings, signal, {
-        workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath),
-        // There is no ffmpeg run on this path for a retimed track to be an
-        // input to, so one would be a file left beside somebody's film.
-        wordsOnly: true
-      })
-    }
+    // After the verify, so the pass reads the file the patches went into.
+    await this.readSubtitleWords(id, options, outputPath, signal)
 
     // The edit is done and verified; the name is the last thing left. A
     // failure here leaves a correctly repaired file under its old name, which
@@ -1798,8 +1786,17 @@ export class RepairRunner {
    * file is unchanged, and nothing is going to rewrite it. Falling
    * through to the remux there would be a copy of the film nobody asked for,
    * which is exactly the thing being avoided.
+   *
+   * It takes the signal for the same reason the other two header paths do:
+   * a plan asking for the subtitles' words gets them before this finishes,
+   * and that is a pass over the film. See `readSubtitleWords`.
    */
-  private async tryArtworkOnly(id: string, options: EnqueueOptions, outputPath: string): Promise<boolean> {
+  private async tryArtworkOnly(
+    id: string,
+    options: EnqueueOptions,
+    outputPath: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
     const { result, settings } = options
     if (this.host.kind === 'remote') return false
     // Writing where the file lies is the whole point; somewhere else is a copy.
@@ -1832,6 +1829,10 @@ export class RepairRunner {
         'No file beside this one carries a picture, and no database answered with one. The edit asked for a ' +
           'picture and nothing else, so there is nothing left to do and the film was not copied.'
       )
+      // Even here, where nothing is written. This job is the whole of what
+      // is going to happen to this file, so a rule that asked for the words
+      // either gets them now or does not get them at all.
+      await this.readSubtitleWords(id, options, outputPath, signal)
       this.finishHeaderWrite(id, result.file.path, 'no artwork was found; the file is unchanged', undefined, 'blocked')
       return true
     }
@@ -1870,8 +1871,50 @@ export class RepairRunner {
      * and be swept into the fourth without the compiler saying so first.
      */
     const row = ARTWORK_ROW[written]
+    await this.readSubtitleWords(id, options, outputPath, signal)
     this.finishHeaderWrite(id, result.file.path, row.what, backupPath, row.outcome)
     return true
+  }
+
+  /**
+   * The words, on a repair that is not going to rewrite the film.
+   *
+   * `readSubtitleText` is `header-safe`, which is right — reading a track's
+   * words writes nothing into the film. What was wrong is that all three
+   * header paths returned before the subtitle pass was ever reached, so a
+   * rule that asked for the words silently did not get them, and the
+   * commonest plan on this library is one of the three: an MP4 whose repair
+   * writes metadata tags takes `tryTagsOnly`, which runs *ahead* of the
+   * in-place edit, and the naming rule asks for the words with an empty
+   * `trackChanges` on every file whose subtitle tracks are still undecided
+   * — which is every file until something reads one.
+   *
+   * One method rather than the same call written out three times, because
+   * three copies is three chances for the fourth header path somebody adds
+   * to be the one that forgets.
+   *
+   * It is not free, and the rule's own description says so: an instant
+   * header edit becomes a pass over the film. The user reaches it only by
+   * switching on a rule that ships off, and having switched it on they want
+   * the names. A plan that asked for nothing pays nothing — the first line
+   * is the whole of the cost on every other repair.
+   */
+  private async readSubtitleWords(
+    id: string,
+    options: EnqueueOptions,
+    outputPath: string,
+    signal: AbortSignal
+  ): Promise<void> {
+    const { result, settings } = options
+    if (result.plan.readSubtitleText.length === 0) return
+    const scratch = await chooseScratch(outputPath, settings, this.host)
+    await this.retimeSubtitles(id, result, settings, signal, {
+      workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath),
+      destinationPath: outputPath,
+      // There is no ffmpeg run on any of these paths for a retimed track to
+      // be an input to, so one would be a file left beside somebody's film.
+      wordsOnly: true
+    })
   }
 
   /**
@@ -1929,8 +1972,19 @@ export class RepairRunner {
    * doing both would write the file twice.
    *
    * Returns false for anything it will not do, and the ordinary remux follows.
+   *
+   * It takes the signal because a plan asking for the subtitles' words gets
+   * them before this finishes, and that is a pass over the film. This is the
+   * path that matters most for it: it runs ahead of the in-place edit, and a
+   * plan of tags plus a read is the commonest shape on a library like this
+   * one. See `readSubtitleWords`.
    */
-  private async tryTagsOnly(id: string, options: EnqueueOptions, outputPath: string): Promise<boolean> {
+  private async tryTagsOnly(
+    id: string,
+    options: EnqueueOptions,
+    outputPath: string,
+    signal: AbortSignal
+  ): Promise<boolean> {
     const { result, settings } = options
     const tags = result.plan.metadataTags
     if (!tags || Object.keys(tags).length === 0) return false
@@ -2049,6 +2103,10 @@ export class RepairRunner {
       }
     }
 
+    // Last, after every way out of this method that falls back to the full
+    // rewrite: that rewrite reads the words itself, and reading them twice
+    // would be two passes over the film for one answer.
+    await this.readSubtitleWords(id, options, outputPath, signal)
     this.finishHeaderWrite(id, result.file.path, 'tags written in place — nothing copied', backupPath)
     return true
   }
@@ -2115,14 +2173,21 @@ export class RepairRunner {
     // has committed to anything yet — which is why they are traced by name. A
     // repair that appears not to have started is usually one of these waiting
     // on a file server, and without this the log shows nothing at all.
-    if (await timed('job', 'checking whether tags alone would do', () => this.tryTagsOnly(id, options, outputPath), id)) {
+    if (
+      await timed('job', 'checking whether tags alone would do', () => this.tryTagsOnly(id, options, outputPath, signal), id)
+    ) {
       return
     }
     // And the other thing that goes into the header: a picture, where that is
     // the only thing being asked for. Second, so that an edit with tags *and*
     // a picture takes the tag path, which writes both in one go.
     if (
-      await timed('job', 'checking whether the picture alone would do', () => this.tryArtworkOnly(id, options, outputPath), id)
+      await timed(
+        'job',
+        'checking whether the picture alone would do',
+        () => this.tryArtworkOnly(id, options, outputPath, signal),
+        id
+      )
     ) {
       return
     }
@@ -2161,7 +2226,8 @@ export class RepairRunner {
       'checking subtitle timing',
       () =>
         this.retimeSubtitles(id, result, settings, signal, {
-          workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath)
+          workingDirectory: scratch.directory ?? this.host.paths.dirname(outputPath),
+          destinationPath: outputPath
         }),
       id
     )
@@ -3520,7 +3586,7 @@ export class RepairRunner {
         const text = await this.readTrackText(target.outputPath)
         if (text != null) texts.set(target.streamIndex, text)
       }
-      identified = this.classifySubtitles(jobId, result.file, texts)
+      identified = this.classifySubtitles(jobId, result.file, texts, options.destinationPath)
       // Spelled out rather than asking `canRetime` again, because this is
       // also what tells the compiler the audio track is there.
       if (audio == null || duration <= 0 || wanted.length === 0 || signal.aborted) return []
@@ -3609,6 +3675,22 @@ export class RepairRunner {
       // Kept until the mux has read them, not kept for good: the job owns
       // them from the moment this returns, and `sweepRetimed` removes them
       // and this folder however the repair ends.
+      //
+      // Handed over here, inside the `finally`, and not after it. The
+      // `catch` above ends in `return []`, so a throw part way through the
+      // loop — a full volume under `writeText`, anything in `analyseSync`
+      // — skipped the hand-over entirely while the sweep below kept every
+      // track already retimed, because their indexes are in `keep`. The
+      // job was never told those files existed, and now that they live in
+      // the scratch folder nothing would ever have found them: the scratch
+      // sweep steps over directories. `retimed` holds whatever got written
+      // whichever way this ends, which is exactly what has to be swept.
+      if (retimed.length > 0) {
+        this.retimedFiles.set(
+          jobId,
+          retimed.map((track) => track.path)
+        )
+      }
       const keep = new Set(retimed.map((track) => track.streamIndex))
       for (const target of targets) {
         if (keep.has(target.streamIndex)) continue
@@ -3624,19 +3706,6 @@ export class RepairRunner {
       await this.host.removeEmptyDirectory(scratch).catch(() => undefined)
     }
 
-    /*
-     * Handed to the job on the way out, because from here on they are the
-     * job's to clean up and this is the last moment anything knows they
-     * exist. Registered here rather than by the caller so that there is no
-     * line in the repair to forget: a pass that produced a mux input has
-     * said so, and `sweepRetimed` takes them away however the repair ends.
-     */
-    if (retimed.length > 0) {
-      this.retimedFiles.set(
-        jobId,
-        retimed.map((track) => track.path)
-      )
-    }
     return retimed
   }
 
@@ -3739,7 +3808,9 @@ export class RepairRunner {
    * with the answer a scan would have given it rather than with nothing.
    *
    * The answers are written onto the streams in place and also written down
-   * on the shelf in `subtitle-identity-cache.ts`, and it is the shelf that
+   * on the shelf in `subtitle-identity-cache.ts`, under the path the film
+   * will be at when this repair is over rather than the one it was read
+   * from — see `RetimeOptions.destinationPath`. It is the shelf that
    * makes them travel. The streams belong to this job's own `AnalysisResult`
    * — the row in the library is holding the scan's probe, which is a
    * different object, and mutating one in place would not re-render React
@@ -3750,7 +3821,12 @@ export class RepairRunner {
    * Nothing is written into the film — Task 7's rule does that, from a plan
    * built before this ran.
    */
-  private classifySubtitles(jobId: string, file: MediaFile, texts: ReadonlyMap<number, string>): number {
+  private classifySubtitles(
+    jobId: string,
+    file: MediaFile,
+    texts: ReadonlyMap<number, string>,
+    destinationPath: string
+  ): number {
     const subtitles = file.streams.filter((stream): stream is SubtitleStream => stream.kind === 'subtitle')
     if (subtitles.length === 0) return 0
 
@@ -3798,7 +3874,7 @@ export class RepairRunner {
        * read was kept is written down again, which costs nothing and keeps
        * it from being the first thing evicted.
        */
-      rememberSubtitleIdentity(file.path, stream)
+      rememberSubtitleIdentity(destinationPath, stream)
 
       if (keepOlder || !verdict) return
       said.push(

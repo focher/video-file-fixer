@@ -208,8 +208,13 @@ function probeHost(): ProbeHost {
   }
 }
 
-/** The runner's classification step, called on its own with the words in hand. */
-function classify(file: MediaFile, texts: ReadonlyMap<number, string>): void {
+/**
+ * The runner's classification step, called on its own with the words in
+ * hand. `endsUpAt` is what the repair's `outputPath` would be — the same
+ * string as the film's own path on an ordinary in-place repair, and a
+ * different one where the repair renames or writes elsewhere.
+ */
+function classify(file: MediaFile, texts: ReadonlyMap<number, string>, endsUpAt = file.path): void {
   const runner = new RepairRunner(
     { ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' },
     1,
@@ -218,10 +223,15 @@ function classify(file: MediaFile, texts: ReadonlyMap<number, string>): void {
   )
   const internals = runner as unknown as {
     jobs: Map<string, Job>
-    classifySubtitles(jobId: string, file: MediaFile, texts: ReadonlyMap<number, string>): number
+    classifySubtitles(
+      jobId: string,
+      file: MediaFile,
+      texts: ReadonlyMap<number, string>,
+      destinationPath: string
+    ): number
   }
   internals.jobs.set('j1', { id: 'j1', state: 'running', log: [] } as unknown as Job)
-  internals.classifySubtitles('j1', file, texts)
+  internals.classifySubtitles('j1', file, texts, endsUpAt)
 }
 
 describe('a verdict survives the re-probe that precedes the next plan', () => {
@@ -245,5 +255,29 @@ describe('a verdict survives the re-probe that precedes the next plan', () => {
   it('leaves the fresh probe alone when nothing has read that track', async () => {
     const fresh = await probeFile(FILM, { ffprobePath: 'ffprobe', host: probeHost() })
     expect((fresh.streams[2] as SubtitleStream).identity).toBeUndefined()
+  })
+
+  it('files the verdict where the repair leaves the film, not where it read it', async () => {
+    /*
+     * A repair that renames, or writes into an output folder of its own,
+     * ends with the film somewhere else — and that somewhere else is where
+     * the next probe looks. Keyed on the file it read from, the answers
+     * would be filed under a path nothing will ever probe again, so the
+     * read would be wasted on exactly the repairs that move a file.
+     */
+    const renamed = '/library/Movies/Example (2020)/Example (2020) [Remux-1080p].mkv'
+    const film = mkv(
+      [video(), mainAudio({ index: 1 }), subtitle({ index: 2, cueCount: 600, language: 'eng' })],
+      { path: FILM }
+    )
+    classify(film, new Map([[2, srt(600, 120)]]), renamed)
+
+    const atTheNewName = await probeFile(renamed, { ffprobePath: 'ffprobe', host: probeHost() })
+    expect((atTheNewName.streams[2] as SubtitleStream).identity).toBe('sdh')
+
+    // And nothing is left under the name it was read from, which no longer
+    // names a film.
+    const atTheOldName = await probeFile(FILM, { ffprobePath: 'ffprobe', host: probeHost() })
+    expect((atTheOldName.streams[2] as SubtitleStream).identity).toBeUndefined()
   })
 })

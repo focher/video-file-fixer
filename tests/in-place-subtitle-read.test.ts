@@ -26,7 +26,8 @@ import { RepairRunner } from '@shared/plex/runner.js'
 import type { AnalysisResult, AppSettings, Job, MediaFile } from '@shared/types.js'
 import type { RepairHost } from '@shared/host.js'
 import { localHost } from './node-host.js'
-import { audio, mkv, subtitle, video } from './fixtures.js'
+import { isArtworkEditOnly, isTagEditOnly } from '@shared/plex/mp4-tags.js'
+import { audio, flags, mkv, mp4, subtitle, video } from './fixtures.js'
 
 let dir: string
 beforeEach(async () => {
@@ -158,5 +159,168 @@ describe('a header edit on a plan that also wants the words', () => {
 
     expect(edited).toBe(true)
     expect(asked, 'an instant header edit stays instant').toEqual([])
+  })
+})
+
+/* ------------------------------------------------------------------ *
+ * The other two header paths
+ * ------------------------------------------------------------------ */
+
+/**
+ * An MP4 whose repair is a tag write and a request for the subtitles' words.
+ *
+ * The plan is assembled rather than analysed because nothing in the rules
+ * writes a metadata tag without being asked; what matters is the shape, and
+ * the shape is the one a looked-up title produces on a file whose subtitle
+ * tracks are still undecided.
+ */
+async function taggedFilm(path: string, plan: Partial<AnalysisResult['plan']>): Promise<AnalysisResult> {
+  await writeFile(path, 'AAAA not really a film')
+  const file = mp4(
+    [
+      video({ index: 0, language: 'eng' }),
+      audio({ index: 1, codec: 'aac', language: 'eng', disposition: { ...flags(), default: true } }),
+      subtitle({ index: 2, codec: 'mov_text', language: 'eng', cueCount: 2_000 })
+    ],
+    { path, fileName: path.split('/').pop(), faststart: true }
+  )
+  const analysed = analyzeFile(file, settings({ targetContainer: 'mp4' }))
+  return {
+    ...analysed,
+    file,
+    plan: {
+      ...analysed.plan,
+      strategy: 'remux',
+      targetContainer: 'mp4',
+      trackChanges: [],
+      resyncSubtitles: [],
+      metadataTags: undefined,
+      readSubtitleText: [],
+      ...plan
+    }
+  }
+}
+
+describe('the plan shape that reaches the tag path', () => {
+  it('is a tag edit even while it is asking for the subtitles’ words', async () => {
+    /*
+     * This is why the first fix missed: `isHeaderOnlyPlan` bars
+     * `trackChanges` and `resyncSubtitles` and says nothing about
+     * `readSubtitleText`, so a plan of tags plus a read is a tag edit — and
+     * `tryTagsOnly` runs ahead of the in-place edit. The naming rule
+     * produces exactly this shape, with an empty `trackChanges`, on every
+     * file whose subtitle tracks are still undecided.
+     */
+    const path = join(dir, 'Example.m4v')
+    const tagged = await taggedFilm(path, { metadataTags: { title: 'Dune' }, readSubtitleText: [2] })
+    expect(isTagEditOnly(tagged)).toBe(true)
+
+    const picture = await taggedFilm(path, { askedFor: ['artwork'], readSubtitleText: [2] })
+    expect(isArtworkEditOnly(picture)).toBe(true)
+  })
+})
+
+/** The runner with the pass recorded, driven through one header path. */
+function headerRunner(result: AnalysisResult): {
+  runner: RepairRunner
+  asked: Asked[]
+  internals: {
+    jobs: Map<string, Job>
+    tryTagsOnly(id: string, options: unknown, outputPath: string, signal: AbortSignal): Promise<boolean>
+    tryArtworkOnly(id: string, options: unknown, outputPath: string, signal: AbortSignal): Promise<boolean>
+  }
+} {
+  const host = {
+    ...localHost(),
+    exec: async () =>
+      JSON.stringify({
+        format: { format_name: 'mov,mp4,m4a', duration: '7200', size: '22', tags: { title: 'Dune' } },
+        streams: result.file.streams.map((stream) => ({
+          index: stream.index,
+          codec_type: stream.kind,
+          codec_name: stream.codec,
+          tags: { language: stream.language }
+        }))
+      })
+  } as unknown as RepairHost
+  const runner = new RepairRunner(
+    { ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe', mp4tagsPath: 'mp4tags' },
+    1,
+    () => undefined,
+    host
+  )
+  const asked: Asked[] = []
+  const internals = runner as unknown as {
+    jobs: Map<string, Job>
+    retimeSubtitles(
+      jobId: string,
+      analysis: AnalysisResult,
+      appSettings: AppSettings,
+      signal: AbortSignal,
+      options: Asked
+    ): Promise<unknown[]>
+    tryTagsOnly(id: string, options: unknown, outputPath: string, signal: AbortSignal): Promise<boolean>
+    tryArtworkOnly(id: string, options: unknown, outputPath: string, signal: AbortSignal): Promise<boolean>
+  }
+  internals.jobs.set('j1', { id: 'j1', state: 'running', log: [] } as unknown as Job)
+  internals.retimeSubtitles = async (_jobId, _analysis, _settings, _signal, options) => {
+    asked.push(options)
+    return []
+  }
+  return { runner, asked, internals }
+}
+
+describe('the tag write, which runs ahead of the in-place edit', () => {
+  it('reads the words before it finishes', async () => {
+    const path = join(dir, 'Example.m4v')
+    const result = await taggedFilm(path, { metadataTags: { title: 'Dune' }, readSubtitleText: [2] })
+    const { asked, internals } = headerRunner(result)
+
+    const done = await internals.tryTagsOnly(
+      'j1',
+      { result, settings: settings({ targetContainer: 'mp4' }), caps: {} },
+      path,
+      new AbortController().signal
+    )
+
+    expect(done, 'the tag write still took the whole repair').toBe(true)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.wordsOnly).toBe(true)
+  })
+
+  it('leaves an ordinary tag write instant', async () => {
+    const path = join(dir, 'Example.m4v')
+    const result = await taggedFilm(path, { metadataTags: { title: 'Dune' } })
+    const { asked, internals } = headerRunner(result)
+
+    await internals.tryTagsOnly(
+      'j1',
+      { result, settings: settings({ targetContainer: 'mp4' }), caps: {} },
+      path,
+      new AbortController().signal
+    )
+
+    expect(asked).toEqual([])
+  })
+})
+
+describe('the picture path', () => {
+  it('reads the words even where it found no picture to write', async () => {
+    // This job is the whole of what happens to the file, so a rule that
+    // asked for the words either gets them here or does not get them.
+    const path = join(dir, 'Example.m4v')
+    const result = await taggedFilm(path, { askedFor: ['artwork'], readSubtitleText: [2] })
+    const { asked, internals } = headerRunner(result)
+
+    const done = await internals.tryArtworkOnly(
+      'j1',
+      { result, settings: settings({ targetContainer: 'mp4' }), caps: {}, edits: { tracks: {} } },
+      path,
+      new AbortController().signal
+    )
+
+    expect(done).toBe(true)
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.wordsOnly).toBe(true)
   })
 })

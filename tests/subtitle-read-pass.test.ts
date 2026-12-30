@@ -546,6 +546,62 @@ describe('the retimed tracks the mux has finished with', () => {
     expect(await readdir(dir), 'the folder and the track are both gone').toEqual([])
   })
 
+  it('are handed over even when a later track throws part way through', async () => {
+    /*
+     * The hand-over used to sit after the `try`, and the `catch` ends in
+     * `return []` — so a throw part way through the loop skipped it while
+     * the `finally` kept every track already retimed, because their indexes
+     * are in the keep set. Nobody was ever told those files existed, and
+     * since they now live in the scratch folder nothing would have found
+     * them either: the scratch sweep steps over directories.
+     *
+     * The throw here is the write of the second retimed track, which is
+     * what a full volume looks like from inside this loop.
+     */
+    const speech = speechBlocks(60)
+    const durationSeconds = Math.ceil((speech[speech.length - 1]!.endMs + 10_000) / 1_000)
+    const file = {
+      ...film(
+        [
+          video(),
+          mainAudio({ index: 1 }),
+          subtitle({ index: 2, language: 'eng', cueCount: 60 }),
+          subtitle({ index: 3, language: 'fre', cueCount: 60 })
+        ],
+        join(dir, 'Example.mkv')
+      ),
+      durationSeconds
+    }
+    const early = cuesRunningEarly(speech, 3_000)
+    const { host } = hostWriting(
+      new Map([
+        [2, early],
+        [3, early]
+      ]),
+      silenceLines(speech)
+    )
+    // Only the retiming writes through the host; the extraction above
+    // writes through a local host of its own. So this is the second
+    // track's retimed file and nothing else.
+    const refusing = {
+      ...host,
+      writeFile: async (path: string, bytes: Uint8Array): Promise<void> => {
+        if (path.endsWith('track-3.srt')) throw new Error('no space left on device')
+        await host.writeFile(path, bytes)
+      }
+    } as unknown as RepairHost
+    const result = asking(file, { resyncSubtitles: [2, 3], readSubtitleText: [] })
+
+    const pass = passOver(refusing)
+    expect(await pass.run(result), 'the pass gives up and the repair carries the tracks across').toEqual([])
+    // Track 2 was written before track 3 threw, and the keep set spared it.
+    expect(await readdir(dir), 'so something is on disk to sweep').toHaveLength(1)
+
+    await pass.sweep()
+
+    expect(await readdir(dir), 'and the job knew about it').toEqual([])
+  })
+
   it('is a sweep that does nothing when the pass produced none', async () => {
     const { host } = hostWriting(new Map([[2, srt(600, 120)]]))
     const result = asking(
