@@ -40,13 +40,34 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   for (const instance of made) instance.cancelAll()
+  // `cancelAll` only asks. A cancelled repair marks itself finished once its
+  // ffmpeg has gone and its temporary file is discarded, so waiting for that
+  // is waiting for nothing to be writing under `dir` any more.
+  for (const instance of made) await finishes(instance)
   await rm(dir, { recursive: true, force: true })
 })
 
-/** Stands in for ffmpeg, and runs long enough that a started repair stays started. */
+const ENDED: ReadonlyArray<Job['state']> = ['done', 'failed', 'cancelled', 'skipped']
+
+/** Wait until every repair the runner still lists has ended, however it ended. */
+async function finishes(instance: RepairRunner, timeoutMs = 20_000): Promise<void> {
+  const started = Date.now()
+  while (instance.list().some((job) => !ENDED.includes(job.state))) {
+    if (Date.now() - started > timeoutMs) throw new Error(`a repair was still going ${timeoutMs}ms after it was cancelled`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+/**
+ * Stands in for ffmpeg, and runs long enough that a started repair stays started.
+ *
+ * `exec` so the sleep *is* the process the runner holds. Without it the shell
+ * is killed on cancel and its sleep child lives on holding the output pipe
+ * open, and the repair does not end until the ten seconds are up.
+ */
 async function slowFfmpeg(): Promise<string> {
   const path = join(dir, 'slow-ffmpeg.sh')
-  await writeFile(path, '#!/bin/sh\nsleep 10\n')
+  await writeFile(path, '#!/bin/sh\nexec sleep 10\n')
   await chmod(path, 0o755)
   return path
 }
