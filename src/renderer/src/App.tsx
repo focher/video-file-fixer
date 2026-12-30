@@ -41,6 +41,7 @@ import { isInBackupFolder } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
 import {
   ARTWORK_REFUSAL_WORDS,
+  artworkRunQueued,
   describeArtworkRun,
   isArtworkRefusal,
   type ArtworkRefusal,
@@ -1199,7 +1200,7 @@ export default function App(): React.JSX.Element {
       }
       setArtworkReport(report)
 
-      const given = report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)
+      const given = artworkRunQueued(report)
       const items = given.flatMap((row) => {
         const entry = libraryRef.current.get(row.path)
         return entry
@@ -1588,12 +1589,17 @@ export default function App(): React.JSX.Element {
                     {
                       key: 'artwork',
                       label: artworkRun ? 'Finding artwork\u2026' : 'Give artwork',
-                      // What it will not do, as well as what it will. The
-                      // second half of this sentence is a promise, and a
-                      // file that cannot take a header edit — on another
-                      // machine, not an MP4, repairs written somewhere else
-                      // — is skipped rather than quietly copied to keep it.
-                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. Any file that could only take one by being copied is skipped, and the run says which and why',
+                      // What it will not do, as well as what it will.
+                      //
+                      // The three named here are the three the run refuses,
+                      // exactly — not "any file that would need copying",
+                      // which was the first attempt at this sentence and
+                      // was false twice over: it covered a file the writer
+                      // finds no room in, which is not skipped but queued
+                      // and reported, and it covered a file whose name the
+                      // naming pattern changes, which is not copied either
+                      // because a rename is not a copy.
+                      hint: 'Find a picture for every selected file that has none \u2014 from wherever Settings \u2192 Metadata says to look \u2014 and write it into the header without copying the film. A file this cannot be done for \u2014 on another machine, not an MP4, or repairs set to be written somewhere else \u2014 is skipped rather than copied, and the run says which and why',
                       // Gated on the one setting that decides whether this
                       // app looks for pictures at all, and on nothing else.
                       // In particular not on a themoviedb.org key: which

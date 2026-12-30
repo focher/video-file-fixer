@@ -1328,6 +1328,63 @@ export class RepairRunner {
   }
 
   /**
+   * The name, after a repair that wrote into the header and copied nothing.
+   *
+   * The last thing a header path does, and the one part of it that can fail
+   * without failing the repair: the edit is written and verified by the time
+   * this runs, so a share that will not take a rename leaves a correctly
+   * repaired file under its old name. That is worth saying and is not a red
+   * row.
+   *
+   * One method rather than the same twenty lines on each header path, for
+   * the reason `readSubtitleWords` gives: the picture path is the one that
+   * had no copy of it, and the hole that left was not a missing rename but a
+   * refusal — `tryArtworkOnly` declined any repair whose output path differed
+   * from its source, and the ordinary remux that caught it copied the whole
+   * film. `resolveOutput` recomputes the name from the naming template on
+   * every repair, and the shipped templates are not empty, so on a library
+   * of misnamed files that was most of them.
+   *
+   * Nothing is copied here either. See `renameTo`: the directory entry
+   * changes and the bytes stay where they are.
+   */
+  private async renameAfterHeaderEdit(
+    id: string,
+    from: string,
+    outputPath: string
+  ): Promise<{
+    finalPath: string
+    renamed: boolean
+    /**
+     * What the job's own line says about the name, which is nothing at all
+     * when the name did not change. Handed back with the path rather than
+     * worked out again by each caller, because "did it move" and "say that
+     * it moved" are one question answered twice.
+     */
+    notes: string[]
+  }> {
+    if (outputPath === from) return { finalPath: from, renamed: false, notes: [] }
+    this.setStage(id, 'promoting')
+    try {
+      const finalPath = await this.renameTo(id, from, outputPath)
+      return {
+        finalPath,
+        renamed: true,
+        notes: [`renamed to ${this.host.paths.basename(finalPath)}`]
+      }
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      this.log(
+        id,
+        'warn',
+        'The file was repaired, but could not be renamed',
+        `${why}\n\nThe repair itself is done; the file is still called ${this.host.paths.basename(from)}.`
+      )
+      return { finalPath: from, renamed: false, notes: ['could not be renamed'] }
+    }
+  }
+
+  /**
    * A job whose whole content is a new name.
    *
    * The file is already everything Plex wants it to be; the naming pattern
@@ -1622,26 +1679,9 @@ export class RepairRunner {
     // After the verify, so the pass reads the file the patches went into.
     await this.readSubtitleWords(id, options, outputPath, signal)
 
-    // The edit is done and verified; the name is the last thing left. A
-    // failure here leaves a correctly repaired file under its old name, which
-    // is worth saying but is not a failed repair.
-    let finalPath = result.file.path
-    let renameFailed: string | undefined
-    if (outputPath !== finalPath) {
-      this.setStage(id, 'promoting')
-      try {
-        finalPath = await this.renameTo(id, finalPath, outputPath)
-      } catch (error) {
-        renameFailed = error instanceof Error ? error.message : String(error)
-        this.log(
-          id,
-          'warn',
-          'The file was repaired, but could not be renamed',
-          `${renameFailed}\n\nThe repair itself is done; the file is still called ` +
-            `${this.host.paths.basename(finalPath)}.`
-        )
-      }
-    }
+    // The edit is done and verified; the name is the last thing left.
+    const named = await this.renameAfterHeaderEdit(id, result.file.path, outputPath)
+    const finalPath = named.finalPath
 
     const running = this.jobs.get(id)
     if (running) {
@@ -1660,8 +1700,7 @@ export class RepairRunner {
       const seconds = finished.startedAt ? ((Date.now() - finished.startedAt) / 1000).toFixed(1) : '?'
       const notes = [
         'edited in place — nothing copied',
-        finalPath !== result.file.path ? `renamed to ${this.host.paths.basename(finalPath)}` : undefined,
-        renameFailed ? 'could not be renamed' : undefined,
+        ...named.notes,
         backupPath
           ? `original kept in ${this.host.paths.join(BACKUP_LABEL, this.host.paths.basename(backupPath))}`
           : undefined
@@ -1815,8 +1854,23 @@ export class RepairRunner {
      * file's and nobody else's.
      */
     if (this.host.kind === 'remote') return false
-    // Writing where the file lies is the whole point; somewhere else is a copy.
-    if (settings.outputPlacement !== 'in-place' || outputPath !== result.file.path) return false
+    /*
+     * Writing where the file lies is the whole point; somewhere else is a
+     * copy.
+     *
+     * The destination *name* is not somewhere else. This used to refuse
+     * `outputPath !== result.file.path` as well, on the understanding that a
+     * different path meant a different folder — and it does not.
+     * `resolveOutput` recomputes the stem from the naming template on every
+     * repair, and `extensionForName` rewrites the extension of every MP4
+     * when `mp4Extension` is set, so a tagged file in a library of misnamed
+     * `.m4v` files resolves to a different name in the same folder on the
+     * shipped settings. Refusing that sent the commonest file this button is
+     * pressed for to the ordinary remux, which copied the film to rename it.
+     * A rename is not a copy — see `renameTo` — so the picture goes into the
+     * header and the file is renamed afterwards, for nothing.
+     */
+    if (settings.outputPlacement !== 'in-place') return false
     if (!isMp4Container(result.file.extension)) return false
     if (!isArtworkEditOnly(result)) return false
     // A plan that asks for nothing at all is not this; it is "nothing to do",
@@ -1849,7 +1903,26 @@ export class RepairRunner {
       // is going to happen to this file, so a rule that asked for the words
       // either gets them now or does not get them at all.
       await this.readSubtitleWords(id, options, outputPath, signal)
-      this.finishHeaderWrite(id, result.file.path, 'no artwork was found; the file is unchanged', undefined, 'blocked')
+      /*
+       * And the name, which the plan asked for whether or not a picture was
+       * found. "Unchanged" is about the bytes, so it is not said when the
+       * name did change — a line reading "the file is unchanged; renamed to
+       * …" would be a sentence arguing with itself.
+       */
+      const named = await this.renameAfterHeaderEdit(id, result.file.path, outputPath)
+      this.finishHeaderWrite(
+        id,
+        named.finalPath,
+        [
+          // "Unchanged" is about the bytes, and it is the wrong word once
+          // the name has changed: "the file is unchanged; renamed to …" is
+          // a sentence arguing with itself.
+          named.renamed ? 'no artwork was found; nothing was written into the file' : 'no artwork was found; the file is unchanged',
+          ...named.notes
+        ].join('; '),
+        undefined,
+        'blocked'
+      )
       return true
     }
 
@@ -1888,7 +1961,12 @@ export class RepairRunner {
      */
     const row = ARTWORK_ROW[written]
     await this.readSubtitleWords(id, options, outputPath, signal)
-    this.finishHeaderWrite(id, result.file.path, row.what, backupPath, row.outcome)
+    // And the name the plan resolved, which on the shipped naming templates
+    // differs from the source name for most of a misnamed library. It is the
+    // last thing done and the only part of this that may fail without
+    // failing the repair: the picture is already in the header by now.
+    const named = await this.renameAfterHeaderEdit(id, result.file.path, outputPath)
+    this.finishHeaderWrite(id, named.finalPath, [row.what, ...named.notes].join('; '), backupPath, row.outcome)
     return true
   }
 

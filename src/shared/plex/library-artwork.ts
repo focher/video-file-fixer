@@ -663,6 +663,23 @@ async function oneFileInTheRun(
   }
 }
 
+/**
+ * The rows a repair is queued for, which is only ever the one kind.
+ *
+ * The run stages pictures and says what happened; the caller turns this list
+ * into jobs. It lives here rather than in the Library's own callback so that
+ * it can be tested without a window: the claim "a file this run refused is
+ * never queued" is the whole of the Primary Directive on this path, and it
+ * used to be pinned by grepping the renderer's source for the shape of a
+ * filter expression — which reformatting breaks and a logic change does not.
+ *
+ * `artworkPath` as well as the outcome, because the two are set together and
+ * a `given` row without one would queue a repair with no picture to carry.
+ */
+export function artworkRunQueued(report: ArtworkRunReport): ArtworkRunRow[] {
+  return report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)
+}
+
 /** The rows that are a failure, which is only ever the one kind. */
 export function artworkRunProblems(report: ArtworkRunReport): ArtworkRunRow[] {
   return report.rows.filter((row) => row.outcome === 'could-not-look')

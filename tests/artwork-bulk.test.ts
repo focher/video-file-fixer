@@ -48,12 +48,15 @@ import {
   ARTWORK_RUN_WORDS,
   artworkForSelection,
   artworkRunProblems,
+  artworkRunQueued,
   describeArtworkRun,
   posterStore,
   type ArtworkRunOutcome,
   type ArtworkRunRow
 } from '@shared/plex/library-artwork.js'
 import { stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
+import { resolveOutputPath } from '@shared/plex/output.js'
+import { tagsOf } from '@shared/plex/metadata.js'
 import { summarizeOutcomes } from '@shared/jobs.js'
 import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
@@ -135,8 +138,9 @@ async function poster(path: string, colour = 'red', size = '600x900'): Promise<s
 }
 
 /** A small, well-formed m4v, with a picture in it where one is given. */
-async function film(path: string, picture?: string): Promise<string> {
+async function film(path: string, picture?: string, tags: Record<string, string> = {}): Promise<string> {
   await mkdir(join(path, '..'), { recursive: true })
+  const metadata = Object.entries(tags).flatMap(([key, value]) => ['-metadata', `${key}=${value}`])
   await execFileAsync(
     FFMPEG!,
     [
@@ -148,6 +152,7 @@ async function film(path: string, picture?: string): Promise<string> {
       '-c:v:0', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
       ...(picture ? ['-c:v:1', 'copy', '-disposition:v:1', 'attached_pic'] : []),
       '-metadata:s:v:0', 'language=eng', '-metadata:s:a:0', 'language=eng',
+      ...metadata,
       '-movflags', '+faststart',
       '-y', path
     ],
@@ -179,6 +184,20 @@ async function strikePoster(path: string): Promise<void> {
   bytes.set(Buffer.from('free'), at + 8)
   await writeFile(path, bytes)
 }
+
+/** The tags the shipped episode pattern needs, so a misnamed file has a name to go to. */
+function episodeTags(number: number): Record<string, string> {
+  return {
+    show: 'The Show',
+    season_number: '1',
+    episode_id: String(number),
+    episode_sort: String(number),
+    title: `Episode ${number}`
+  }
+}
+
+/** The one host every assertion about paths is made through. */
+const host = localHost()
 
 function probe(path: string): Promise<MediaFile> {
   return probeFile(path, { ffprobePath: FFPROBE!, host: localHost() })
@@ -386,13 +405,18 @@ function outcomes(rows: readonly ArtworkRunRow[]): Record<string, string> {
 }
 
 /** Run one job to its end, or say where it got to. */
-async function run(result: AnalysisResult, appSettings: AppSettings, edits: MetadataEdit | undefined): Promise<Job> {
+async function run(
+  result: AnalysisResult,
+  appSettings: AppSettings,
+  edits: MetadataEdit | undefined,
+  on: RepairHost = localHost()
+): Promise<Job> {
   let finished: Job | undefined
   const runner = new RepairRunner({ ffmpegPath: FFMPEG!, ffprobePath: FFPROBE! }, 1, (job) => {
     if (job.state === 'done' || job.state === 'failed' || job.state === 'skipped' || job.state === 'cancelled') {
       finished = job
     }
-  }, localHost())
+  }, on)
   runner.enqueue({ result, settings: appSettings, mode: 'safe-remux', edits })
   for (let waited = 0; !finished && waited < 120_000; waited += 25) {
     await new Promise((resolve) => setTimeout(resolve, 25))
@@ -1059,30 +1083,59 @@ describe('giving a whole selection its artwork', () => {
    */
   it.skipIf(!enabled)('writes the picture into every header it queued, and copies no film', async () => {
     const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
-    await film(join(season, 'The Show - S01E01.m4v'), art)
+    await film(join(season, 'the.show.s01e01.1080p-GROUP.m4v'), art, episodeTags(1))
     // The other four carry no picture and have the room for one, which is
     // what a file that once had a poster looks like. See `strikePoster`.
     const big = await poster(join(dir, 'big.jpg'), 'blue', '900x1350')
+    const sources: string[] = []
     for (const number of [2, 3, 4, 5]) {
-      const made = await film(join(season, `The Show - S01E0${number}.m4v`), big)
+      const made = await film(join(season, `the.show.s01e0${number}.1080p-GROUP.m4v`), big, episodeTags(number))
       await strikePoster(made)
+      sources.push(made)
     }
 
-    const files = await Promise.all([2, 3, 4, 5].map((number) => probe(join(season, `The Show - S01E0${number}.m4v`))))
-    const neighbour = await readArtwork(join(season, 'The Show - S01E01.m4v'), localHost())
+    /*
+     * The shipped naming templates, and files misnamed against them.
+     *
+     * Everything else in this file runs on `settings()`, which clears both
+     * templates — and that is the one settings shape in which the output
+     * name can never differ from the source name, so it is the one shape in
+     * which this test cannot fail. The shipped templates are not empty, and
+     * a library of misnamed files is what this app is for, so the ordinary
+     * case is that every one of these resolves to a different name.
+     *
+     * `tryArtworkOnly` used to refuse exactly that and hand the job to the
+     * ordinary remux, which copied the whole film to rename it. Four hundred
+     * selected files, four hundred copies, on the tagged-but-picture-less
+     * subset this button is aimed at.
+     */
+    const where = settings({
+      movieTemplate: DEFAULT_SETTINGS.movieTemplate,
+      episodeTemplate: DEFAULT_SETTINGS.episodeTemplate
+    })
+    const files = await Promise.all(sources.map((path) => probe(path)))
+    const neighbour = await readArtwork(join(season, 'the.show.s01e01.1080p-GROUP.m4v'), localHost())
     expect(neighbour, 'the premise: one neighbour carries a picture').toBeDefined()
-    for (const file of files) {
-      expect(await readArtwork(file.path, localHost()), 'and the four carry none').toBeUndefined()
+    // The premise stated rather than assumed, because the whole regression
+    // lives in these two names being different.
+    const destinations = files.map((file) =>
+      resolveOutputPath(file.path, 'mp4', where, localHost(), undefined, tagsOf(file))
+    )
+    for (const [index, file] of files.entries()) {
+      expect(await readArtwork(file.path, localHost()), 'the four carry no picture').toBeUndefined()
+      expect(destinations[index], 'the premise: the pattern renames every one of them').not.toBe(file.path)
+      expect(host.paths.dirname(destinations[index]), 'and renames it where it lies').toBe(season)
     }
-    const where = settings()
+
     const { deps } = kit(where)
     const report = await artworkForSelection(deps, files)
-
     expect(report.rows.map((row) => row.outcome)).toEqual(['given', 'given', 'given', 'given'])
+    // Every one of them is queued: the run refused none of these.
+    expect(artworkRunQueued(report)).toHaveLength(4)
 
     // Queued exactly as the Library queues them: the picture and nothing
     // else, as an instruction rather than an opinion about the file.
-    for (const row of report.rows) {
+    for (const [index, row] of artworkRunQueued(report).entries()) {
       const edits: MetadataEdit = { setArtwork: true, artworkPath: row.artworkPath }
       const job = await run(analyzeEditOnly(await probe(row.path), where, edits), where, edits)
 
@@ -1090,12 +1143,64 @@ describe('giving a whole selection its artwork', () => {
       expect(job.outcome).toBe('repaired')
       // The app's own words for the path that touches only the header, and
       // the proof behind them: ffmpeg was never handed a command.
-      expect(job.message).toBe('artwork written in place — nothing copied')
       expect(job.command, 'no film was copied to put a poster in it').toBeUndefined()
-      expect(job.outputPath, 'and it was written where the file lies').toBe(row.path)
+      expect(job.message).toBe(
+        `artwork written in place — nothing copied; renamed to ${host.paths.basename(destinations[index])}`
+      )
+      // It really did move, and it moved rather than being written twice.
+      expect(job.outputPath).toBe(destinations[index])
+      expect(existsSync(row.path), 'the old name is gone, not left beside a copy').toBe(false)
       // And the picture really went in: the neighbour's bytes, in the file.
-      expect(same((await readArtwork(row.path, localHost()))!.bytes)).toEqual(same(neighbour!.bytes))
+      expect(same((await readArtwork(destinations[index], localHost()))!.bytes)).toEqual(same(neighbour!.bytes))
     }
+
+    // Four films in, four films out. Nothing was duplicated.
+    expect((await readdir(season)).filter((name) => name.endsWith('.m4v')).sort()).toEqual(
+      ['the.show.s01e01.1080p-GROUP.m4v', ...destinations.map((path) => host.paths.basename(path))].sort()
+    )
+  }, 240_000)
+
+  /*
+   * A share that will not take the rename, which must not become a copy.
+   *
+   * The rename is the last thing the picture path does and the only part of
+   * it that can fail after the edit is written, so a failure here leaves a
+   * correctly repaired file under its old name. That is worth saying and is
+   * not a red row — and above all it is not a reason to fall back on
+   * rewriting the film, which is what would make the failure cost sixty
+   * gigabytes instead of a sentence.
+   */
+  it.skipIf(!enabled)('keeps the picture when the rename fails, and still copies nothing', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(season, 'the.show.s01e01.1080p-GROUP.m4v'), art, episodeTags(1))
+    const big = await poster(join(dir, 'big.jpg'), 'blue', '900x1350')
+    const path = await film(join(season, 'the.show.s01e02.1080p-GROUP.m4v'), big, episodeTags(2))
+    await strikePoster(path)
+
+    const where = settings({
+      movieTemplate: DEFAULT_SETTINGS.movieTemplate,
+      episodeTemplate: DEFAULT_SETTINGS.episodeTemplate
+    })
+    const { deps } = kit(where)
+    const report = await artworkForSelection(deps, [await probe(path)])
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given'])
+
+    const refusing: RepairHost = {
+      ...localHost(),
+      rename: () => Promise.reject(new Error('the share is read-only'))
+    }
+    const edits: MetadataEdit = { setArtwork: true, artworkPath: report.rows[0].artworkPath }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits, refusing)
+
+    expect(job.state, said(job)).toBe('done')
+    expect(job.outcome, 'the repair itself worked, so this is not a red row').toBe('repaired')
+    expect(job.command, 'and nothing fell back on copying the film').toBeUndefined()
+    expect(job.message).toBe('artwork written in place — nothing copied; could not be renamed')
+    expect(said(job)).toContain('The file was repaired, but could not be renamed')
+    // The file is where it was, with the picture it was given.
+    expect(job.outputPath).toBe(path)
+    expect(existsSync(path)).toBe(true)
+    expect(await readArtwork(path, localHost())).toBeDefined()
   }, 240_000)
 
   /*
@@ -1178,13 +1283,16 @@ describe('giving a whole selection its artwork', () => {
     expect(listed(), 'not one folder read').toEqual([])
     expect(asked(), 'not one request made').toEqual([])
     expect(await readdir(season), 'not one file written').toEqual([])
-    // And so there is nothing for the caller to queue, which is the whole
-    // point: the Library queues the `given` rows and only those.
-    expect(report.rows.filter((row) => row.outcome === 'given')).toEqual([])
+    /*
+     * And so there is nothing for the caller to queue, which is the whole
+     * point — asserted through the function the Library actually calls
+     * rather than by grepping the renderer for the shape of a filter
+     * expression, which reformatting breaks and a logic change does not.
+     * The grep below is only that the Library still calls it.
+     */
+    expect(artworkRunQueued(report), 'a refused file is never queued').toEqual([])
     const source = await readFile(app, 'utf8')
-    expect(source, 'the Library queues only what it was given').toContain(
-      "report.rows.filter((row) => row.outcome === 'given' && row.artworkPath !== undefined)"
-    )
+    expect(source, 'and the Library decides what to queue through it').toContain('artworkRunQueued(report)')
   })
 
   /*
@@ -1227,7 +1335,18 @@ describe('giving a whole selection its artwork', () => {
     const hint = /hint: '([^']*)'/.exec(item)?.[1]
     expect(hint, 'the artwork item has a hint').toBeDefined()
     expect(hint, 'the promise is still made, because it is now kept').toContain('without copying the film')
-    expect(hint, 'and the hint says what is given up to keep it').toContain('is skipped')
+    expect(hint, 'and the hint says what is given up to keep it').toContain('is skipped rather than copied')
+    /*
+     * The three it names are the three the run actually refuses. The first
+     * version of this sentence said "any file that could only take one by
+     * being copied", which was false for a file the writer finds no room in
+     * — queued and reported, not skipped — and false for a misnamed file,
+     * which is renamed rather than copied.
+     */
+    for (const refusal of ['on another machine', 'not an MP4', 'written somewhere else']) {
+      expect(hint, `the hint names ${refusal}`).toContain(refusal)
+    }
+    expect(hint, 'and claims nothing about the rest').not.toContain('Any file')
     // The banner names each refusal by itself, so the one somebody can undo
     // is not counted in with the one they cannot.
     expect(source).toContain("artworkSkipped(artworkReport, 'another-machine')")
