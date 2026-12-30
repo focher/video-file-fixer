@@ -1230,10 +1230,14 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
       <h4>Writing subtitles from the audio</h4>
       <p className="section-hint">
         {local
-          ? 'Whisper on this machine needs no key and nothing to pay for; its files are set under Advanced. The fields below are for a hosted service, chosen under Actions.'
+          ? 'Whisper on this machine needs no key and nothing to pay for; its files are set under Advanced. The token below is for a hosted service, chosen under Actions.'
           : speech?.summary}
       </p>
-      <Field label="API token" setting="subtitleTranscriptionCredential">
+      <Field
+        label="API token"
+        setting="subtitleTranscriptionCredential"
+        hint={local ? 'The engine chosen under Actions needs none.' : undefined}
+      >
         <input
           type="password"
           value={settings.subtitleTranscriptionCredential}
@@ -1242,19 +1246,21 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           onChange={(event) => set({ subtitleTranscriptionCredential: event.target.value })}
         />
       </Field>
-      <Field
-        label="Endpoint"
-        setting="subtitleTranscriptionEndpoint"
-        hint={`Blank uses ${speech?.defaultEndpoint ?? 'the service’s own address'}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
-      >
-        <input
-          type="text"
-          value={settings.subtitleTranscriptionEndpoint}
-          placeholder={speech?.defaultEndpoint}
-          spellCheck={false}
-          onChange={(event) => set({ subtitleTranscriptionEndpoint: event.target.value })}
-        />
-      </Field>
+      {speech ? (
+        <Field
+          label="Endpoint"
+          setting="subtitleTranscriptionEndpoint"
+          hint={`Blank uses ${speech.defaultEndpoint}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
+        >
+          <input
+            type="text"
+            value={settings.subtitleTranscriptionEndpoint}
+            placeholder={speech.defaultEndpoint}
+            spellCheck={false}
+            onChange={(event) => set({ subtitleTranscriptionEndpoint: event.target.value })}
+          />
+        </Field>
+      ) : null}
       {speech ? (
         <p className="section-hint">
           A hosted endpoint has to be sent the audio, so this needs the film on this machine. With a remote host
@@ -1277,19 +1283,21 @@ export function ConnectionsSection(props: SettingsPanelProps): React.JSX.Element
           onChange={(event) => set({ subtitleTranslationCredential: event.target.value })}
         />
       </Field>
-      <Field
-        label="Endpoint"
-        setting="subtitleTranslationEndpoint"
-        hint={`Blank uses ${engine?.defaultEndpoint ?? ''}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
-      >
-        <input
-          type="text"
-          value={settings.subtitleTranslationEndpoint}
-          placeholder={engine?.defaultEndpoint}
-          spellCheck={false}
-          onChange={(event) => set({ subtitleTranslationEndpoint: event.target.value })}
-        />
-      </Field>
+      {engine ? (
+        <Field
+          label="Endpoint"
+          setting="subtitleTranslationEndpoint"
+          hint={`Blank uses ${engine.defaultEndpoint}. Whatever is here is an address Video File Fixer will talk to, and the only way to add one.`}
+        >
+          <input
+            type="text"
+            value={settings.subtitleTranslationEndpoint}
+            placeholder={engine.defaultEndpoint}
+            spellCheck={false}
+            onChange={(event) => set({ subtitleTranslationEndpoint: event.target.value })}
+          />
+        </Field>
+      ) : null}
 
       <RemoteHost {...props} />
     </section>
@@ -2559,52 +2567,56 @@ export function AdvancedSection(props: SettingsPanelProps): React.JSX.Element {
         </div>
       </Field>
 
-      <h4>Whisper, on this machine</h4>
-      <p className="section-hint">
-        Used when subtitles are written from the audio with Whisper on this machine, chosen under Actions. It wants
-        two files — whisper.cpp itself and a model — and Video File Fixer will fetch both. Nothing leaves this
-        machine, and nothing is installed system-wide.
-      </p>
-      <Field
-        label="Build"
-        hint="whisper.cpp itself. Video File Fixer will download and unpack one into its own folder — nothing is installed system-wide."
-      >
-        <WhisperBuild binaryPath={settings.whisperPath} onChoose={(path) => set({ whisperPath: path })} />
-      </Field>
-      <Field
-        label="Whisper binary"
-        setting="whisperPath"
-        hint="Where the chosen build is. Fill this in by hand to use a whisper-cli of your own; empty means whichever one Video File Fixer found."
-      >
-        <input
-          type="text"
-          value={settings.whisperPath}
-          placeholder="/usr/local/bin/whisper-cli"
-          spellCheck={false}
-          onChange={(event) => set({ whisperPath: event.target.value })}
-        />
-        <button onClick={() => props.onPickBinary('whisper')}>Choose…</button>
-      </Field>
-      <Field
-        label="Model"
-        hint="Nothing installs one of these, so Video File Fixer will fetch it. The large models are markedly better at accents and at names, and markedly slower."
-      >
-        <WhisperModels modelPath={settings.whisperModelPath} onChoose={(path) => set({ whisperModelPath: path })} />
-      </Field>
-      <Field
-        label="Model file"
-        setting="whisperModelPath"
-        hint="Where the chosen model is. Fill this in by hand if you keep your models somewhere of your own."
-      >
-        <input
-          type="text"
-          value={settings.whisperModelPath}
-          placeholder="ggml-large-v3-turbo-q5_0.bin"
-          spellCheck={false}
-          onChange={(event) => set({ whisperModelPath: event.target.value })}
-        />
-        <button onClick={() => props.onPickBinary('whisper-model')}>Choose…</button>
-      </Field>
+      {settings.transcriptionEngine === 'whisper-local' ? (
+        <>
+        <h4>Whisper, on this machine</h4>
+        <p className="section-hint">
+          Used when subtitles are written from the audio with Whisper on this machine, chosen under Actions. It wants
+          two files — whisper.cpp itself and a model — and Video File Fixer will fetch both. Nothing leaves this
+          machine, and nothing is installed system-wide.
+        </p>
+        <Field
+          label="Build"
+          hint="whisper.cpp itself. Video File Fixer will download and unpack one into its own folder — nothing is installed system-wide."
+        >
+          <WhisperBuild binaryPath={settings.whisperPath} onChoose={(path) => set({ whisperPath: path })} />
+        </Field>
+        <Field
+          label="Whisper binary"
+          setting="whisperPath"
+          hint="Where the chosen build is. Fill this in by hand to use a whisper-cli of your own; empty means whichever one Video File Fixer found."
+        >
+          <input
+            type="text"
+            value={settings.whisperPath}
+            placeholder="/usr/local/bin/whisper-cli"
+            spellCheck={false}
+            onChange={(event) => set({ whisperPath: event.target.value })}
+          />
+          <button onClick={() => props.onPickBinary('whisper')}>Choose…</button>
+        </Field>
+        <Field
+          label="Model"
+          hint="Nothing installs one of these, so Video File Fixer will fetch it. The large models are markedly better at accents and at names, and markedly slower."
+        >
+          <WhisperModels modelPath={settings.whisperModelPath} onChoose={(path) => set({ whisperModelPath: path })} />
+        </Field>
+        <Field
+          label="Model file"
+          setting="whisperModelPath"
+          hint="Where the chosen model is. Fill this in by hand if you keep your models somewhere of your own."
+        >
+          <input
+            type="text"
+            value={settings.whisperModelPath}
+            placeholder="ggml-large-v3-turbo-q5_0.bin"
+            spellCheck={false}
+            onChange={(event) => set({ whisperModelPath: event.target.value })}
+          />
+          <button onClick={() => props.onPickBinary('whisper-model')}>Choose…</button>
+        </Field>
+        </>
+      ) : null}
 
       <h4>Scanning</h4>
       <Field label="File extensions" setting="mediaExtensions" hint="Comma-separated. Only these are scanned.">

@@ -133,13 +133,21 @@ describe('every setting is reachable in the section it is homed in', () => {
   })
 
   it('Advanced puts the Whisper installer and model fetcher beside the paths they fill in', async () => {
-    await open('advanced', {})
+    await open('advanced', { transcriptionEngine: 'whisper-local' })
     const path = document.querySelector('[data-setting="whisperPath"]')!
     const model = document.querySelector('[data-setting="whisperModelPath"]')!
-    // The Build field is the one just before the binary path, and Model the one just before the model file.
+    // `whisper-models` is the wrapper only WhisperBuild and WhisperModels draw,
+    // so a field that holds one holds the real component, not a label.
     expect(path.previousElementSibling?.textContent).toContain('Build')
+    expect(path.previousElementSibling?.querySelector('.whisper-models')).not.toBeNull()
     expect(model.previousElementSibling?.textContent).toContain('Model')
-    expect(path.previousElementSibling?.querySelector('button, select, p, div')).not.toBeNull()
+    expect(model.previousElementSibling?.querySelector('.whisper-models')).not.toBeNull()
+  })
+
+  it('Advanced does not draw the Whisper block for an engine that is not Whisper on this machine', async () => {
+    await open('advanced', { transcriptionEngine: 'groq' })
+    expect(document.querySelector('.whisper-models')).toBeNull()
+    expect(shown('whisperPath')).toBe(false)
   })
 
   it('draws no second control for the Bazarr switch: subtitleProvider belongs to Actions alone', async () => {
@@ -147,5 +155,16 @@ describe('every setting is reachable in the section it is homed in', () => {
     expect(document.querySelector('[data-setting="subtitleProvider"]')).toBeNull()
     expect(document.querySelectorAll('input[type="checkbox"][data-setting="subtitleProvider"]')).toHaveLength(0)
     expect(screen.queryByText(/Look for subtitles here instead/)).toBeNull()
+  })
+
+  it('Connections always offers the two tokens, and an endpoint only for an engine that has one', async () => {
+    await open('connections', { transcriptionEngine: 'whisper-local', translationEngine: 'ollama' })
+    expect(shown('subtitleTranscriptionCredential')).toBe(true)
+    expect(shown('subtitleTranslationCredential')).toBe(true)
+    expect(shown('subtitleTranscriptionEndpoint')).toBe(false)
+    cleanup()
+    localStorage.clear()
+    await open('connections', { transcriptionEngine: 'groq' })
+    expect(shown('subtitleTranscriptionEndpoint')).toBe(true)
   })
 })
