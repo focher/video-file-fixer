@@ -487,6 +487,80 @@ describe('a read that did not come back whole, which may not drop anything', () 
   })
 })
 
+describe('a read that stopped early, where the container promised no count', () => {
+  /*
+   * The hole the share test cannot reach, and the only one left on the path
+   * that drops a track. A Matroska file written without statistics tags
+   * reports no `nb_frames`, so there is no promise to measure the read
+   * against — and a truncated read of a long track then looks exactly like a
+   * complete read of a short one. The film's own length is what tells them
+   * apart, and the caller has it.
+   */
+
+  /** 400 cues two seconds apart: the first thirteen minutes of a film. */
+  const openingAct = srt(mixtureCues(0, 400))
+
+  /** Two copies of one track, neither of which the container counted. */
+  const bothStoppedEarly = (): SubtitleTrackCues[] => [
+    { stream: track({ index: 2, language: 'eng', cueCount: undefined }), text: openingAct },
+    { stream: track({ index: 3, language: 'eng', cueCount: undefined }), text: openingAct }
+  ]
+
+  const identitiesIn = (tracks: readonly SubtitleTrackCues[], durationSeconds?: number): (string | undefined)[] =>
+    classifySubtitleIdentities(tracks, { durationSeconds }).map((verdict) => verdict?.identity)
+
+  it('does not drop the second of two reads that both stopped in the first act', () => {
+    // Two copies of one track extracted by the same ffmpeg fail in the same
+    // place and come back with the same cues, which is a duplicate by every
+    // other test here. Thirteen minutes into a two-hour film is not a track.
+    expect(identitiesIn(bothStoppedEarly(), 7_200)).toEqual([undefined, undefined])
+  })
+
+  it('is the duration and nothing else that saves it', () => {
+    // The control, and the hole as it stands without one: a probe that could
+    // not time the film leaves this exactly where it was, which is the
+    // honest limit rather than a reason to refuse every read.
+    expect(identitiesIn(bothStoppedEarly())).toEqual(['full', 'duplicate'])
+  })
+
+  it('signs a read that runs to the end of a short film', () => {
+    // The same cues against a twenty-five minute film are the whole track,
+    // and an episode's two identical subtitle tracks are a real duplicate.
+    expect(identitiesIn(bothStoppedEarly(), 1_500)).toEqual(['full', 'duplicate'])
+  })
+
+  it('counts a read reaching exactly half way as having reached the end', () => {
+    // Inclusive, like the share test's boundary: the furthest cue ends at
+    // 799.5 seconds, which is half of 1,599. Pinned because `>` and `>=` are
+    // indistinguishable everywhere else.
+    expect(identitiesIn(bothStoppedEarly(), 1_599)).toEqual(['full', 'duplicate'])
+  })
+
+  it('measures how far a read got by its furthest cue, not by its last one', () => {
+    // Cues arrive sorted by where they start, so the last of them is the
+    // latest to begin and not the latest to end. A sign held on screen for
+    // the rest of the film is one cue reaching the end of it, and a read
+    // that produced one plainly got that far.
+    const held = formatSrt([
+      { startMs: 0, endMs: 1_500, text: 'One.' },
+      { startMs: 2_000, endMs: 1_600_000, text: 'EASTERN FRONT, 1943' },
+      ...mixtureCues(0, 198).map((text, i) => ({ startMs: 4_000 + i * 2_000, endMs: 5_500 + i * 2_000, text }))
+    ])
+    const measured = classifySubtitleIdentities([{ stream: track({ cueCount: undefined }), text: held }], {
+      durationSeconds: 3_000
+    })
+    expect(measured.map((verdict) => verdict?.identity)).toEqual(['full'])
+  })
+
+  it('leaves a track the container did count to the share test', () => {
+    // A track whose cues all fall in the first act and whose container says
+    // that is all of them is an ordinary short track, and the clock is not
+    // asked about it. Reading it still names it.
+    const counted = [{ stream: track({ index: 2, cueCount: 400 }), text: openingAct }]
+    expect(identitiesIn(counted, 7_200)).toEqual(['full'])
+  })
+})
+
 describe('the order of the ladder, where a track satisfies more than one test', () => {
   const signs = mixtureCues(0, 80)
 

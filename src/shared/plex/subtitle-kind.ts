@@ -119,6 +119,19 @@ export interface SubtitleIdentityVerdict {
  *   beyond the MP4 case this figure was set for would classify nothing at
  *   all, quietly and with no diagnostic saying why.
  *
+ * - `READ_REACHES_SHARE` is reasoned too, and it is the other half of that
+ *   test rather than a figure of its own: it asks the same question — did
+ *   this read come back whole? — where the container promised no count to
+ *   measure against, by looking at how far into the film the recovered cues
+ *   reach. Half is deliberately far below where any complete subtitle track
+ *   ends. Dialogue stops before the credits roll, a film can close on ten
+ *   minutes of action with nothing said, and a track whose last line lands
+ *   at the hour mark of a two-hour film is still plausibly whole; a read
+ *   that died in the opening act is not, and that is the only case this is
+ *   for. It fails the same safe way as the figure above — a refused read
+ *   leaves the track where it is, unsigned and unnamed — and it needs the
+ *   film's duration, which the caller has and this module never will.
+ *
  * Treat a figure that misclassifies a real file as evidence, not as a rule
  * being broken.
  */
@@ -136,7 +149,12 @@ export const SUBTITLE_KIND_THRESHOLDS = {
    * come back whole — so it neither signs the track for the duplicate
    * comparison nor names it.
    */
-  DUPLICATE_READ_SHARE: 0.25
+  DUPLICATE_READ_SHARE: 0.25,
+  /**
+   * How far into the film a read has to reach before it may be treated as
+   * the whole of a track the container gave no count for.
+   */
+  READ_REACHES_SHARE: 0.5
 } as const
 
 /**
@@ -289,6 +307,24 @@ export function classifyByCueCount(
 export interface SubtitleTrackCues {
   stream: SubtitleStream
   text?: string
+}
+
+/**
+ * What the file around the tracks can tell the ladder, beyond the tracks
+ * themselves.
+ *
+ * One field, and it is here as an interface rather than an argument so that
+ * the next fact worth passing does not change every call site. Everything in
+ * it is optional and everything in it only ever makes the classification
+ * stricter, so a caller that has none of it gets the same answers it always
+ * did.
+ */
+export interface SubtitleFilmFacts {
+  /**
+   * How long the film runs, in seconds — `MediaFile.durationSeconds`, as the
+   * probe reported it.
+   */
+  durationSeconds?: number
 }
 
 /**
@@ -640,21 +676,57 @@ function largestTrackSize(sizes: readonly (TrackSize | undefined)[]): TrackSize 
  * that recovered less than `DUPLICATE_READ_SHARE` of what the container
  * promised is a failed read however many cues it holds.
  *
- * Where the container promised nothing there is nothing to measure against
- * and only the first test applies, which is the honest limit of this: a
- * truncated read of a track with no frame count looks exactly like a complete
- * read of a short track, and nothing in a pure function can separate them.
+ * Where the container promised nothing there is no count to measure against,
+ * and that used to be the honest limit of this: a truncated read of a track
+ * with no frame count looks exactly like a complete read of a short one, and
+ * nothing in the cues alone separates them. The film's own length does, and a
+ * caller that has it hands it over — see `readReachesTheEnd`, which is this
+ * same question asked of the clock instead of the count.
+ *
+ * The clock is asked only where the count cannot be, which is deliberate. A
+ * track whose cues all fall in the first act is an ordinary forced track, not
+ * a failed read, and where the container did give a count that case is
+ * already answered correctly and without guessing at it.
  *
  * Note which way this fails. Refusing a read can only ever leave a track in
  * place — unsigned, unnamed, undecided — so a wrong refusal costs a duplicate
  * nobody noticed and a line in the panel. There is no input for which this
  * function being too strict removes somebody's subtitles.
  */
-function readLooksComplete(stream: SubtitleStream, parsed: ParsedCues): boolean {
+function readLooksComplete(stream: SubtitleStream, parsed: ParsedCues, durationSeconds?: number): boolean {
   if (isJunkSize(parsed.cues.length)) return false
   const promised = believableCueCount(stream)
-  if (promised == null) return true
+  if (promised == null) return readReachesTheEnd(parsed, durationSeconds)
   return parsed.cues.length >= SUBTITLE_KIND_THRESHOLDS.DUPLICATE_READ_SHARE * promised
+}
+
+/**
+ * Whether the cues recovered from a track reach far enough into the film to
+ * be all of it.
+ *
+ * The last thing standing in the way of a track being dropped that nobody
+ * meant to drop. Two copies of one track, extracted by the same ffmpeg from
+ * the same file, fail at the same place and come back with the *same* opening
+ * of the film — identical cues at identical times, which is a duplicate by
+ * every test this module has. Where the container reported a frame count the
+ * share of it that came back exposes that; where it reported nothing, this
+ * does, because an extraction that stopped twenty minutes into a two-hour
+ * film left its last cue twenty minutes in.
+ *
+ * Without a duration it answers yes, which is the behaviour this had before
+ * there was anything to ask: a probe that could not time the film is not a
+ * reason to refuse every read of it.
+ *
+ * The furthest cue rather than the last one in the array. The parser hands
+ * them back sorted by where they start, so the last of them is the latest to
+ * begin and not necessarily the latest to end — one overlapping line held on
+ * screen is enough to make the two differ, and how far the read got is the
+ * question being asked.
+ */
+function readReachesTheEnd(parsed: ParsedCues, durationSeconds: number | undefined): boolean {
+  if (durationSeconds == null || !Number.isFinite(durationSeconds) || durationSeconds <= 0) return true
+  const furthest = parsed.cues.reduce((latest, cue) => Math.max(latest, cue.endMs), 0)
+  return furthest >= SUBTITLE_KIND_THRESHOLDS.READ_REACHES_SHARE * durationSeconds * 1000
 }
 
 /**
@@ -718,9 +790,16 @@ function readLooksComplete(stream: SubtitleStream, parsed: ParsedCues): boolean 
  *   it is built to compare. A loop that appends the same track twice would
  *   therefore mark the second a `duplicate`, and this is the only contract in
  *   this file whose breach loses somebody a track.
+ *
+ * And one thing is offered rather than asked: the film's own length, where
+ * the caller knows it. It is worth handing over — it is the only way to tell
+ * a read that stopped early from a short track, on a file whose container
+ * reported no cue counts — and leaving it out changes nothing but the
+ * strictness of that one test. See `readReachesTheEnd`.
  */
 export function classifySubtitleIdentities(
-  tracks: readonly SubtitleTrackCues[]
+  tracks: readonly SubtitleTrackCues[],
+  film: SubtitleFilmFacts = {}
 ): (SubtitleIdentityVerdict | undefined)[] {
   const parses = tracks.map((track) => readTrackCues(track.text))
   const sizes = tracks.map((track, index) => trackSize(track.stream, parses[index]))
@@ -744,7 +823,7 @@ export function classifySubtitleIdentities(
 
     // Everything below that answers from the words answers from this, and a
     // read that did not come back whole answers nothing at all.
-    const read = parsed != null && readLooksComplete(track.stream, parsed) ? parsed : undefined
+    const read = parsed != null && readLooksComplete(track.stream, parsed, film.durationSeconds) ? parsed : undefined
 
     if (read != null) {
       const signature = `${languageKey(track.stream)}\u0000${cueSignature(read)}`
