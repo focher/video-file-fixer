@@ -9,7 +9,7 @@
  */
 
 import type { MenuButtonItem } from './components/MenuButton.js'
-import { actionsFor, type ActionId, type ActionScope } from '@shared/actions.js'
+import { actionsFor, hintFor, type ActionId, type ActionScope } from '@shared/actions.js'
 import { buildFileReport } from '@shared/report.js'
 import { resolveMode } from '@shared/mode.js'
 import { thisPlatform } from './platform.js'
@@ -31,7 +31,7 @@ export function libraryActionItems(scope: ActionScope, wiring: ActionWiring): Me
       {
         key: action.id,
         label: action.label,
-        hint: action.hint,
+        hint: hintFor(action, scope),
         disabled: why !== undefined,
         disabledHint: why,
         onSelect: run

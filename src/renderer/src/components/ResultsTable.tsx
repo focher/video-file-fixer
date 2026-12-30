@@ -249,6 +249,10 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
         const showStrategy = !(manual && result.plan.strategy === 'none')
         const mode = resolveMode(path, props.overrides, props.defaultMode)
         const reportOnly = mode.mode === 'report'
+        // The direct button repairs in the file's own mode, so it refuses what
+        // that mode cannot do: a re-encode under Safe remux. Actions → Repair
+        // is where a different way to run it is chosen.
+        const ownModeCannotFix = mode.mode === 'safe-remux' && result.plan.requiresTranscode
         // The kind this row is, which is the kind the lookup would be about:
         // asking the gate anything else is how a film row came to offer a
         // button that only episodes could use.
@@ -397,14 +401,16 @@ export default function ResultsTable(props: ResultsTableProps): React.JSX.Elemen
                   <button
                     className="icon-button"
                     onClick={() => props.onRepair([path])}
-                    disabled={nothingToDo || reportOnly}
+                    disabled={nothingToDo || reportOnly || ownModeCannotFix}
                     aria-label={`Repair ${result.file.fileName}`}
                     title={
                       nothingToDo
                         ? idleHint
                         : reportOnly
                           ? 'This file is in report-only mode — change it in the details'
-                          : `Repair in this file's own mode (${MODE_LABEL[mode.mode]}). Use Actions → Repair to choose how.`
+                          : ownModeCannotFix
+                            ? `Needs a re-encode, which this file's mode (${MODE_LABEL[mode.mode]}) does not allow — use Actions → Repair to allow one`
+                            : `Repair in this file's own mode (${MODE_LABEL[mode.mode]}). Use Actions → Repair to choose how.`
                     }
                   >
                     <WrenchIcon />

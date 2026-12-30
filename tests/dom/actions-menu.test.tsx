@@ -184,6 +184,21 @@ describe('a row', () => {
     expect(onRepair.mock.calls).toEqual([[['/library/Movies/Broken (2000).mkv']]])
   })
 
+  it('refuses on the direct Repair button what the file\u2019s own mode cannot do, and says why', () => {
+    const needsEncode = analyzeFile(
+      mkv([video({ language: 'eng', codec: 'vp8' }), mainAudio({ index: 1, language: 'eng' })], {
+        path: '/library/Movies/Old (1990).mkv',
+        fileName: 'Old (1990).mkv'
+      }),
+      DEFAULT_SETTINGS
+    )
+    table([needsEncode])
+
+    const button = screen.getByRole('button', { name: /^Repair / }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
+    expect(button.title).toContain('does not allow')
+  })
+
   it('no longer has the two force icons, nor an icon for what the menu now holds', () => {
     table([broken('/library/Movies/Broken (2000).mkv')])
 

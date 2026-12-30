@@ -21,7 +21,7 @@ test('Rescan is not an action', () => {
 })
 
 test('no label or hint says Bulk', () => {
-  for (const a of LIBRARY_ACTIONS) expect(`${a.label} ${a.hint}`).not.toMatch(/bulk/i)
+  for (const a of LIBRARY_ACTIONS) expect(`${a.label} ${a.hint} ${a.selectionHint ?? ''}`).not.toMatch(/bulk/i)
 })
 
 test('the table is pinned: ids, labels and scopes, in order', () => {

@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { LIBRARY_ACTIONS } from '@shared/actions.js'
+import { LIBRARY_ACTIONS, hintFor } from '@shared/actions.js'
 import { analyzeEditOnly } from '@shared/plex/edit-only.js'
 import { readArtwork } from '@shared/plex/itunes-atoms.js'
 import { HELD_PICTURES, heldPictures } from '@shared/plex/artwork-source.js'
@@ -1606,15 +1606,42 @@ describe('giving a whole selection its artwork', () => {
    * keeps coming back in, so both halves are held here: the promise stays,
    * and beside it the sentence that makes it true.
    */
-  it('takes what the button says from the one list of actions', async () => {
+  it('says on the button what the run will not do', async () => {
     const source = await readFile(app, 'utf8')
     // Written once, in `src/shared/actions.ts`, for the toolbar and for the
     // row: an item written out here again is how the two come to disagree.
     expect(source).not.toContain("key: 'artwork'")
-    expect(source).not.toContain('without copying the film')
-    const hint = LIBRARY_ACTIONS.find((action) => action.id === 'give-artwork')!.hint
-    expect(hint, 'it still says a file that has a picture is left alone').toContain('left alone')
-    expect(hint, 'and makes no promise about copying, which this run refuses to do').not.toContain('copy')
+
+    // What the menu over a selection actually shows, not the list's field.
+    const action = LIBRARY_ACTIONS.find((one) => one.id === 'give-artwork')!
+    const shown = hintFor(action, 'selection')
+    const hint = action.selectionHint
+    expect(shown, 'the selection menu uses the selection hint').toBe(hint)
+    expect(hint).toBeDefined()
+
+    // The five promises, each of which has to go red on its own if it leaves.
+    expect(hint, 'where it looks is a setting').toContain('from wherever Settings \u2192 Actions says to look')
+    expect(hint, 'the promise is still made, because it is now kept').toContain('without copying the film')
+    expect(hint, 'the refusals are named, exactly the three the run makes').toContain(
+      'on another machine, not an MP4, or repairs set to be written somewhere else'
+    )
+    expect(hint, 'and what is given up to keep the promise').toContain('is skipped rather than copied')
+    expect(hint, 'the run says how many, not which').toContain('how many of each and why')
+    expect(hint, 'the files are renamed').toContain('renamed to your naming pattern')
+    expect(hint, 'only where it changes the name').toContain('where that changes the name')
+    expect(hint, 'and this is what every repair does').toContain('as any repair does')
+    expect(hint, 'the rename is scoped to files a picture was found for').toContain(
+      'nothing is found for is left exactly as it was'
+    )
+    expect(hint, 'and claims nothing about the rest').not.toContain('Every file it does not skip')
+    expect(hint).not.toContain('says which and why')
+
+    // One file has no counts to report, but the same promises about the file.
+    const one = LIBRARY_ACTIONS.find((action) => action.id === 'give-artwork')!.hint
+    expect(one).toContain('without copying the film')
+    expect(one).toContain('renamed to your naming pattern')
+    expect(one).toContain('skipped rather than copied')
+    expect(one).not.toContain('how many of each')
   })
 
   /*
