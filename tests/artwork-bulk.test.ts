@@ -51,9 +51,11 @@ import {
   artworkRunQueued,
   describeArtworkRun,
   posterStore,
+  stagedArtworkPathFor,
   type ArtworkRunOutcome,
   type ArtworkRunRow
 } from '@shared/plex/library-artwork.js'
+import { repairModeFor } from '@shared/mode.js'
 import { stagePastedArtwork } from '@shared/plex/pasted-artwork.js'
 import { resolveOutputPath } from '@shared/plex/output.js'
 import { tagsOf } from '@shared/plex/metadata.js'
@@ -62,7 +64,7 @@ import { probeFile } from '@shared/plex/probe.js'
 import { RepairRunner } from '@shared/plex/runner.js'
 import type { RepairHost } from '@shared/host.js'
 import type { MetadataMatch } from '@shared/metadata/providers/types.js'
-import type { AnalysisResult, AppSettings, Job, MediaFile, MetadataEdit } from '@shared/types.js'
+import type { AnalysisResult, AppSettings, Job, MediaFile, MetadataEdit, RepairMode } from '@shared/types.js'
 import type { HttpReply, HttpRequest } from '@shared/providers/http.js'
 import { coverArt, mainAudio, mp4, video } from './fixtures.js'
 import { localHost } from './node-host.js'
@@ -404,12 +406,21 @@ function outcomes(rows: readonly ArtworkRunRow[]): Record<string, string> {
   return Object.fromEntries(rows.map((row) => [row.fileName, row.outcome]))
 }
 
-/** Run one job to its end, or say where it got to. */
+/**
+ * Run one job to its end, or say where it got to.
+ *
+ * `mode` is what the bridge worked out for this one repair, not what the
+ * Library asked for: `repairModeFor` puts the Library's explicit
+ * `'safe-remux'` through the file's own mode first, and report-only wins.
+ * Defaulted, because that is what every caller but the Report-only test
+ * wants.
+ */
 async function run(
   result: AnalysisResult,
   appSettings: AppSettings,
   edits: MetadataEdit | undefined,
-  on: RepairHost = localHost()
+  on: RepairHost = localHost(),
+  mode: RepairMode = 'safe-remux'
 ): Promise<Job> {
   let finished: Job | undefined
   const runner = new RepairRunner({ ffmpegPath: FFMPEG!, ffprobePath: FFPROBE! }, 1, (job) => {
@@ -417,7 +428,7 @@ async function run(
       finished = job
     }
   }, on)
-  runner.enqueue({ result, settings: appSettings, mode: 'safe-remux', edits })
+  runner.enqueue({ result, settings: appSettings, mode, edits })
   for (let waited = 0; !finished && waited < 120_000; waited += 25) {
     await new Promise((resolve) => setTimeout(resolve, 25))
   }
@@ -1258,6 +1269,54 @@ describe('giving a whole selection its artwork', () => {
   }, 240_000)
 
   /*
+   * The same sentence again, on the other row that carries it.
+   *
+   * `ARTWORK_ROW['no-room']` is not the only place "the file is unchanged"
+   * had to be dropped for a rename. A repair whose whole content was a
+   * picture, reaching the runner with no picture to write — the ladder came
+   * back empty inside `enqueue`, which is the commonest way for a film with
+   * no neighbours and no credential to arrive — says "no artwork was found"
+   * and takes the same rename, from the same naming pattern, in the same
+   * job. That row was written twice in `tryArtworkOnly` rather than through
+   * the table, so the table's discipline does not reach it and only the
+   * `no-room` twin was pinned. Changing its renamed half back to "the file
+   * is unchanged" passed every test in this file.
+   *
+   * Nothing in a run over a selection queues this: a `nothing-found` row is
+   * never handed to `enqueue`. It is the single file's path — the metadata
+   * screen, and the conveyor — and the words are the same words.
+   */
+  it.skipIf(!enabled)('does not call a file unchanged in the same breath as renaming it, with no picture found', async () => {
+    // No neighbour carrying anything, and no picture on the edit: the
+    // repair is asked for artwork and arrives holding none.
+    const path = await film(join(season, 'the.show.s01e02.1080p-GROUP.m4v'), undefined, episodeTags(2))
+
+    const where = settings({
+      movieTemplate: DEFAULT_SETTINGS.movieTemplate,
+      episodeTemplate: DEFAULT_SETTINGS.episodeTemplate
+    })
+    const probed = await probe(path)
+    const destination = resolveOutputPath(path, 'mp4', where, localHost(), undefined, tagsOf(probed))
+    expect(destination, 'the premise: the pattern renames it').not.toBe(path)
+
+    const edits: MetadataEdit = { setArtwork: true }
+    const job = await run(analyzeEditOnly(probed, where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    // The one thing it was asked for did not happen, so this one is red.
+    expect(job.outcome, 'the whole of the edit was a picture, and none went in').toBe('blocked')
+    expect(job.command, 'and no film was copied over it').toBeUndefined()
+    expect(job.message).toBe(
+      `no artwork was found; nothing was written into the file; renamed to ${host.paths.basename(destination)}`
+    )
+    expect(job.message, 'the one word that would now be false').not.toContain('the file is unchanged')
+    // Renamed, and still carrying nothing — which is the whole claim.
+    expect(job.outputPath).toBe(destination)
+    expect(existsSync(path), 'the old name is gone').toBe(false)
+    expect(await readArtwork(destination, localHost()), 'and no picture went in').toBeUndefined()
+  }, 240_000)
+
+  /*
    * A share that will not take the rename, which must not become a copy.
    *
    * The rename is the last thing the picture path does and the only part of
@@ -1412,6 +1471,129 @@ describe('giving a whole selection its artwork', () => {
     expect(asked(), 'not one request made').toEqual([])
     expect(await readdir(season), 'not one file written').toEqual([])
   })
+
+  /*
+   * Where the refusal sits in the sequence, which nothing above reaches.
+   *
+   * `oneFileInTheRun` asks four questions in an order it is explicit about:
+   * cannot-carry, already-there, spoken-for, and only then whether this run
+   * may write at all. `artworkRunProblems`' doc states it as a promise — "a
+   * refused run still reports its `already-there`, `spoken-for` and
+   * `cannot-carry` rows one by one" — and the README says it too.
+   *
+   * Nothing held it. Both tests above select plain `episode(n)` files: none
+   * carries a picture, none is a Matroska, none is waiting on one. So the
+   * per-file answers and the refusal never coexist in one run, no fixture
+   * reaches two points in the sequence at once, and moving
+   * `cannotWriteInPlace` to the top of the function — which turns all four
+   * of these rows into `another-machine` — passed all 82 tests in this file.
+   *
+   * This is the run where they do coexist. Each of the three keeps its own
+   * answer; only the file nothing else could answer for is refused.
+   */
+  it('reports a refused run’s per-file answers one by one, not as refusals', async () => {
+    const { host, listed } = countingHost()
+    const { deps, asked, store } = kit(settings({ tmdbCredential: KEY }), { ...host, kind: 'remote' })
+
+    const carries = episodeWithArtwork(1)
+    const matroska: MediaFile = {
+      ...episode(2),
+      container: 'matroska',
+      extension: '.mkv',
+      path: join(season, 'The Show - S01E02.mkv'),
+      fileName: 'The Show - S01E02.mkv'
+    }
+    const waitingOn = episode(3)
+    // A paste in the store and nothing on disk, which is what `spokenFor`
+    // asks about: the picture is spoken for whether or not it has landed.
+    store.keep(stagedArtworkPathFor(waitingOn.path, 'jpeg', host.paths), () => Promise.resolve())
+    // The one file this run has no answer of its own for.
+    const plain = episode(4)
+
+    const report = await artworkForSelection(deps, [carries, matroska, waitingOn, plain])
+
+    expect(outcomes(report.rows)).toEqual({
+      'The Show - S01E01.m4v': 'already-there',
+      'The Show - S01E02.mkv': 'cannot-carry',
+      'The Show - S01E03.m4v': 'spoken-for',
+      'The Show - S01E04.m4v': 'another-machine'
+    })
+    // The refusal's sentence is on the refused row and on no other: a file
+    // the run could answer for is not carrying a reason it was skipped.
+    expect(report.rows.map((row) => row.problem)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      ARTWORK_REFUSAL_WORDS['another-machine']
+    ])
+    // And the banner counts them apart rather than saying "4 on another machine".
+    expect(describeArtworkRun(report)).toBe(
+      '1 already had one · 1 already waiting on one · 1 cannot carry one · 1 on another machine'
+    )
+    // Refused before the ladder, as the other two tests say, and the three
+    // answers above it are cheaper still: nothing was read or asked for any
+    // of the four.
+    expect(report.rows.map((row) => row.artworkPath)).toEqual([undefined, undefined, undefined, undefined])
+    expect(listed(), 'not one folder read').toEqual([])
+    expect(asked(), 'not one request made').toEqual([])
+    expect(await readdir(season), 'not one file written').toEqual([])
+    expect(artworkRunQueued(report), 'and nothing at all to queue').toEqual([])
+  })
+
+  /*
+   * Report only, pressed anyway: the two halves of the run disagreeing.
+   *
+   * This pins what the app does today, and it is not what the app should
+   * do. See §8.2 of the artwork design for the decision that closes it.
+   *
+   * The staging half ignores the file's mode: `oneFileInTheRun` hands
+   * `stage` a literal `'safe-remux'`, so the Report-only guard in the
+   * ladder can never fire on this path and the row comes out `given`. The
+   * queue half does not ignore it: the Library enqueues with an explicit
+   * `'safe-remux'` and the bridge puts that through `repairModeFor`, where
+   * report-only wins over anything explicit — so the repair is skipped and
+   * nothing is written.
+   *
+   * The result is a banner that says a file was given a picture when
+   * nothing went into it. Nothing is damaged and nothing is left behind;
+   * the report is simply false, and the strings that asserted the write
+   * were corrected rather than the behaviour. When somebody fixes the
+   * behaviour this test is what goes red, which is the point of it: the
+   * first `expect` below is the claim to overturn.
+   */
+  it.skipIf(!enabled)('counts a Report-only file as given a picture, and then writes nothing into it', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    const path = await film(join(season, 'The Show - S01E02.m4v'))
+
+    // Report only for everything, which the run cannot see in any case:
+    // `LibraryArtworkDeps` carries the settings but no mode overrides.
+    const where = settings({ defaultMode: 'report' })
+    const { deps } = kit(where)
+    const report = await artworkForSelection(deps, [await probe(path)])
+
+    // The staging half, as it behaves today.
+    expect(report.rows.map((row) => row.outcome), 'the claim this test exists to overturn').toEqual(['given'])
+    expect(describeArtworkRun(report)).toBe('1 given a picture')
+    const waiting = join(season, '.The Show - S01E02.m4v.artwork.jpg')
+    expect(report.rows[0].artworkPath).toBe(waiting)
+    expect(existsSync(waiting), 'a hidden poster written beside a Report-only film').toBe(true)
+    expect(artworkRunQueued(report), 'and queued like any other').toHaveLength(1)
+
+    // The queue half, through the seam the bridge uses on every repair.
+    const runAs = repairModeFor(path, {}, where.defaultMode, 'safe-remux')
+    expect(runAs, 'report-only wins over the mode the Library asked for').toBe('report')
+
+    const edits: MetadataEdit = { setArtwork: true, artworkPath: report.rows[0].artworkPath }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits, localHost(), runAs)
+
+    expect(job.state, said(job)).toBe('skipped')
+    expect(job.outcome).toBe('report-only')
+    expect(job.message).toBe('Report-only mode \u2014 nothing was written')
+    expect(job.command, 'and no film copied either').toBeUndefined()
+    // The whole of the gap, in one line: counted as given, and empty.
+    expect(await readArtwork(path, localHost()), 'nothing went into the file').toBeUndefined()
+  }, 240_000)
 
   /*
    * The two sentences that made this a bug rather than a surprise.
