@@ -1161,6 +1161,56 @@ describe('giving a whole selection its artwork', () => {
   }, 240_000)
 
   /*
+   * No room, and a new name, in the same job — which is the ordinary file on
+   * this library, not a corner.
+   *
+   * `+faststart` leaves eight bytes behind the header, so a film that never
+   * carried a poster has nowhere to put one; and the naming templates ship
+   * non-empty, so a misnamed file is renamed. Both at once is most of a real
+   * selection, and the row came out saying "the file is unchanged; renamed
+   * to …" — a sentence arguing with itself. The rename is right and stays;
+   * the words are what had to give.
+   *
+   * The test above this one covers the other half, where nothing is renamed
+   * and "unchanged" is exactly the right word.
+   */
+  it.skipIf(!enabled)('does not call a file unchanged in the same breath as renaming it', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(season, 'the.show.s01e01.1080p-GROUP.m4v'), art, episodeTags(1))
+    // No picture ever, so no room for one: this is a file as ffmpeg leaves it.
+    const path = await film(join(season, 'the.show.s01e02.1080p-GROUP.m4v'), undefined, episodeTags(2))
+
+    const where = settings({
+      movieTemplate: DEFAULT_SETTINGS.movieTemplate,
+      episodeTemplate: DEFAULT_SETTINGS.episodeTemplate
+    })
+    const probed = await probe(path)
+    const destination = resolveOutputPath(path, 'mp4', where, localHost(), undefined, tagsOf(probed))
+    expect(destination, 'the premise: the pattern renames it').not.toBe(path)
+
+    const { deps } = kit(where)
+    const report = await artworkForSelection(deps, [probed])
+    expect(report.rows.map((row) => row.outcome)).toEqual(['given'])
+
+    const edits: MetadataEdit = { setArtwork: true, artworkPath: report.rows[0].artworkPath }
+    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits)
+
+    expect(job.state, said(job)).toBe('done')
+    // Still not a fault: the file plays and is missing only a poster.
+    expect(job.outcome, 'nothing is wrong with this file, so nothing is blocked').toBe('already-right')
+    expect(job.command, 'and no film was copied to force it in').toBeUndefined()
+    expect(job.message).toBe(
+      `no room beside the header for a picture; nothing was written into the file; ` +
+        `renamed to ${host.paths.basename(destination)}`
+    )
+    expect(job.message, 'the one word that would now be false').not.toContain('the file is unchanged')
+    // Renamed, and still carrying nothing — which is the whole claim.
+    expect(job.outputPath).toBe(destination)
+    expect(existsSync(path), 'the old name is gone').toBe(false)
+    expect(await readArtwork(destination, localHost()), 'and no picture went in').toBeUndefined()
+  }, 240_000)
+
+  /*
    * A share that will not take the rename, which must not become a copy.
    *
    * The rename is the last thing the picture path does and the only part of

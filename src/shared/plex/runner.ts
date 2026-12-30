@@ -172,12 +172,41 @@ type ArtworkWrite = 'written' | 'already-there' | 'no-room' | 'not-written'
  * the one thing this app's artwork path is never allowed to do. The row's
  * own sentence, and the line in the log beneath it, say what actually
  * happened; the heading only has to stop saying something false.
+ *
+ * `whenRenamed` is the same sentence for a repair that also gave the file
+ * its new name, and it is required rather than optional on purpose. Two of
+ * these say "the file is unchanged", which is a claim about the bytes and
+ * reads as a lie the moment "renamed to …" is appended to it — the row came
+ * out as "the file is unchanged; renamed to The Show S1E2 - Episode 2.m4v",
+ * a sentence arguing with itself, on the commonest file in this library: one
+ * that is misnamed and has no padding behind its header. An optional field
+ * would have let the next answer default quietly into the same hole, which
+ * is the thing this `Record` exists to prevent; where the wording needs no
+ * change it is written out again and said so.
  */
-const ARTWORK_ROW: Record<ArtworkWrite, { what: string; outcome: JobOutcome }> = {
-  written: { what: 'artwork written in place — nothing copied', outcome: 'repaired' },
-  'already-there': { what: 'the file already carried this picture — nothing to write', outcome: 'already-right' },
-  'no-room': { what: 'no room beside the header for a picture; the file is unchanged', outcome: 'already-right' },
-  'not-written': { what: 'no artwork written; the file is unchanged', outcome: 'blocked' }
+const ARTWORK_ROW: Record<ArtworkWrite, { what: string; whenRenamed: string; outcome: JobOutcome }> = {
+  written: {
+    // Claims nothing about the name, so it stands as it is.
+    what: 'artwork written in place — nothing copied',
+    whenRenamed: 'artwork written in place — nothing copied',
+    outcome: 'repaired'
+  },
+  'already-there': {
+    // "Nothing to write" is about the picture, not about the file.
+    what: 'the file already carried this picture — nothing to write',
+    whenRenamed: 'the file already carried this picture — nothing to write',
+    outcome: 'already-right'
+  },
+  'no-room': {
+    what: 'no room beside the header for a picture; the file is unchanged',
+    whenRenamed: 'no room beside the header for a picture; nothing was written into the file',
+    outcome: 'already-right'
+  },
+  'not-written': {
+    what: 'no artwork written; the file is unchanged',
+    whenRenamed: 'no artwork written; nothing was written into the file',
+    outcome: 'blocked'
+  }
 }
 
 export interface EnqueueOptions {
@@ -1966,7 +1995,15 @@ export class RepairRunner {
     // last thing done and the only part of this that may fail without
     // failing the repair: the picture is already in the header by now.
     const named = await this.renameAfterHeaderEdit(id, result.file.path, outputPath)
-    this.finishHeaderWrite(id, named.finalPath, [row.what, ...named.notes].join('; '), backupPath, row.outcome)
+    this.finishHeaderWrite(
+      id,
+      named.finalPath,
+      // Two of the four rows claim the file is unchanged, which stops being
+      // true the moment it has a new name. See `ARTWORK_ROW`.
+      [named.renamed ? row.whenRenamed : row.what, ...named.notes].join('; '),
+      backupPath,
+      row.outcome
+    )
     return true
   }
 
@@ -1992,6 +2029,17 @@ export class RepairRunner {
    * switching on a rule that ships off, and having switched it on they want
    * the names. A plan that asked for nothing pays nothing — the first line
    * is the whole of the cost on every other repair.
+   *
+   * **`outputPath` is where the file is going, not where it is.** Both
+   * header paths that rename — the in-place edit and the picture — call this
+   * *before* the rename, so on a repair that gives the file a new name the
+   * path handed in does not exist yet. That is inert today and only today:
+   * the first line returns for an empty `readSubtitleText`, and the one plan
+   * builder that can reach either path is `analyzeEditOnly`, which sets that
+   * field to `[]` and nothing else (`edit-only.ts`). Give an edit-only plan
+   * a subtitle to read and this would chase a file that is not there — so
+   * whoever does that has to move the rename after this, or hand it
+   * `result.file.path`.
    */
   private async readSubtitleWords(
     id: string,
