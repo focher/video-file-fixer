@@ -21,7 +21,15 @@
  */
 
 import { useState } from 'react'
-import type { AnalysisResult, AppSettings, AudioStream, MediaStream, SubtitleStream, VideoStream } from '@shared/types.js'
+import type {
+  AnalysisResult,
+  AppSettings,
+  AudioStream,
+  MediaStream,
+  SubtitleStream,
+  SubtitleTrackKind,
+  VideoStream
+} from '@shared/types.js'
 import LanguagePicker from './LanguagePicker.js'
 import { languageName } from '@shared/languages.js'
 import { translationTargets } from '@shared/subtitles/models.js'
@@ -63,11 +71,67 @@ function describe(stream: MediaStream): string {
       // Picture subtitles keep one word, because it is the reason the row has
       // no buttons on it: there is no text in them to retime or translate.
       const subtitle = stream as SubtitleStream
-      return subtitle.isImageBased ? 'picture' : ''
+      const bits: string[] = []
+      if (subtitle.isImageBased) bits.push('picture')
+      bits.push(identityWords(subtitle))
+      // The same zero the classifier refuses, refused here for the same
+      // reason: an empty `nb_frames` reaches the app as `0` rather than as
+      // "the container did not say", and "0 cues" printed under a track full
+      // of subtitles is the app stating something false about somebody's file.
+      if (subtitle.cueCount != null && Number.isInteger(subtitle.cueCount) && subtitle.cueCount > 0) {
+        bits.push(`${subtitle.cueCount.toLocaleString()} cues`)
+      }
+      return bits.join(' · ')
     }
     default:
       return stream.codecLongName ?? ''
   }
+}
+
+/** The five things a subtitle track can turn out to be, as a reader reads them. */
+const IDENTITY_WORDS: Record<SubtitleTrackKind, string> = {
+  junk: 'junk',
+  duplicate: 'duplicate',
+  forced: 'forced',
+  sdh: 'SDH',
+  full: 'full'
+}
+
+/**
+ * What the app has worked out this track is for, in words it has earned.
+ *
+ * Read off the track, never computed here. The classification is one field
+ * with one writer, and a panel that ran the classifier itself would be a
+ * second answer to the same question — which is exactly how the row and the
+ * repair come to disagree about what a track is.
+ *
+ * Three of these say "we do not know", and they are not the same sentence,
+ * because what a person should do about them differs:
+ *
+ * - **`likely forced`** and the rest of the `counted` answers. The cue count
+ *   says the track is the size a forced track is, or too small to hold
+ *   anything; nothing has read a word of it. That is worth showing and it is
+ *   not worth stating flatly, because a count cannot tell a full track from
+ *   an SDH one and this release is careful about the difference.
+ * - **`not read yet`** — a text track nothing has opened. A repair that
+ *   reads the words settles it, and this says so without promising when.
+ *   A track whose container reported no cue count is in here too rather
+ *   than in a state of its own: the words settle that one as well, because
+ *   the classifier falls back on the cues it parsed when the container
+ *   offered no number, so there is nothing a person could usefully do
+ *   differently about the two.
+ * - **`no text to read`** — a PGS or VobSub track. There is no text in a
+ *   picture of words, so no repair will ever settle it and this must not
+ *   read like the one above. Showing the two the same way invites somebody
+ *   to run a repair that cannot help, and then to run it again.
+ */
+function identityWords(stream: SubtitleStream): string {
+  if (stream.identity == null) return stream.isImageBased ? 'no text to read' : 'not read yet'
+  const name = IDENTITY_WORDS[stream.identity]
+  // "Read" does not promise this track's own cues were read — the yardstick
+  // it was measured against counts — so the word that marks the difference
+  // sits on the cheaper answer rather than claiming anything for this one.
+  return stream.identityConfidence === 'read' ? name : `likely ${name}`
 }
 
 /** The flags worth naming once `default` has become a tick. */
