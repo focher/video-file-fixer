@@ -66,7 +66,8 @@ export const trackForcedSubtitle: CheckModule = {
       reason:
         evidence === 'title'
           ? `Title "${stream.title ?? ''}" indicates a forced track`
-          : 'Far shorter than the full subtitle track beside it, so it carries the signs and foreign lines'
+          : 'Far shorter than the largest subtitle track in the same file, so it carries the signs and ' +
+            'foreign lines'
     }))
 
     const byTitle = candidates.filter((candidate) => candidate.evidence === 'title').length
@@ -78,11 +79,11 @@ export const trackForcedSubtitle: CheckModule = {
     const evidence =
       byTitle > 0 && byCues > 0
         ? `${byTitle} of these say forced or signs-only in their titles; the other ${byCues} ` +
-          `${byCues === 1 ? 'is' : 'are'} far shorter than the full subtitle track in the same file.`
+          `${byCues === 1 ? 'is' : 'are'} far shorter than the largest subtitle track in the same file.`
         : byTitle > 0
           ? `The title${one ? '' : 's'} say${one ? 's' : ''} forced, signs-only or foreign parts.`
-          : `${one ? 'The track is' : 'The tracks are'} far shorter than the full subtitle track in the ` +
-            'same file, which is what a track carrying only the signs and the foreign lines looks like.'
+          : `${one ? 'The track is' : 'The tracks are'} far shorter than the largest subtitle track in ` +
+            'the same file, which is what a track carrying only the signs and the foreign lines looks like.'
 
     return {
       signals: { trackChanges: changes },

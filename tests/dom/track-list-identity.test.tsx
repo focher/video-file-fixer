@@ -92,26 +92,29 @@ describe('the three ways of not knowing', () => {
   })
 
   it('says a picture track has no words to read, which no repair will change', () => {
+    // Once, not twice. The row used to read `picture · no text to read`,
+    // which is the same fact in two phrases, and `no text to read` is the
+    // half that also says why the row has no buttons on it.
     const picture = subtitle({ index: 2, codec: 'hdmv_pgs_subtitle', isImageBased: true, cueCount: 900 })
-    expect(detailsOf([picture])).toEqual(['picture · no text to read · 900 cues'])
+    expect(detailsOf([picture])).toEqual(['no text to read · 900 cues'])
   })
 
-  it('tells the two apart by more than the word picture', () => {
+  it('tells the two apart', () => {
     // Same size, same lack of an answer, and the only difference that
-    // matters is whether reading the film would ever produce one. The word
-    // `picture` is already on the row for another reason, so the test
-    // discounts it: what must differ is what the row says about knowing.
+    // matters is whether reading the film would ever produce one.
     const [text, picture] = detailsOf([
       subtitle({ index: 2, cueCount: 900 }),
       subtitle({ index: 3, codec: 'hdmv_pgs_subtitle', isImageBased: true, cueCount: 900 })
     ])
     expect(picture, 'nothing invites a repair that cannot help').not.toContain('not read yet')
-    expect(picture?.replace('picture · ', '')).not.toEqual(text)
+    expect(picture).not.toEqual(text)
   })
 
   it('still places a picture track the count could place', () => {
     // An image track can be junk or forced on its size like any other, and
-    // "no text to read" is only the answer where there is no answer.
+    // "no text to read" is only the answer where there is no answer. The
+    // word `picture` comes back here, because `likely forced` on its own
+    // would not say which kind of track it is.
     const signs = subtitle({
       index: 2,
       codec: 'hdmv_pgs_subtitle',

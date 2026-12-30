@@ -115,6 +115,11 @@ export const subtitleTrackNames: CheckModule = {
 
     const changes: TrackPlanChange[] = []
     const named: string[] = []
+    // Tracks that already read correctly and want only the flag set to
+    // agree. Counted apart from `named`, because "To be named: English
+    // (Forced)" about a track already called `English (Forced)` tells the
+    // user the rule is about to do something it is not.
+    const flagged: number[] = []
     const leftOut: number[] = []
     const toRead: number[] = []
 
@@ -222,7 +227,8 @@ export const subtitleTrackNames: CheckModule = {
       const wantsHearingImpaired = identity === 'sdh' && !stream.disposition.hearingImpaired
       if (!wantsName && !wantsForced && !wantsHearingImpaired) continue
 
-      named.push(title)
+      if (wantsName) named.push(title)
+      else flagged.push(stream.index)
       changes.push({
         streamIndex: stream.index,
         kind: 'subtitle',
@@ -231,7 +237,8 @@ export const subtitleTrackNames: CheckModule = {
         ...(wantsHearingImpaired ? { setHearingImpaired: true } : {}),
         reason:
           identity === 'forced'
-            ? 'Far shorter than the full subtitle track beside it, so it carries the signs and foreign lines'
+            ? 'Far shorter than the largest subtitle track in the same file, so it carries the signs and ' +
+              'foreign lines'
             : identity === 'sdh'
               ? 'Its own cues describe sounds and name speakers, so it is a hearing-impaired track'
               : 'Its own cues are dialogue, so it is an ordinary full subtitle track'
@@ -252,11 +259,18 @@ export const subtitleTrackNames: CheckModule = {
         title:
           named.length > 0
             ? `${named.length} subtitle track${named.length === 1 ? '' : 's'} can say what ${named.length === 1 ? 'it is' : 'they are'}`
-            : leftOut.length > 0
-              ? `${leftOut.length} subtitle track${leftOut.length === 1 ? ' holds' : 's hold'} nothing worth keeping`
-              : 'The subtitle tracks do not say what they are',
+            : flagged.length > 0
+              ? `${flagged.length} subtitle track${flagged.length === 1 ? '' : 's'} ${flagged.length === 1 ? 'needs' : 'need'} the flag that matches ${flagged.length === 1 ? 'its' : 'their'} name`
+              : leftOut.length > 0
+                ? `${leftOut.length} subtitle track${leftOut.length === 1 ? ' holds' : 's hold'} nothing worth keeping`
+                : 'The subtitle tracks do not say what they are',
         detail: [
           named.length > 0 ? `To be named: ${named.join(', ')}.` : undefined,
+          flagged.length > 0
+            ? `${flagged.length} track${flagged.length === 1 ? '' : 's'} already ` +
+              `${flagged.length === 1 ? 'carries' : 'carry'} the right name and ` +
+              `${flagged.length === 1 ? 'needs' : 'need'} only the flag set to match.`
+            : undefined,
           leftOut.length > 0
             ? `${leftOut.length} track${leftOut.length === 1 ? '' : 's'} left out: either too few cues to be ` +
               'subtitles for anything, or a second copy of a track already in the file.'

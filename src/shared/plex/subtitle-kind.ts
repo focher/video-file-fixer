@@ -181,8 +181,13 @@ export const SUBTITLE_KIND_THRESHOLDS = {
  * Anything that is not a whole number above zero is refused for the same
  * reason, since a negative or fractional frame count is a container lying in a
  * way we have no way to repair.
+ *
+ * Exported because the panel asks the same question before it prints a cue
+ * count, and "0 cues" under a track full of subtitles is the app stating
+ * something false about somebody's file. Two copies of this predicate is two
+ * places for the zero to stop being refused.
  */
-function believableCueCount(stream: SubtitleStream): number | undefined {
+export function believableCueCount(stream: SubtitleStream): number | undefined {
   const count = stream.cueCount
   if (count == null) return undefined
   if (!Number.isInteger(count) || count <= 0) return undefined

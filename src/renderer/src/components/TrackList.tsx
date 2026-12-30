@@ -34,6 +34,7 @@ import LanguagePicker from './LanguagePicker.js'
 import { languageName } from '@shared/languages.js'
 import { translationTargets } from '@shared/subtitles/models.js'
 import { formatLevel, isTextSubtitle } from '@shared/plex/rules.js'
+import { believableCueCount } from '@shared/plex/subtitle-kind.js'
 import { formatBitrate } from '../format.js'
 import { CheckIcon, PlusIcon, SyncIcon, TranslateIcon } from './icons.js'
 
@@ -70,17 +71,20 @@ function describe(stream: MediaStream): string {
       //
       // Picture subtitles keep one word, because it is the reason the row has
       // no buttons on it: there is no text in them to retime or translate.
+      // Except where the identity is about to say `no text to read`, which
+      // is the same fact in more words — the row said `picture · no text to
+      // read` and nobody needs telling twice.
       const subtitle = stream as SubtitleStream
       const bits: string[] = []
-      if (subtitle.isImageBased) bits.push('picture')
+      if (subtitle.isImageBased && subtitle.identity != null) bits.push('picture')
       bits.push(identityWords(subtitle))
-      // The same zero the classifier refuses, refused here for the same
-      // reason: an empty `nb_frames` reaches the app as `0` rather than as
-      // "the container did not say", and "0 cues" printed under a track full
-      // of subtitles is the app stating something false about somebody's file.
-      if (subtitle.cueCount != null && Number.isInteger(subtitle.cueCount) && subtitle.cueCount > 0) {
-        bits.push(`${subtitle.cueCount.toLocaleString()} cues`)
-      }
+      // The same zero the classifier refuses, refused by asking the
+      // classifier: an empty `nb_frames` reaches the app as `0` rather than
+      // as "the container did not say", and "0 cues" printed under a track
+      // full of subtitles is the app stating something false about
+      // somebody's file.
+      const cues = believableCueCount(subtitle)
+      if (cues != null) bits.push(`${cues.toLocaleString()} cues`)
       return bits.join(' · ')
     }
     default:
@@ -120,10 +124,15 @@ const IDENTITY_WORDS: Record<SubtitleTrackKind, string> = {
  *   the classifier falls back on the cues it parsed when the container
  *   offered no number, so there is nothing a person could usefully do
  *   differently about the two.
- * - **`no text to read`** — a PGS or VobSub track. There is no text in a
- *   picture of words, so no repair will ever settle it and this must not
- *   read like the one above. Showing the two the same way invites somebody
- *   to run a repair that cannot help, and then to run it again.
+ * - **`no text to read`** — a PGS or VobSub track nothing has placed. There
+ *   is no text in a picture of words, so no repair will ever settle it and
+ *   this must not read like the one above. Showing the two the same way
+ *   invites somebody to run a repair that cannot help, and then to run it
+ *   again. It also stands in for the word `picture` rather than beside it:
+ *   the two say one thing, and a row that said `picture · no text to read`
+ *   said it twice. A picture track the cue counts *did* place keeps the
+ *   word, since `likely forced` on its own would not say which kind of
+ *   track it is.
  */
 function identityWords(stream: SubtitleStream): string {
   if (stream.identity == null) return stream.isImageBased ? 'no text to read' : 'not read yet'

@@ -154,6 +154,25 @@ describe('the names it writes', () => {
     expect(wasFlaggedHearingImpaired(result, 2)).toBe(false)
   })
 
+  it('does not promise a name to a track that already carries it', () => {
+    /*
+     * The track reads `English (SDH)` and lacks the hearing-impaired flag,
+     * so the only instruction is the flag — and the finding said "To be
+     * named: English (SDH)." about a name nobody was going to write. The
+     * row a user reads has to say what the repair will do.
+     */
+    const result = analyse([
+      subtitle({ index: 2, cueCount: 2_000, title: 'English (SDH)', identity: 'sdh', identityConfidence: 'read' })
+    ])
+    const finding = result.findings.find((f) => f.code === 'subtitle-tracks-unnamed')
+
+    expect(wasFlaggedHearingImpaired(result, 2), 'the flag is still written').toBe(true)
+    expect(nameOf(result, 2), 'and the name is not').toBeUndefined()
+    expect(finding?.detail).not.toContain('To be named')
+    expect(finding?.detail).toContain('only the flag')
+    expect(finding?.title).toContain('the flag that matches')
+  })
+
   it('names the track in its own language, not the film’s', () => {
     const result = analyse([
       subtitle({ index: 2, language: 'fra', cueCount: 2_000, identity: 'sdh', identityConfidence: 'read' })
@@ -484,6 +503,41 @@ describe('the forced-flag rule next door, which ships switched on', () => {
     expect(finding?.detail).not.toContain('Title ""')
     expect(finding?.detail).not.toContain('in their titles')
     expect(finding?.detail).toContain('far shorter')
+  })
+
+  it('names the track it was measured against as the largest, not as the full one', () => {
+    /*
+     * The yardstick is `largestSubtitleCueCount`, which may be an SDH
+     * track, an image track or one nothing has placed. Calling it "the full
+     * subtitle track beside it" tells the user the app knows something it
+     * has not worked out — and in this file the largest track is the SDH
+     * one, so the old wording was plainly false.
+     */
+    const result = analyse(
+      [
+        subtitle({ index: 2, cueCount: 140, identity: 'forced', identityConfidence: 'counted' }),
+        subtitle({ index: 3, cueCount: 3_000, identity: 'sdh', identityConfidence: 'read' })
+      ],
+      OFF
+    )
+
+    const change = changesTo(result, 2).find((c) => c.setForced === true)
+    expect(change?.reason).toContain('largest subtitle track in the same file')
+    expect(change?.reason).not.toContain('full subtitle track')
+    const finding = result.findings.find((f) => f.code === 'forced-subtitle-not-flagged')
+    expect(finding?.detail).toContain('largest subtitle track in the same file')
+    expect(finding?.detail).not.toContain('full subtitle track in')
+  })
+
+  it('says the same in the name the other rule writes', () => {
+    const result = analyse([
+      subtitle({ index: 2, cueCount: 140, identity: 'forced', identityConfidence: 'counted' }),
+      subtitle({ index: 3, cueCount: 3_000, identity: 'sdh', identityConfidence: 'read' })
+    ])
+
+    const change = changesTo(result, 2).find((c) => c.setTitle !== undefined)
+    expect(change?.reason).toContain('largest subtitle track in the same file')
+    expect(change?.reason).not.toContain('full subtitle track')
   })
 })
 
