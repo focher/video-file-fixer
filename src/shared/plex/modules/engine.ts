@@ -42,6 +42,7 @@ import {
   strongerStrategy,
   type CheckContext,
   type MediaContext,
+  type PlanFragment,
   type RepairContext,
   type ScanState
 } from './framework.js'
@@ -97,6 +98,41 @@ function runChecks(media: MediaContext): { findings: Finding[]; state: ScanState
   return { findings, state }
 }
 
+/**
+ * Fold one module's piece of the plan into the plan being built.
+ *
+ * The whole merge policy in one place: which fields a later module may
+ * overwrite, which accumulate, and which are merged key by key. It is a
+ * function rather than a block inside the loop because it is the only thing
+ * standing between a field on `RepairPlan` and a module that wants to
+ * contribute to it — a field added to the type and forgotten here is a
+ * module asking for something that silently never reaches the plan, which
+ * the compiler cannot see and a module's own tests would not either.
+ *
+ * Exported for that reason and no other: the merge can then be asked what
+ * two fragments add up to, without a module in the registry that produces
+ * them. `readSubtitleText` is exactly that case today — the rule that fills
+ * it is a later task's, and the merge should not go untested until then.
+ */
+export function applyPlanFragment(plan: RepairPlan, fragment: PlanFragment | undefined): void {
+  if (fragment?.videoTranscode) plan.videoTranscode = fragment.videoTranscode
+  if (fragment?.addCompatibilityAudio) plan.addCompatibilityAudio = fragment.addCompatibilityAudio
+  if (fragment?.dolbyVision7To81) plan.dolbyVision7To81 = fragment.dolbyVision7To81
+  if (fragment?.replaceAudio?.length) {
+    plan.replaceAudio = [...(plan.replaceAudio ?? []), ...fragment.replaceAudio]
+  }
+  if (fragment?.resyncSubtitles?.length) plan.resyncSubtitles.push(...fragment.resyncSubtitles)
+  if (fragment?.readSubtitleText?.length) plan.readSubtitleText.push(...fragment.readSubtitleText)
+  if (fragment?.videoLevel !== undefined) plan.videoLevel = fragment.videoLevel
+  if (fragment?.rename) plan.rename = fragment.rename
+  if (fragment?.lookup) plan.lookup = true
+  if (fragment?.firstTracks) plan.firstTracks = { ...plan.firstTracks, ...fragment.firstTracks }
+  if (fragment?.metadataTags) plan.metadataTags = { ...plan.metadataTags, ...fragment.metadataTags }
+  if (fragment?.userRewrites?.length) {
+    plan.userRewrites = [...(plan.userRewrites ?? []), ...fragment.userRewrites]
+  }
+}
+
 /** What a caller can ask of an analysis beyond the file and the settings. */
 export interface AnalyzeOptions {
   /** Plan everything except the video re-encode. See `MediaContext.reencodeDeclined`. */
@@ -128,6 +164,7 @@ export function analyzeWithModules(
     actions,
     trackChanges: [],
     resyncSubtitles: [],
+    readSubtitleText: [],
     faststart: state.targetContainer === 'mp4',
     unresolved: [],
     requiresTranscode: false,
@@ -167,22 +204,7 @@ export function analyzeWithModules(
     if (result.strategy) strategy = strongerStrategy(strategy, result.strategy)
     if (result.amendFindings) findings = result.amendFindings(findings)
 
-    const fragment = result.plan
-    if (fragment?.videoTranscode) plan.videoTranscode = fragment.videoTranscode
-    if (fragment?.addCompatibilityAudio) plan.addCompatibilityAudio = fragment.addCompatibilityAudio
-    if (fragment?.dolbyVision7To81) plan.dolbyVision7To81 = fragment.dolbyVision7To81
-    if (fragment?.replaceAudio?.length) {
-      plan.replaceAudio = [...(plan.replaceAudio ?? []), ...fragment.replaceAudio]
-    }
-    if (fragment?.resyncSubtitles?.length) plan.resyncSubtitles.push(...fragment.resyncSubtitles)
-    if (fragment?.videoLevel !== undefined) plan.videoLevel = fragment.videoLevel
-    if (fragment?.rename) plan.rename = fragment.rename
-    if (fragment?.lookup) plan.lookup = true
-    if (fragment?.firstTracks) plan.firstTracks = { ...plan.firstTracks, ...fragment.firstTracks }
-    if (fragment?.metadataTags) plan.metadataTags = { ...plan.metadataTags, ...fragment.metadataTags }
-    if (fragment?.userRewrites?.length) {
-      plan.userRewrites = [...(plan.userRewrites ?? []), ...fragment.userRewrites]
-    }
+    applyPlanFragment(plan, result.plan)
   }
 
   for (const module of REPAIR_MODULES) {

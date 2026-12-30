@@ -499,6 +499,26 @@ export interface RepairPlan {
    */
   resyncSubtitles: number[]
   /**
+   * Subtitle streams whose cues are wanted in words, so that what each track
+   * is for can be worked out from them.
+   *
+   * It costs nothing on its own. The tracks named here are read out by the
+   * same pass `resyncSubtitles` already makes, which writes every track it
+   * was asked for to SRT in one read of the film; asking for a track that
+   * pass is reading anyway adds no work at all. Where that pass would not
+   * otherwise run, this is what makes it run, and then it costs that one
+   * read.
+   *
+   * It asks for nothing beyond that, and never for the film to be rewritten.
+   * A plan carrying only this is still a header edit if that is all the rest
+   * of it needs, because reading the words is worth a pass over a film
+   * something is already reading and is not worth copying one that nothing
+   * is. The price of that choice is a repair which took the cheap path and
+   * left its subtitle tracks undecided, to be settled the next time the film
+   * is actually written.
+   */
+  readSubtitleText: number[]
+  /**
    * Tracks to move to the front of their own kind in the output.
    *
    * Only ever set when the move actually changes the order, so its presence

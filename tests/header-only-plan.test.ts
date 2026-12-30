@@ -479,6 +479,12 @@ const PINS: Record<keyof RepairPlan, Pin> = {
     dominated: 'rejected by its length',
     inPlace: { allowed: false, note: 'refused by its length: a retime rewrites the track’s payload' }
   },
+  // The one plan field that asks for nothing to be written. Reading a
+  // track's words to find out what it is costs a pass over a film that is
+  // being read anyway, and a header write reads nothing — so the honest
+  // answer here is that the read does not happen, not that the film is
+  // copied to let it.
+  readSubtitleText: { sample: [2], verdict: 'header-safe' },
   trackChanges: {
     sample: [{ streamIndex: 1, kind: 'audio', setLanguage: 'eng', reason: 'Set by hand' }],
     verdict: 'header-safe',

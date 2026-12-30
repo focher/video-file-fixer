@@ -185,6 +185,12 @@ const PLAN_FIELDS: Record<keyof RepairPlan, 'header-safe' | 'needs-a-rewrite'> =
   metadataTags: 'header-safe',
   requiresTranscode: 'header-safe',
   resyncSubtitles: 'header-safe',
+  // Reading a track's words writes nothing into the file, so it is no reason
+  // to copy one. The cost of saying so is that a repair which takes the
+  // header path never reads them and the tracks stay undecided — which is
+  // where they were before anybody asked, and far cheaper than rewriting a
+  // film to find out what its subtitles are.
+  readSubtitleText: 'header-safe',
   strategy: 'header-safe',
   targetContainer: 'header-safe',
   trackChanges: 'header-safe',

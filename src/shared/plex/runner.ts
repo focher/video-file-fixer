@@ -22,6 +22,7 @@ import type {
   MediaFile,
   MetadataEdit,
   RepairMode,
+  SubtitleStream,
   TrackPlanChange
 } from '../types.js'
 import type { RepairHost } from '../host.js'
@@ -55,6 +56,7 @@ import {
   buildSubtitleReadCommands
 } from './command.js'
 import { listenForSpeech } from '../subtitles/audio.js'
+import { classifySubtitleIdentities } from './subtitle-kind.js'
 import { decodeSubtitleBytes, formatSrt, parseCues, type Cue } from '../subtitles/cues.js'
 import { analyseSync, applySync } from '../subtitles/sync.js'
 import {
@@ -84,7 +86,7 @@ import { analyzeFile } from './analyze.js'
 import { blockingFindings } from './blocked.js'
 import { isStaleTemporary } from '../temporary.js'
 import type { BackupRecord } from '../backups.js'
-import { languageForContainer, sameLanguage } from '../languages.js'
+import { languageForContainer, languageName, sameLanguage } from '../languages.js'
 import { applyPatches, packLanguage, readMp4Tracks, revertPatches, type BytePatch } from './mp4-patch.js'
 import { TVDB_CREDIT_LINE, creditsTvdb } from '../metadata/credit.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
@@ -3292,6 +3294,29 @@ export class RepairRunner {
     return { streamIndex: spec.sourceStreamIndex, path: converted, frameRate: spec.frameRate }
   }
 
+  /**
+   * One pass over the film for everything the plan wants out of its subtitle
+   * tracks: the words, and where the lines fall against the audio.
+   *
+   * Two jobs in one method because they are one read. `resyncSubtitles` names
+   * the tracks to measure against the audio and move; `readSubtitleText`
+   * names the tracks whose words are wanted so the app can say what each one
+   * is for. Both are answered by the same ffmpeg run, which writes every
+   * track it is given out as SRT in a single pass, so a track in both lists
+   * is read once and a track in either costs the same as a track in both.
+   *
+   * Which is why the retiming's own reasons to give up do not stop the read.
+   * A film with no audio track, or none the probe could time, cannot have its
+   * subtitles measured against anything — and its subtitle tracks can still
+   * be read and still say what they are. Those two conditions used to end the
+   * method; now they end the half they are about.
+   *
+   * Nothing here rebuilds the plan, and that is deliberate rather than
+   * incidental. `buildRepairCommand` runs after this and works from a plan
+   * built before it, so a classification arriving now improves the panel and
+   * the next repair's plan, never the one the user has already approved. The
+   * accepted cost is that a file's subtitle names can take two repairs.
+   */
   private async retimeSubtitles(
     jobId: string,
     result: AnalysisResult,
@@ -3299,12 +3324,21 @@ export class RepairRunner {
     signal: AbortSignal
   ): Promise<{ streamIndex: number; path: string }[]> {
     const wanted = result.plan.resyncSubtitles
-    if (wanted.length === 0 || signal.aborted) return []
+    // The union, in plan order: one run of ffmpeg reads whatever either half
+    // asked for, and a track both asked for is read once. A `Set` because the
+    // two lists overlap by design — a rule that wants a track retimed usually
+    // wants to know what it is.
+    const toRead = [...new Set([...wanted, ...result.plan.readSubtitleText])]
+    if (toRead.length === 0 || signal.aborted) return []
 
     const paths = this.host.paths
     const duration = result.file.durationSeconds ?? 0
     const audio = result.file.streams.find((stream) => stream.kind === 'audio')
-    if (!audio || duration <= 0) {
+    const canRetime = audio != null && duration > 0
+    // Said only where a retime was actually asked for: a pass reading the
+    // words of a file with no audio has had nothing taken away from it, and
+    // announcing a check nobody wanted is how a log stops being read.
+    if (!canRetime && wanted.length > 0) {
       this.log(
         jobId,
         'info',
@@ -3313,7 +3347,6 @@ export class RepairRunner {
           ? 'There is no audio track to compare the lines against.'
           : 'The file does not report a duration, and the comparison needs one.'
       )
-      return []
     }
 
     this.setStage(jobId, 'subtitles')
@@ -3323,16 +3356,31 @@ export class RepairRunner {
     // these are working files, and the folder the film is in may be read-only
     // or somebody else's.
     const scratch = paths.join(paths.dirname(result.file.path), `.videofilefixer-subtitles-${Date.now()}`)
-    const targets = wanted.map((streamIndex) => ({
+    const targets = toRead.map((streamIndex) => ({
       streamIndex,
       outputPath: paths.join(scratch, `track-${streamIndex}.srt`)
     }))
 
     const retimed: { streamIndex: number; path: string }[] = []
+    let identified = 0
     try {
       await this.host.mkdirp(scratch)
       const read = await this.readSubtitleTracks(jobId, result.file.path, targets, signal)
       if (read.length === 0 || signal.aborted) return []
+
+      // Before the retiming, because the retiming rewrites these same files:
+      // classifying afterwards would be measuring our own output. The text is
+      // also what the retiming parses its cues from, so each track is read
+      // off the disk once.
+      const texts = new Map<number, string>()
+      for (const target of read) {
+        const text = await this.readTrackText(target.outputPath)
+        if (text != null) texts.set(target.streamIndex, text)
+      }
+      identified = this.classifySubtitles(jobId, result.file, texts)
+      // Spelled out rather than asking `canRetime` again, because this is
+      // also what tells the compiler the audio track is there.
+      if (audio == null || duration <= 0 || wanted.length === 0 || signal.aborted) return []
 
       const speech = await listenForSpeech({
         ffmpegPath: this.binaries.ffmpegPath,
@@ -3345,8 +3393,11 @@ export class RepairRunner {
       })
       if (signal.aborted) return []
 
+      const asked = new Set(wanted)
       for (const target of read) {
-        const cues = await this.readCues(target.outputPath)
+        // A track read only for its words is left exactly as it was found.
+        if (!asked.has(target.streamIndex)) continue
+        const cues = cuesIn(texts.get(target.streamIndex))
         if (cues.length === 0) continue
 
         const report = analyseSync(cues, speech, duration * 1000, {
@@ -3390,9 +3441,19 @@ export class RepairRunner {
       }
       return []
     } finally {
+      // Both halves, because either can be the whole of what this pass was
+      // for and "0 of 0 retimed" says nothing about a read that worked.
       this.addPhase(jobId, 'subtitles', performance.now() - started, {
-        note: `${retimed.length} of ${wanted.length} retimed`
+        note: `${identified} identified, ${retimed.length} of ${wanted.length} retimed`
       })
+      // A retimed track is an input to the mux and has to survive until it
+      // runs. Everything else here is spent the moment it has been read, and
+      // a pass that read a film's words to find out what its tracks are would
+      // otherwise leave a folder of them beside every film it ever looked at.
+      if (retimed.length === 0) {
+        for (const target of targets) await this.host.remove(target.outputPath).catch(() => {})
+        await this.host.removeEmptyDirectory(scratch).catch(() => {})
+      }
     }
 
     return retimed
@@ -3444,8 +3505,9 @@ export class RepairRunner {
           this.log(
             jobId,
             'warn',
-            `Subtitle track ${target.streamIndex} could not be read, so its timing was not checked`,
-            describeFfmpegFailure(singleError)
+            `Subtitle track ${target.streamIndex} could not be read`,
+            `${describeFfmpegFailure(singleError)}\n\nIt is carried across exactly as it is: its timing was not ` +
+              'checked, and what it is for was not worked out from its words.'
           )
         }
       }
@@ -3453,22 +3515,109 @@ export class RepairRunner {
     }
   }
 
-  /** A small text file the host wrote, back as cues; empty when unreadable. */
-  private async readCues(path: string): Promise<Cue[]> {
+  /**
+   * A track ffmpeg has just written out, as text; nothing when there is
+   * none to be had.
+   *
+   * The bytes rather than the cues, because the two things that want this
+   * want different halves of it: the retiming wants the cues, and the
+   * classifier wants the words as they were written. Decoding is done once
+   * here — `decodeSubtitleBytes` is the guesswork that makes a non-UTF-8
+   * track readable, and doing it twice on one file would be two chances to
+   * guess differently.
+   *
+   * An empty file is nothing rather than an empty string: ffmpeg writes one
+   * for a track it mapped and could not decode, and that is the absence of
+   * an answer, not the answer that the track is empty.
+   */
+  private async readTrackText(path: string): Promise<string | undefined> {
     try {
       const stat = await this.host.stat(path)
-      if (!stat || stat.sizeBytes === 0) return []
+      if (!stat || stat.sizeBytes === 0) return undefined
       const bytes = await this.host.readRange(path, 0, stat.sizeBytes)
-      return parseCues(decodeSubtitleBytes(bytes)).cues
+      return decodeSubtitleBytes(bytes)
     } catch {
-      return []
+      return undefined
     }
+  }
+
+  /**
+   * Work out what each of this file's subtitle tracks is for, and write the
+   * answer onto the tracks themselves.
+   *
+   * Every subtitle track of the file goes in, not only the ones text came
+   * back for, because the ladder is a question about the file: the forced
+   * test measures each track against the largest, and the duplicate test
+   * compares tracks with each other. Handing it a subset would quietly lower
+   * the yardstick, which is the one mistake `classifySubtitleIdentities`
+   * exists to prevent a caller from making — so the ladder is called once,
+   * with everything, and nothing here reproduces its order.
+   *
+   * A track with no text is classified on its container's cue count like any
+   * other, which is why a track ffmpeg refused to decode comes out of this
+   * with the answer a scan would have given it rather than with nothing.
+   *
+   * The answers are written onto the streams in place, and that is how they
+   * travel: this `MediaFile` is the one the row in the library is holding, so
+   * the panel can say what a track is as soon as the words have been read,
+   * and the next scan of the file plans from it. Nothing is written into the
+   * film — Task 7's rule does that, from a plan built before this ran.
+   */
+  private classifySubtitles(jobId: string, file: MediaFile, texts: ReadonlyMap<number, string>): number {
+    const subtitles = file.streams.filter((stream): stream is SubtitleStream => stream.kind === 'subtitle')
+    if (subtitles.length === 0) return 0
+
+    const verdicts = classifySubtitleIdentities(
+      subtitles.map((stream) => ({ stream, text: texts.get(stream.index) })),
+      { durationSeconds: file.durationSeconds }
+    )
+
+    const said: string[] = []
+    subtitles.forEach((stream, index) => {
+      const verdict = verdicts[index]
+      // Assigned either way, so that a pass which has just looked and cannot
+      // say overwrites an older answer rather than leaving it standing.
+      stream.identity = verdict?.identity
+      stream.identityConfidence = verdict?.identityConfidence
+      if (!verdict) return
+      said.push(
+        `track ${stream.index}  ${languageName(stream.language)}  ${verdict.identity} (${verdict.identityConfidence})`
+      )
+    })
+
+    if (said.length > 0) {
+      this.log(
+        jobId,
+        'info',
+        `Worked out what ${said.length === 1 ? 'a subtitle track is' : `${said.length} subtitle tracks are`} for`,
+        `${said.join('\n')}\n\nNothing was written into the file. A track settled by reading its words is named ` +
+          'by the next repair, which plans with the answer in hand.'
+      )
+    }
+    return said.length
   }
 
   private async writeText(path: string, text: string): Promise<void> {
     // `writeFile`, not `writeRange`: a retimed track is a file that has never
     // existed, and the patch call does not make one.
     await this.host.writeFile(path, new TextEncoder().encode(text))
+  }
+}
+
+/**
+ * A track's text as cues, or none at all.
+ *
+ * The `try` is the same promise the classifier makes and for the same
+ * reason: this runs inside a repair, on text decoded by guesswork out of a
+ * film, and a parser that raised would take the repair with it. A track
+ * nothing can be read out of is one that is carried across untouched.
+ */
+function cuesIn(text: string | undefined): Cue[] {
+  if (text == null) return []
+  try {
+    return parseCues(text).cues
+  } catch {
+    return []
   }
 }
 

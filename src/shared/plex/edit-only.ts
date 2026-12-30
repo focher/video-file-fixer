@@ -184,6 +184,7 @@ export function analyzeEditOnly(file: MediaFile, settings: AppSettings, edits: M
       : [],
     trackChanges,
     resyncSubtitles: [],
+    readSubtitleText: [],
     // Keep the index where it is: moving it to the front rewrites every byte
     // of the file, which is not what "save this one change" means.
     faststart: targetContainer === 'mp4' && (file.container !== 'mp4' || file.faststart === true),

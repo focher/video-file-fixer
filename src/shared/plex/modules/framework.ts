@@ -375,6 +375,7 @@ export interface PlanFragment {
   replaceAudio?: AudioReplacementSpec[]
   dolbyVision7To81?: DolbyVision7Spec
   resyncSubtitles?: RepairPlan['resyncSubtitles']
+  readSubtitleText?: RepairPlan['readSubtitleText']
   videoLevel?: number
   rename?: RepairPlan['rename']
   lookup?: true
