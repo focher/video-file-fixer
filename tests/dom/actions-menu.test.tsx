@@ -124,6 +124,28 @@ describe('the toolbar menu', () => {
     }))
   })
 
+  it('shows the selection menu the selection hint for Give artwork, and the row menu the file one', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    for (const box of await screen.findAllByRole('checkbox', { name: /^Select (?!all)/ })) await user.click(box)
+
+    // The clause only the selection hint has: a run over many files reports
+    // counts, and over one file there is nothing to count.
+    const onlyOverASelection = 'how many of each and why'
+    const [toolbar, firstRow] = screen.getAllByRole('button', { name: 'Actions' })
+
+    await user.click(toolbar)
+    const overSelection = await screen.findByRole('menuitem', { name: /^Give artwork/ })
+    expect(overSelection.textContent).toContain(onlyOverASelection)
+    expect(overSelection.textContent).toContain('renamed to your naming pattern')
+
+    await user.click(firstRow)
+    const overOne = await screen.findByRole('menuitem', { name: /^Give artwork/ })
+    expect(overOne.textContent).not.toContain(onlyOverASelection)
+    expect(overOne.textContent).toContain('renamed to your naming pattern')
+  })
+
   it('is called Actions, and an action over a selection acts only on ticked rows that are on screen', async () => {
     const [one, two, three] = [
       analysed('/library/Movies/Keep One (2001).mkv', { title: 'Keep One', date: '2001-01-01' }),

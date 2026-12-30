@@ -1611,6 +1611,12 @@ describe('giving a whole selection its artwork', () => {
     // Written once, in `src/shared/actions.ts`, for the toolbar and for the
     // row: an item written out here again is how the two come to disagree.
     expect(source).not.toContain("key: 'artwork'")
+    // Nor re-inlined anywhere that builds a menu, where a second copy of the
+    // sentence would drift from the list's.
+    for (const file of ['App.tsx', 'library-actions.ts', 'components/ResultsTable.tsx']) {
+      const text = await readFile(fileURLToPath(new URL(`../src/renderer/src/${file}`, import.meta.url)), 'utf8')
+      expect(text, `${file} writes the artwork hint itself`).not.toContain('without copying the film')
+    }
 
     // What the menu over a selection actually shows, not the list's field.
     const action = LIBRARY_ACTIONS.find((one) => one.id === 'give-artwork')!
