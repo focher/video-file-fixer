@@ -20,7 +20,7 @@ import { UNDEFINED_LANGUAGE, languageForContainer } from '../languages.js'
 import { h264LevelLabel } from './h264-level.js'
 import { HANDLER_NAMES, isCoverArt } from './tracks.js'
 import { isFreeformTag } from './itunes-atoms.js'
-import { ADDED_POSTER, type OutputStream } from './ffmpeg-streams.js'
+import { ADDED_POSTER, addedAudio, type OutputStream } from './ffmpeg-streams.js'
 
 /** Per-type output ordinal for a mapped stream. */
 interface MappedStream {
@@ -330,12 +330,20 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
 
   // The companion AAC track is mapped first so that clients which ignore the
   // default flag entirely still land on a track they can play.
+  //
+  // Not in `mapped` either, and for a sharper reason than the poster's: the
+  // track it is encoded from is mapped in its own right a few lines below, so
+  // an entry claiming that stream would put the same source against two
+  // output ordinals. It goes into `outputs` as what it is — a new track, with
+  // the one it came from carried alongside.
   let compatAudioOrdinal: number | undefined
+  let compatAudioSource: MediaStream | undefined
   if (plan.addCompatibilityAudio) {
     const source = file.streams.find((s) => s.index === plan.addCompatibilityAudio!.sourceStreamIndex)
     if (source) {
       args.push('-map', `0:${source.index}`)
       compatAudioOrdinal = counters.a++
+      compatAudioSource = source
     }
   }
 
@@ -722,9 +730,14 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
         ordinal: entry.ordinal,
         source: entry.source
       })),
-      // Appended rather than mapped in place, so the poster is last here for
-      // the same reason it is mapped last: nothing that looks for the first
-      // video output must find it.
+      // The two streams a repair brings with it rather than carries over.
+      // Appended rather than spliced into mapping order, so the poster is
+      // last here for the same reason it is mapped last: nothing that looks
+      // for the first video output must find it. Every consumer looks a
+      // stream up by specifier and ordinal, so position carries nothing else.
+      ...(compatAudioOrdinal == null || compatAudioSource == null
+        ? []
+        : [{ specifier: 'a' as const, ordinal: compatAudioOrdinal, source: addedAudio(compatAudioSource) }]),
       ...(posterOrdinal == null
         ? []
         : [{ specifier: 'v' as const, ordinal: posterOrdinal, source: ADDED_POSTER }])

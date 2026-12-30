@@ -27,7 +27,7 @@ import {
 import { buildRepairCommand } from '@shared/plex/command.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { DEFAULT_SETTINGS } from '@shared/defaults.js'
-import { audio, coverArt, flags, mainAudio, mp4, subtitle, video } from './fixtures.js'
+import { audio, coverArt, flags, mainAudio, mkv, mp4, subtitle, video } from './fixtures.js'
 
 /** The failure, as ffmpeg wrote it. */
 const REFUSAL =
@@ -168,7 +168,7 @@ describe('the mapping the command builder hands back', () => {
     // The cover art is a video stream by the container's reckoning, so it
     // takes a video ordinal — which is exactly why `-disposition:v:1` in the
     // command refers to it.
-    const art = built.outputs.find((one) => one.source.kind !== 'poster' && one.source.index === 4)
+    const art = built.outputs.find((one) => one.source.kind === 'video' && one.source.index === 4)
     expect(art?.specifier).toBe('v')
     expect(built.args).toContain(`-disposition:v:${art?.ordinal}`)
 
@@ -220,6 +220,9 @@ describe('a refusal that names the picture being added', () => {
   it('hands the poster back at the ordinal the command itself uses for it', () => {
     const command = built()
     const entry = command.outputs.find((one) => one.source.kind === 'poster')
+    // Asserted before the lookup below, which would otherwise read `args[0]`
+    // and fail somewhere downstream of the thing that actually went wrong.
+    expect(entry).toBeDefined()
     expect(entry?.specifier).toBe('v')
     // `-disposition:v:N attached_pic` is the poster, so N is its ordinal.
     expect(command.args[command.args.indexOf(`-disposition:v:${entry?.ordinal}`) + 1]).toBe('attached_pic')
@@ -250,9 +253,13 @@ describe('a refusal that names the picture being added', () => {
       film
     )
     expect(advice).toContain('the picture this repair is adding')
-    expect(advice).toContain('without artwork')
     expect(advice).not.toContain('remove that track')
     expect(advice).not.toContain('track #')
+    // And it says what a repair without artwork *carries*, which is read off
+    // the command, rather than that such a repair succeeds — nothing has run
+    // one, and on this run nothing will.
+    expect(advice).toContain('does not carry that stream at all')
+    expect(advice).not.toContain('goes through')
   })
 
   it('says nothing when the tail names the picture and a track as well', () => {
@@ -275,6 +282,101 @@ describe('a refusal that names the picture being added', () => {
     )
     expect(advice).toContain(describeOutput(first!.source))
     expect(advice).toContain('remove that track')
+  })
+})
+
+/*
+ * The poster's twin, and the commoner of the two: a file whose only audio is
+ * lossless gets an AAC track added beside it, and that track is mapped
+ * without going through `keep()` in just the same way. It had no entry in the
+ * mapping either, so `aost#0:0` — which on these files *is* the added track —
+ * came back raw in the message. It cannot be given the source track's entry:
+ * the source is mapped in its own right a few lines later, and two output
+ * streams sharing one source is the shape that collapses to false certainty.
+ */
+describe('a refusal that names the AAC track being added', () => {
+  const film = mkv([
+    video({ index: 0, language: 'eng' }),
+    audio({ index: 1, codec: 'truehd', channels: 8, channelLayout: '7.1', language: 'eng' })
+  ])
+
+  const built = (): ReturnType<typeof buildRepairCommand> => {
+    const result = analyzeFile(film, DEFAULT_SETTINGS)
+    // Without a plan that actually adds the track there is nothing here to pin.
+    expect(result.plan.addCompatibilityAudio?.sourceStreamIndex).toBe(1)
+    return buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: '/out/x.mkv' })
+  }
+
+  const added = (command: ReturnType<typeof buildRepairCommand>): OutputStream => {
+    const entry = command.outputs.find((one) => one.source.kind === 'added-audio')
+    expect(entry).toBeDefined()
+    return entry!
+  }
+
+  it('hands the added track back at the ordinal the command encodes', () => {
+    const command = built()
+    const entry = added(command)
+    expect(entry.specifier).toBe('a')
+    // `-c:a:N aac` is the added track, so N is its ordinal.
+    expect(command.args[command.args.indexOf(`-c:a:${entry.ordinal}`) + 1]).toBe('aac')
+  })
+
+  it('does not hand back the track it was encoded from in its place', () => {
+    const command = built()
+    const entry = added(command)
+    const sources = command.outputs.filter((one) => one.specifier === 'a').map((one) => one.source)
+    // The lossless track is in the output in its own right, at its own
+    // ordinal, and it is a different answer from the one encoded from it.
+    expect(sources.filter((one) => one.kind === 'audio' && one.index === 1)).toHaveLength(1)
+    expect(new Set(sources).size).toBe(sources.length)
+    expect(entry.source).not.toBe(film.streams[1])
+  })
+
+  it('names it rather than leaving the reference as ffmpeg wrote it', () => {
+    const command = built()
+    const named = nameStreamsIn(
+      `[aost#0:${added(command).ordinal}/copy @ 0x1] Error submitting a packet to the muxer`,
+      command.outputs
+    )
+    expect(named).toContain('the AAC track this repair is adding')
+    // And it says where it came from, which is not the same as being it.
+    expect(named).toContain('made from audio track #1')
+    expect(named).not.toContain('aost#0:')
+  })
+
+  it('blames nothing when the tail names it and the track it came from', () => {
+    const command = built()
+    const source = command.outputs.find((one) => one.source.kind === 'audio')
+    expect(source).toBeDefined()
+    const message =
+      `[aost#0:${added(command).ordinal}/copy @ 0x1] Error submitting a packet to the muxer\n` +
+      `[aost#0:${source!.ordinal}/copy @ 0x2] Error muxing a packet`
+    expect(blamedTrack(message, command.outputs)).toBeUndefined()
+  })
+
+  it('advises about the added track, not about a track of the film', () => {
+    const command = built()
+    const advice = adviseOnMuxerRefusal(
+      `[aost#0:${added(command).ordinal}/copy @ 0x1] Error submitting a packet to the muxer`,
+      command.outputs,
+      film
+    )
+    expect(advice).toContain('the AAC track this repair is adding')
+    expect(advice).toContain('Compatible audio')
+    expect(advice).not.toContain('remove that track')
+  })
+
+  it('still names the lossless track when the tail blames that and nothing else', () => {
+    const command = built()
+    const source = command.outputs.find((one) => one.source.kind === 'audio')
+    expect(source).toBeDefined()
+    const advice = adviseOnMuxerRefusal(
+      `[aost#0:${source!.ordinal}/copy @ 0x1] Error submitting a packet to the muxer`,
+      command.outputs,
+      film
+    )
+    expect(advice).toContain(describeOutput(source!.source))
+    expect(advice).toContain('only track of its kind')
   })
 })
 

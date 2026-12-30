@@ -43,8 +43,32 @@ export interface AddedPoster {
 /** The only value of `AddedPoster`; a command never carries two posters. */
 export const ADDED_POSTER: AddedPoster = { kind: 'poster' }
 
-/** What an output stream was made of: a track of the input's, or the poster. */
-export type OutputSource = MediaStream | AddedPoster
+/**
+ * The AAC track a repair adds beside originals no client is sure to play.
+ *
+ * The poster's twin, with one difference that matters: there *is* a track of
+ * the input's behind it, and this is not that track. The two sit side by side
+ * in the output and only one of them is what ffmpeg encoded, so naming the
+ * source here would give two output streams the same answer — and two
+ * references collapsing onto one source is the exact shape `blamedTrack`
+ * reads as certainty. The source is carried alongside instead, to say where
+ * the new track came from without claiming to be it.
+ */
+export interface AddedAudio {
+  kind: 'added-audio'
+  /** The track it was encoded from. */
+  from: MediaStream
+}
+
+export function addedAudio(from: MediaStream): AddedAudio {
+  return { kind: 'added-audio', from }
+}
+
+/**
+ * What an output stream was made of: a track of the input's, or one of the
+ * two streams a repair brings with it rather than carries over.
+ */
+export type OutputSource = MediaStream | AddedPoster | AddedAudio
 
 /** One output stream, as the command builder laid it out. */
 export interface OutputStream {
@@ -99,11 +123,16 @@ export function describeTrack(stream: MediaStream): string {
  * need from the name is that the stream in question is the picture and not
  * their film.
  */
-export const POSTER_LABEL = 'the picture this repair is adding'
+const POSTER_LABEL = 'the picture this repair is adding'
 
-/** `describeTrack`, widened to the one output stream that is not a track. */
+/** The same, for the added AAC track. `describeOutput` says what it came from. */
+const ADDED_AUDIO_LABEL = 'the AAC track this repair is adding'
+
+/** `describeTrack`, widened to the streams a repair brings with it. */
 export function describeOutput(source: OutputSource): string {
-  return source.kind === 'poster' ? POSTER_LABEL : describeTrack(source)
+  if (source.kind === 'poster') return POSTER_LABEL
+  if (source.kind === 'added-audio') return `${ADDED_AUDIO_LABEL}, made from ${describeTrack(source.from)}`
+  return describeTrack(source)
 }
 
 /**
@@ -162,10 +191,12 @@ export function blamedTrack(message: string, outputs: readonly OutputStream[]): 
  * leave it out of the file or to re-encode it, and both are things the app
  * already does.
  *
- * The picture a repair is adding can be the stream refused as readily as any
- * track, and it is the one case where neither way out applies: there is no
- * row on the metadata screen to remove and no sense in re-encoding a film
- * over a JPEG. It gets its own answer below.
+ * The two streams a repair brings with it — the picture and the added AAC
+ * track — can be refused as readily as any track, and neither way out applies
+ * to them: there is no row on the metadata screen to remove, and re-encoding
+ * a film over a JPEG or over a track ffmpeg has just encoded is no answer.
+ * They get their own answers below, which say only what is known: which
+ * stream it was, and which lever decides whether a repair carries it.
  */
 export function adviseOnMuxerRefusal(
   message: string,
@@ -180,7 +211,17 @@ export function adviseOnMuxerRefusal(
     return (
       `${POSTER_LABEL} is the stream the muxer refused, not any of the tracks the file arrived with — its ` +
       'bytes are what ffmpeg will not take.\n\n' +
-      'Repairing this file without artwork goes through, and a different picture is the other way to keep one.'
+      'A repair without artwork does not carry that stream at all, and a different picture is the other way ' +
+      'to keep one.'
+    )
+  }
+
+  if (blamed.kind === 'added-audio') {
+    return (
+      `${ADDED_AUDIO_LABEL} is the stream the muxer refused. ffmpeg encoded it on this run from ` +
+      `${describeTrack(blamed.from)}, so it is not a track the file arrived with and there is no row on the ` +
+      'metadata screen to remove.\n\n' +
+      'Compatible audio, on the settings screen, is what decides whether a repair adds it.'
     )
   }
 
