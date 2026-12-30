@@ -194,3 +194,40 @@ describe('adding a batch to a queue that is already working', () => {
     batch.finish()
   }, 30_000)
 })
+
+describe('a repair cancelled before it has really started', () => {
+  it('marks a repair cancelled while its file is still being checked as cancelled, not running', async () => {
+    // Cancel from inside the update that says "running": that is the moment
+    // the file is still being looked at and ffmpeg has not been asked for, with
+    // no polling to race. Without the fix the repair returns quietly and the
+    // row is left saying "running" for a repair that no longer exists.
+    let instance: RepairRunner | undefined
+    let cancelledOnce = false
+    const ffmpeg = await slowFfmpeg()
+    instance = new RepairRunner(
+      { ffmpegPath: ffmpeg, ffprobePath: ffmpeg },
+      1,
+      (job) => {
+        if (job.state === 'running' && job.stage === 'connecting' && !cancelledOnce) {
+          cancelledOnce = true
+          instance!.cancel(job.id)
+        }
+      },
+      localHost()
+    )
+    made.push(instance)
+
+    const job = queue(instance, 'cancel-while-checking')
+    // Not `finishes()`: that is the thing under test, and it is what the
+    // teardown uses. Look at the row itself.
+    const started = Date.now()
+    while (stateOf(instance, job.id) === 'running' || stateOf(instance, job.id) === 'queued') {
+      if (Date.now() - started > 3_000) break
+      await settle(20)
+    }
+    expect(cancelledOnce).toBe(true)
+    const row = instance.list().find((j) => j.id === job.id)
+    expect(row?.state).toBe('cancelled')
+    expect(row?.finishedAt).toBeDefined()
+  }, 30_000)
+})
