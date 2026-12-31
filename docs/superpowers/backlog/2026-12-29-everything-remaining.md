@@ -135,7 +135,14 @@ Checks the releases page at launch, offers what it finds in About, and
 refuses to install while a repair is running or queued or an arrival is
 part-way through the conveyor.
 
-## Release 1.0.1 — the workbench
+## Release 1.0.1 — the Dolby Vision working file goes local again (shipped)
+
+A regression from 0.8.15: giving Windows a volume id made chooseScratch's
+same-volume refusal fire, and the Dolby Vision conversion was taking its
+working directory from that decision — so the intermediate went to the
+source folder, on a share.
+
+## Release 1.0.2 — the workbench
 
 The other half of Part 4, from the audit at
 `docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.

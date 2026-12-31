@@ -34,6 +34,35 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.1',
+    headline:
+      'A Dolby Vision conversion wrote its working file to the folder your film came from, which on a network share meant it produced nothing at all.',
+    changes: [
+      {
+        title: 'The Dolby Vision working file goes to your temp folder again',
+        body:
+          'Converting profile 7 to 8.1 writes the picture out as its own file first, about the size of the ' +
+          'film\u2019s video track. That belongs on a fast local disk, and 0.8.15 accidentally moved it: the ' +
+          'conversion was taking its folder from the decision about whether to *stage the finished file* in ' +
+          'the temp folder, and that decision correctly says no when the temp folder is on the same disk the ' +
+          'film is going to. Reading that as \u201cthere is no temp folder\u201d sent the working file to the folder ' +
+          'the original was in instead \u2014 which for a watch folder is a network share, so the app wrote tens ' +
+          'of gigabytes across the network into the one place it promises never to write, and the ' +
+          'conversion came back empty after seventeen minutes. The two are different questions now: a file ' +
+          'that is written, read once and deleted uses the temp folder whenever there is one, whatever disk ' +
+          'the film is going to.'
+      },
+      {
+        title: 'A conversion that comes back empty now says what it saw',
+        body:
+          'If both programs report success and no file appears, the message used to be only that this had ' +
+          'happened \u2014 the branch for a program that *failed* printed what it wrote to its error output, and ' +
+          'this one did not. It was the hardest of the outcomes to work out and the one with no evidence ' +
+          'attached. It now carries what the programs printed and the path it was writing to.'
+      }
+    ]
+  },
+  {
     version: '1.0.0',
     headline:
       'The app updates itself from the releases page, and will not do it while a repair is in flight.',
