@@ -122,7 +122,14 @@ rules only ever looked at waiting rows. Underneath them, the box walker in
 `itunes-atoms.ts` could not step over a 64-bit `mdat`, so every tag on a film
 over four gigabytes read as empty.
 
-## Release 0.8.16 — the workbench
+## Release 0.8.16 — the diagnostics report stopped erasing itself (shipped)
+
+A night of watching a folder used to push the whole day out of the running
+account the report is built from; repeated lines now fold, the timings cover
+the session rather than whatever survived, and there is a section for the
+arrivals conveyor.
+
+## Release 0.8.17 — the workbench
 
 The other half of Part 4, from the audit at
 `docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.

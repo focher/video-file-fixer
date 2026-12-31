@@ -34,6 +34,43 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '0.8.16',
+    headline:
+      'The diagnostics report no longer erases itself: a night of watching a folder used to push the whole day out of it, and it now says what is on the arrivals conveyor.',
+    changes: [
+      {
+        title: 'A night of watching a folder stopped erasing the report',
+        body:
+          'A watch folder is polled every thirty seconds, and each round wrote eight lines into the running ' +
+          'account the diagnostics report is built from. A machine left on overnight wrote 113,804 of them, ' +
+          'kept four thousand, and printed twelve hundred \u2014 seventy-five minutes of nothing but that poll. ' +
+          'The library scan, every repair and every error of the preceding twelve hours had been pushed out ' +
+          'of the one document you would send to ask about them. A line that keeps repeating now folds into ' +
+          'the line it repeats, saying how many times and since when, so twelve hours of idle polling costs ' +
+          'eight lines instead of all of them. It stops folding the moment anything else is happening, which ' +
+          'is when the full history is worth having, and a failure never folds at all.'
+      },
+      {
+        title: 'Where the time went is the whole session now',
+        body:
+          'That table was counted by walking the entries still in memory, so it only ever described what had ' +
+          'not yet been forgotten: a library scan from an hour ago contributed nothing to it while the table ' +
+          'read as the cost of the session. Every call is counted as it happens instead, so the figures ' +
+          'survive both forgetting and folding and are what they have always claimed to be.'
+      },
+      {
+        title: 'The report says what is on the arrivals conveyor',
+        body:
+          'It could tell you the library had been scanned and that nothing had been repaired, and had no way ' +
+          'at all to say whether anything was waiting, what stage it had reached, or how long it had been ' +
+          'there \u2014 which on a machine that watches a folder is most of what it does. There is a section ' +
+          'for it now, the longest-stuck first, with the watch folders, the notes of anything still moving ' +
+          'and the reasons anything held was held. An empty conveyor is printed too, because \u201cnothing is ' +
+          'waiting\u201d is an answer and silence is not.'
+      }
+    ]
+  },
+  {
     version: '0.8.15',
     headline:
       'Every connection has a Test button, films over four gigabytes show their artwork and tags again, and arrivals look for a picture in your library rather than in the hold folder.',
