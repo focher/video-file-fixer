@@ -19,6 +19,9 @@ import { setFact, timed, trace } from '@shared/trace.js'
 import { listen } from '@tauri-apps/api/event'
 import { ask, message as showMessage, open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import { check as checkForUpdate } from '@tauri-apps/plugin-updater'
+import { relaunch } from '@tauri-apps/plugin-process'
+import type { UpdateOffer } from '@shared/updates.js'
 import { withDefaults } from '@shared/defaults.js'
 import { parseLaunchArgs } from '@shared/launch.js'
 import { compareNames } from '@shared/natural-order.js'
@@ -2108,6 +2111,54 @@ function buildApi() {
         const path = await saveDialog({ defaultPath: suggestedName })
         if (!path) return undefined
         return invoke<string>('save_text', { path, contents })
+      },
+      /**
+       * Updates, from the releases page this app is published to.
+       *
+       * The whole chain already existed and nothing ever asked: the plugin is
+       * registered, the public key and the endpoint are in `tauri.conf.json`,
+       * and the release workflow signs a `latest.json` every time. These two
+       * calls are what was missing.
+       *
+       * Split in two deliberately. `check` is cheap, safe at any moment, and
+       * tells the UI what to offer; `install` replaces the binary and ends
+       * the process, and must never run while a repair is in flight. The gate
+       * on that is in `@shared/updates.js`, where it can be tested, and the
+       * caller is responsible for honouring it — a bridge method is the wrong
+       * place for a rule about jobs it cannot see.
+       */
+      checkForUpdate: async (): Promise<UpdateOffer | undefined> => {
+        const found = await checkForUpdate()
+        if (!found) return undefined
+        return { version: found.version, date: found.date, notes: found.body }
+      },
+      /**
+       * Download the update, install it, and restart into it.
+       *
+       * Does not return on success: the installer ends this process. The
+       * progress callback is fed the fraction downloaded where the platform
+       * reports a content length, and nothing where it does not — hence the
+       * optional, rather than a number that would be invented.
+       */
+      installUpdate: async (onProgress?: (fraction: number | undefined) => void): Promise<void> => {
+        const found = await checkForUpdate()
+        if (!found) throw new Error('The update is no longer being offered')
+        let total = 0
+        let soFar = 0
+        await found.downloadAndInstall((event) => {
+          if (event.event === 'Started') {
+            total = event.data.contentLength ?? 0
+            onProgress?.(total > 0 ? 0 : undefined)
+          } else if (event.event === 'Progress') {
+            soFar += event.data.chunkLength
+            onProgress?.(total > 0 ? Math.min(1, soFar / total) : undefined)
+          } else if (event.event === 'Finished') {
+            onProgress?.(1)
+          }
+        })
+        // Windows' installer ends the app itself, so this is reached on the
+        // platforms where it does not. Harmless where it is not reached.
+        await relaunch()
       },
       onShowAbout: (listener: () => void): Unsubscribe => subscribe('videofilefixer://show-about', listener),
       onOpenPaths: (listener: (paths: string[]) => void): Unsubscribe =>

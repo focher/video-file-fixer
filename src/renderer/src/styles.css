@@ -3476,6 +3476,31 @@ button.expander:hover:not(:disabled) {
   font-size: 12px;
 }
 
+/*
+  The update line: its own band so it reads as a thing that can change,
+  rather than as one more static row among the version details above it.
+*/
+.about-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+/* The explanation of a refused install takes the whole width under it. */
+.about-update .about-note {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.about-update .warn {
+  color: var(--warn);
+}
+
 .about-actions {
   display: flex;
   align-items: center;

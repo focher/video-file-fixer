@@ -21,6 +21,7 @@
     "os:allow-platform",
     "os:allow-version",
     "os:allow-arch",
-    "updater:default"
+    "updater:default",
+    "process:allow-restart"
   ]
 }

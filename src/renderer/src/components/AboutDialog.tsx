@@ -9,19 +9,37 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AboutInfo, EnvironmentInfo } from '@shared/types.js'
 import { PRODUCT_NAME, RELEASES_URL, aboutRows, buildAboutText, versionLine } from '@shared/about.js'
+import { type UpdateState, describeUpdate } from '@shared/updates.js'
 import TvdbCredit from './TvdbCredit.js'
 
 export default function AboutDialog({
   about,
   environment,
   onClose,
-  onWhatsNew
+  onWhatsNew,
+  update,
+  updateBlockedBy,
+  onCheckForUpdate,
+  onInstallUpdate
 }: {
   about?: AboutInfo
   environment?: EnvironmentInfo
   onClose: () => void
   /** Opens the release notes for this version; absent when there are none. */
   onWhatsNew?: () => void
+  /** Where the check has got to. Absent in a build with no updater. */
+  update?: UpdateState
+  /**
+   * Why installing is refused right now, if it is.
+   *
+   * Passed in rather than worked out here: the rule is about the repair
+   * queue and the arrivals conveyor, neither of which this dialog can see,
+   * and it is shown rather than merely obeyed — a greyed-out button that
+   * does not say why is the thing people file bugs about.
+   */
+  updateBlockedBy?: string
+  onCheckForUpdate?: () => void
+  onInstallUpdate?: () => void
 }): React.JSX.Element {
   const [copied, setCopied] = useState(false)
   const closeButton = useRef<HTMLButtonElement>(null)
@@ -82,6 +100,35 @@ export default function AboutDialog({
         ) : (
           <div className="muted">Reading version details…</div>
         )}
+
+        {update && onCheckForUpdate ? (
+          <div className="about-update">
+            <span className={update.kind === 'failed' ? 'warn' : undefined}>{describeUpdate(update)}</span>
+            {update.kind === 'available' || update.kind === 'ready' ? (
+              <button
+                onClick={onInstallUpdate}
+                disabled={updateBlockedBy != null}
+                title={
+                  updateBlockedBy
+                    ? `Cannot restart while ${updateBlockedBy}`
+                    : 'Download, install and restart into the new version'
+                }
+              >
+                {update.kind === 'ready' ? 'Restart now' : 'Install and restart'}
+              </button>
+            ) : (
+              <button onClick={onCheckForUpdate} disabled={update.kind === 'checking' || update.kind === 'downloading'}>
+                Check again
+              </button>
+            )}
+            {updateBlockedBy ? (
+              <p className="muted about-note">
+                Waiting until the app is idle: {updateBlockedBy}. Installing replaces the program and
+                restarts it, and a repair that is interrupted leaves its film under a temporary name.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <p className="muted about-note">
           MIT licensed. The bundled FFmpeg binaries are GPL builds, and qt-faststart is public

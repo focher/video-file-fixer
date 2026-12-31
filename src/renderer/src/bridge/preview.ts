@@ -43,6 +43,7 @@ import type {
   StreamDisposition
 } from '@shared/types.js'
 import type { VideoFileFixerApi } from './tauri.js'
+import type { UpdateOffer } from '@shared/updates.js'
 
 const NO_FLAGS: StreamDisposition = {
   default: false,
@@ -669,6 +670,21 @@ export function installPreviewBridge(): void {
       // rather than the empty state nobody needs to review twice.
       initialPaths: async (): Promise<string[]> => ['/library/Movies'],
       saveText: async (name: string): Promise<string> => `/preview/${name}`,
+      /*
+       * The preview offers an update, so the row and its gate can be looked
+       * at without cutting a release to see them. Installing it does nothing
+       * but wait: there is no binary here to replace.
+       */
+      checkForUpdate: async (): Promise<UpdateOffer | undefined> => ({
+        version: '1.1.0',
+        date: '2027-01-14T09:00:00Z'
+      }),
+      installUpdate: async (onProgress?: (fraction: number | undefined) => void): Promise<void> => {
+        for (const step of [0.2, 0.5, 0.8, 1]) {
+          await new Promise((wake) => setTimeout(wake, 300))
+          onProgress?.(step)
+        }
+      },
       onShowAbout: never,
       onOpenPaths: never,
       onDragState: never,

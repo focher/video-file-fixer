@@ -52,6 +52,7 @@ import { isProblem, type HttpRequest } from '@shared/metadata/providers/types.js
 import type { FileStatus, ResultFacet } from '@shared/plex/facets.js'
 import { countFacets, countStatuses, fileStatus, filterResults, matchesStatus } from '@shared/plex/facets.js'
 import AboutDialog from './components/AboutDialog.js'
+import { type UpdateState, busyReason } from '@shared/updates.js'
 import WhatsNewDialog from './components/WhatsNewDialog.js'
 import SubtitleDialog from './components/SubtitleDialog.js'
 import RemoteBrowser from './components/RemoteBrowser.js'
@@ -248,6 +249,7 @@ export default function App(): React.JSX.Element {
   const [editingTracks, setEditingTracks] = useState<string[] | undefined>()
   /** What the watch folders have picked up, newest first. */
   const [intake, setIntake] = useState<IntakeItem[]>([])
+  const [update, setUpdate] = useState<UpdateState>({ kind: 'unknown' })
   /** A section Settings is being sent to, when something sent it there. */
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId>()
   const [facets, setFacets] = useState<Set<ResultFacet>>(new Set())
@@ -346,6 +348,65 @@ export default function App(): React.JSX.Element {
   // The About menu item, which the main process routes here rather than to
   // the native panel — that one can show a version and nothing else.
   useEffect(() => window.videofilefixer.app.onShowAbout(() => setAboutOpen(true)), [])
+
+  /* --- updates -------------------------------------------------------- */
+
+  /**
+   * Ask the releases page whether there is anything newer.
+   *
+   * Cheap, and safe at any moment — it is the install that has to wait. Its
+   * failures are kept and shown rather than logged: an updater that silently
+   * never finds anything looks exactly like one that is working, and the
+   * whole reason this is on screen is so somebody can tell the difference.
+   */
+  const lookForUpdate = useCallback(async () => {
+    const check = window.videofilefixer.app.checkForUpdate
+    if (!check) return
+    setUpdate({ kind: 'checking' })
+    try {
+      const offer = await check()
+      setUpdate(offer ? { kind: 'available', offer } : { kind: 'current' })
+    } catch (error: unknown) {
+      setUpdate({ kind: 'failed', problem: error instanceof Error ? error.message : String(error) })
+    }
+  }, [])
+
+  /**
+   * Take it: download, install, restart.
+   *
+   * The gate is checked here as well as on the button. The button's copy is
+   * what somebody reads; this one is what actually holds, because the queue
+   * can start a job between the dialog rendering and the click landing, and
+   * the cost of losing that race is a film left under a temporary name.
+   */
+  const takeUpdate = useCallback(async () => {
+    const install = window.videofilefixer.app.installUpdate
+    if (!install) return
+    const offer = update.kind === 'available' || update.kind === 'ready' ? update.offer : undefined
+    if (!offer) return
+    const blocked = busyReason(jobs, intake)
+    if (blocked) {
+      setUpdate({ kind: 'failed', problem: `not while ${blocked}` })
+      return
+    }
+    setUpdate({ kind: 'downloading', offer })
+    try {
+      await install((fraction) => setUpdate({ kind: 'downloading', offer, fraction }))
+      // Reached only where the platform's installer does not end the process
+      // for us. Where it does, nothing after this runs.
+      setUpdate({ kind: 'ready', offer })
+    } catch (error: unknown) {
+      setUpdate({ kind: 'failed', problem: error instanceof Error ? error.message : String(error) })
+    }
+  }, [update, jobs, intake])
+
+  // Once, at launch. Not on a timer: this app is opened to do a thing and
+  // closed again, so a check per launch is as often as there is any point,
+  // and a background poll that interrupts a two-hour queue to say a release
+  // happened would be the opposite of the gate below it.
+  useEffect(() => {
+    void lookForUpdate()
+  }, [lookForUpdate])
 
   /* --- bootstrap ------------------------------------------------------ */
 
@@ -2436,6 +2497,10 @@ export default function App(): React.JSX.Element {
         <AboutDialog
           about={about}
           environment={environment}
+          update={update}
+          updateBlockedBy={busyReason(jobs, intake)}
+          onCheckForUpdate={() => void lookForUpdate()}
+          onInstallUpdate={() => void takeUpdate()}
           onClose={() => setAboutOpen(false)}
           // Offered only when this build has notes to show: a button that
           // opens an empty dialog is worse than no button.

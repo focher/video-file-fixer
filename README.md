@@ -756,6 +756,26 @@ installed and nothing older.
 
 The same notes are in **About → What's new** whenever you want them back.
 
+### Updating itself
+
+The app asks the releases page whether there is anything newer, once, when it
+starts. What it finds is a line in **About**: the version on offer, or that this
+is the newest release, or why the check could not be made. Nothing pops up and
+nothing nags — a background poll that interrupted a two-hour queue to announce
+a release would be worse than not having this at all.
+
+**Install and restart** downloads the release, installs it, and starts the new
+version. It is refused while a repair is running or waiting, or while an arrival
+is part-way through the conveyor, and the button says which of those it is
+waiting for. That gate is not politeness: a repair has moved the original aside
+and is writing a copy into the scratch folder, and the original goes back only
+if the job either finishes or fails cleanly. Ending the process between those
+two leaves a film under a temporary name in a folder nobody chose.
+
+The download is verified against the public key in `tauri.conf.json` before it
+is installed, and the signatures are made by the release workflow — see
+[The updater manifest](#the-updater-manifest).
+
 ## Running it on the machine that holds the files
 
 A remux copies every byte of the file. Across a mounted share that is two
