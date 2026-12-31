@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AboutInfo, AnalysisResult, AppSettings, EnvironmentInfo, Job, JobLogEntry } from '@shared/types.js'
+import type { IntakeItem } from '@shared/intake/types.js'
 import { buildDiagnosticsReport, buildJobReport } from '@shared/report.js'
 import { useColumns } from '../columns.js'
 import type { CopyBackReport } from '@shared/plex/runner.js'
@@ -245,6 +246,7 @@ export default function JobsPanel({
   about,
   settings,
   libraryCounts,
+  arrivals,
   onCancel,
   onCancelAll,
   onClear,
@@ -264,6 +266,14 @@ export default function JobsPanel({
   settings?: AppSettings
   /** How the library breaks down, for context in the diagnostics bundle. */
   libraryCounts?: { total: number; passed: number; fixable: number; reencode: number; blocked: number }
+  /**
+   * The arrivals conveyor, for the diagnostics bundle.
+   *
+   * This panel is about repairs and shows none of them. It is here because
+   * it is where the bundle is built, and a bundle from a machine that has
+   * been watching a folder all night needs to say what is in that folder.
+   */
+  arrivals?: readonly IntakeItem[]
   onCancel: (id: string) => void
   onCancelAll: () => void
   /** Forget finished repairs: the ones named, or every one of them. */
@@ -410,9 +420,10 @@ export default function JobsPanel({
         jobs,
         resultsByPath,
         library: libraryCounts,
+        arrivals,
         platform
       }),
-    [about, environment, settings, jobs, resultsByPath, libraryCounts, platform]
+    [about, environment, settings, jobs, resultsByPath, libraryCounts, arrivals, platform]
   )
 
   const copy = useCallback(async (key: string, text: string) => {

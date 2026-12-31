@@ -4,6 +4,7 @@ import { analyzeFile } from '@shared/plex/analyze.js'
 import { buildDiagnosticsReport, buildFileReport, buildJobReport } from '@shared/report.js'
 import { TVDB_CREDIT_LINE } from '@shared/metadata/credit.js'
 import type { Job } from '@shared/types.js'
+import type { IntakeItem } from '@shared/intake/types.js'
 import { mainAudio, mkv, mp4, video } from './fixtures.js'
 
 const result = analyzeFile(
@@ -377,5 +378,88 @@ describe('what the job report says about naming', () => {
   it('leaves the naming section out when nothing passed the settings', () => {
     const analysed = analyzeFile(mp4([video(), mainAudio({ index: 1 })]), DEFAULT_SETTINGS)
     expect(buildJobReport({ job: job(), result: analysed })).not.toContain('\n## Naming\n')
+  })
+})
+
+/**
+ * The arrivals conveyor in the diagnostics bundle.
+ *
+ * Added because a bundle arrived from a machine that had done nothing else
+ * for twelve hours. It could say the library had been scanned and that
+ * nothing had been repaired; it could not say that one episode had been
+ * sitting in the watch folder the entire time, which was the only fact in
+ * the session worth having.
+ */
+describe('what the diagnostics report says about arrivals', () => {
+  const NOW = Date.now()
+
+  function arrival(overrides: Partial<IntakeItem> = {}): IntakeItem {
+    return {
+      id: 'in-1',
+      sourcePath: 'Z:\\seedbox\\last.week.tonight.s13e30.1080p.web.h264-cakes.mkv',
+      fileName: 'last.week.tonight.s13e30.1080p.web.h264-cakes.mkv',
+      watchRoot: 'Z:\\seedbox',
+      seenAt: NOW - 4 * 60 * 60 * 1000,
+      stage: 'waiting',
+      since: NOW - 4 * 60 * 60 * 1000,
+      note: 'Still being written to',
+      log: [{ at: NOW, level: 'info', text: 'Size changed since the last round' }],
+      ...overrides
+    }
+  }
+
+  function report(items: IntakeItem[]): string {
+    return buildDiagnosticsReport({ jobs: [], arrivals: items, trace: false })
+  }
+
+  it('names the file, the folder and how long it has been stuck', () => {
+    const text = report([arrival()])
+    expect(text).toContain('## Arrivals (1)')
+    expect(text).toContain('by stage   Waiting 1')
+    expect(text).toContain('watch root Z:\\seedbox')
+    expect(text).toContain('last.week.tonight.s13e30.1080p.web.h264-cakes.mkv')
+    expect(text).toMatch(/Waiting for 4 h/)
+    expect(text).toContain('Still being written to')
+    // The note that would say why it never moved.
+    expect(text).toContain('Size changed since the last round')
+  })
+
+  it('puts the one that has not moved above the ones that just arrived', () => {
+    const text = report([
+      arrival({ id: 'new', fileName: 'fresh.mkv', since: NOW - 1000, seenAt: NOW - 1000 }),
+      arrival({ id: 'old', fileName: 'stuck.mkv' })
+    ])
+    expect(text.indexOf('stuck.mkv')).toBeLessThan(text.indexOf('fresh.mkv'))
+  })
+
+  it('says a row was dismissed rather than where it had got to', () => {
+    expect(report([arrival({ dismissedAt: NOW })])).toContain('by stage   Dismissed 1')
+  })
+
+  it('gives the reasons a held file was held', () => {
+    const text = report([arrival({ stage: 'held', heldFor: ['no English audio', 'DTS audio'] })])
+    expect(text).toContain('held for no English audio; DTS audio')
+  })
+
+  it('says the conveyor is empty rather than going quiet about it', () => {
+    // An empty list and no list at all are different answers: one is a
+    // finding, the other is a report that does not carry the fact.
+    const empty = buildDiagnosticsReport({ jobs: [], arrivals: [], trace: false })
+    expect(empty).toContain('## Arrivals (0)')
+    expect(empty).toContain('nothing is on the conveyor')
+    expect(buildDiagnosticsReport({ jobs: [], trace: false })).not.toContain('## Arrivals')
+  })
+
+  it('caps the list rather than printing a whole night of them', () => {
+    const many = Array.from({ length: 40 }, (_, i) =>
+      arrival({ id: `in-${i}`, fileName: `film-${i}.mkv`, since: NOW - i * 1000 })
+    )
+    const text = report(many)
+    expect(text).toContain('## Arrivals (40)')
+    expect(text).toContain('(and 15 more)')
+    // Oldest first, so the cap falls on the ones that only just turned up.
+    expect(text).toContain('film-39.mkv')
+    expect(text).not.toContain('film-14.mkv')
+    expect(text.match(/^• /gm) ?? []).toHaveLength(25)
   })
 })

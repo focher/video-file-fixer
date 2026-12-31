@@ -2051,6 +2051,7 @@ export default function App(): React.JSX.Element {
               reencode: counts.reencode,
               blocked: counts.manual
             }}
+            arrivals={intake}
             onSave={(name, contents) => window.videofilefixer.app.saveText(name, contents)}
             onCancel={(id) => void window.videofilefixer.jobs.cancel(id)}
             onCancelAll={() => {

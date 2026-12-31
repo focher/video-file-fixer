@@ -11,7 +11,10 @@
  * written from the queue, the runner and the bridge, and threading a sink
  * through all three would be a larger change than the thing being diagnosed.
  * It holds the last few thousand entries and forgets the rest, so leaving it
- * on costs a bounded amount of memory and no disk.
+ * on costs a bounded amount of memory and no disk. A call that keeps
+ * repeating folds into the line it repeats rather than taking another place
+ * in that budget, and what everything cost is counted separately from the
+ * history, so neither forgetting nor folding can understate it.
  *
  * Everything written here is on its way to a clipboard, so the one rule is
  * that a secret never reaches it. `redact` is applied to every value, and the
@@ -27,10 +30,19 @@ export interface TraceEntry {
   text: string
   /** The job, request or batch this belongs to, when there is one. */
   ref?: string
-  /** How long it took, for anything measured. */
+  /** How long it took, for anything measured. Of a folded run, the worst. */
   ms?: number
   outcome?: 'ok' | 'failed'
   detail?: string
+  /**
+   * How many identical calls this one line stands for.
+   *
+   * Absent for the ordinary case of one. See `foldInto` for why a repeat is
+   * folded rather than appended.
+   */
+  repeats?: number
+  /** The first of a folded run, so the line can say what period it covers. */
+  firstAt?: number
 }
 
 /** One call that has started and not yet come back. */
@@ -53,11 +65,45 @@ const CAPACITY = 4000
 /** Removed in batches: shifting one at a time off a 4000-long array is not free. */
 const FORGET_AT_ONCE = 512
 
+/**
+ * How far back a repeat looks for the line it repeats.
+ *
+ * This is the whole of the folding rule, so it is worth saying what the
+ * number means. A watch folder poll writes eight entries — two services
+ * asked, a scan started and finished, an exists, a stat — and does it again
+ * thirty seconds later, forever. Nothing in that cycle is *consecutively*
+ * identical, so a naive "same as the one before" test never fires and the
+ * log fills with it: a report from a machine left running overnight arrived
+ * with 113,804 entries written, 4,000 kept and the 1,200 printed covering
+ * seventy-five minutes of nothing but that poll. The library scan, every
+ * repair and every error from the twelve hours before it were gone.
+ *
+ * Looking back a couple of rounds instead of one entry turns that cycle into
+ * eight lines that keep counting up. The window is also the test for whether
+ * the app is idle: once anything else is happening the poll's entries are
+ * more than this far apart, folding stops on its own, and the history is the
+ * full account it should be while there is something to account for.
+ */
+const FOLD_WINDOW = 24
+
 let entries: TraceEntry[] = []
 let dropped = 0
 let nextToken = 1
 const flight = new Map<number, TraceInFlight>()
 const facts = new Map<string, string>()
+
+/**
+ * What every measured call cost, for as long as the app has been open.
+ *
+ * Kept apart from the entries on purpose. These used to be counted by walking
+ * the ring at the moment the report was built, which quietly meant the
+ * timings only ever described whatever had not yet been forgotten — a library
+ * scan an hour old contributed nothing, and the table read as the session's
+ * cost while being the last few minutes of it. Counting here instead costs
+ * one map update per call, survives both eviction and folding, and makes the
+ * table the thing it has always claimed to be.
+ */
+const totals = new Map<string, { count: number; ms: number; worst: number; failed: number }>()
 
 /** Started when the module is first touched, which is near enough to launch. */
 const startedAt = Date.now()
@@ -99,12 +145,65 @@ export function safeUrl(url: string): string {
   return cut < 0 ? url : `${url.slice(0, cut)}?…`
 }
 
+/** Add one call to the running cost of its kind. */
+function count(entry: TraceEntry): void {
+  if (entry.ms == null) return
+  const key = `${entry.area} ${groupOf(entry)}`
+  const row = totals.get(key) ?? { count: 0, ms: 0, worst: 0, failed: 0 }
+  row.count += 1
+  row.ms += entry.ms
+  row.worst = Math.max(row.worst, entry.ms)
+  if (entry.outcome === 'failed') row.failed += 1
+  totals.set(key, row)
+}
+
+/**
+ * Fold a repeat into the recent line it repeats, if there is one.
+ *
+ * "Repeat" is exact: same area, same text, same job, same outcome. Two reads
+ * of different files are different text and stay two lines, which is what
+ * makes a slow share still look slow. The entry is moved to the end rather
+ * than updated where it sits, so the log stays in order of when each thing
+ * last happened and a reader can still go down it as a timeline.
+ *
+ * Two kinds never fold. A failure is the line somebody opened the report to
+ * find, and a run of them is itself the shape of the problem. Anything
+ * carrying a detail has something particular to say that a count would throw
+ * away.
+ *
+ * Returns whether the entry was absorbed.
+ */
+function foldInto(entry: TraceEntry): boolean {
+  if (entry.outcome === 'failed' || entry.detail != null) return false
+  const from = Math.max(0, entries.length - FOLD_WINDOW)
+  for (let i = entries.length - 1; i >= from; i -= 1) {
+    const older = entries[i]
+    if (older == null) continue
+    if (older.area !== entry.area || older.text !== entry.text) continue
+    if (older.ref !== entry.ref || older.outcome !== entry.outcome) continue
+    if (older.detail != null) continue
+    older.repeats = (older.repeats ?? 1) + 1
+    older.firstAt ??= older.at
+    older.at = entry.at
+    // The worst of the run: a poll that is usually instant and once took four
+    // seconds should not have the four seconds averaged out of sight.
+    if (entry.ms != null) older.ms = Math.max(older.ms ?? 0, entry.ms)
+    entries.splice(i, 1)
+    entries.push(older)
+    return true
+  }
+  return false
+}
+
 export function trace(
   area: TraceArea,
   text: string,
   extra?: { ref?: string; ms?: number; outcome?: 'ok' | 'failed'; detail?: string }
 ): void {
-  entries.push({ at: Date.now(), area, text, ...extra })
+  const entry: TraceEntry = { at: Date.now(), area, text, ...extra }
+  count(entry)
+  if (foldInto(entry)) return
+  entries.push(entry)
   if (entries.length > CAPACITY) {
     entries = entries.slice(FORGET_AT_ONCE)
     dropped += FORGET_AT_ONCE
@@ -205,6 +304,7 @@ export function clearTrace(): void {
   dropped = 0
   flight.clear()
   facts.clear()
+  totals.clear()
 }
 
 function clock(at: number): string {
@@ -233,9 +333,13 @@ export function shortRef(ref: string): string {
 function line(entry: TraceEntry): string {
   const mark = entry.outcome === 'failed' ? 'x' : ' '
   const ref = entry.ref ? ` [${shortRef(entry.ref)}]` : ''
-  const took = entry.ms == null ? '' : `  ${duration(entry.ms)}`
+  const again = entry.repeats != null && entry.repeats > 1
+  const took = entry.ms == null ? '' : `  ${duration(entry.ms)}${again ? ' worst' : ''}`
+  // The clock on a folded line is the last of the run, so the line has to say
+  // where the run began or it reads as one call at the wrong time.
+  const over = again ? `  ×${entry.repeats} since ${clock(entry.firstAt ?? entry.at)}` : ''
   const detail = entry.detail ? `  — ${entry.detail.split('\n')[0]}` : ''
-  return `${clock(entry.at)} ${mark} ${entry.area.padEnd(5)}${ref} ${entry.text}${took}${detail}`
+  return `${clock(entry.at)} ${mark} ${entry.area.padEnd(5)}${ref} ${entry.text}${took}${over}${detail}`
 }
 
 /**
@@ -273,7 +377,14 @@ export function traceReport(now = Date.now(), limit = 1200): string[] {
 
   const shown = entries.slice(-limit)
   const missing = dropped + (entries.length - shown.length)
-  out.push(`Activity (${shown.length} entries${missing > 0 ? `, ${missing} older ones forgotten` : ''}):`)
+  // Lines and calls are no longer the same number: a line that repeated says
+  // so, and the count here would otherwise look like the app did far less
+  // than it did.
+  const folded = shown.reduce((sum, entry) => sum + ((entry.repeats ?? 1) - 1), 0)
+  out.push(
+    `Activity (${shown.length} entries${folded > 0 ? `, ${folded} repeats folded into them` : ''}` +
+      `${missing > 0 ? `, ${missing} older ones forgotten` : ''}):`
+  )
   if (shown.length === 0) out.push('  (nothing recorded)')
   for (const entry of shown) out.push(line(entry))
 
@@ -282,12 +393,6 @@ export function traceReport(now = Date.now(), limit = 1200): string[] {
   return out
 }
 
-/**
- * The slowest calls of each kind, which is what a shared drive shows up in.
- *
- * A thousand 40ms reads is not a line anyone reads as a problem; "host_read_range
- * ×1420, 58s in total" is.
- */
 /**
  * The kind of a thing, without the particular file it was done to.
  *
@@ -307,22 +412,19 @@ function groupOf(entry: TraceEntry): string {
   return (words || text).slice(0, 44)
 }
 
+/**
+ * The slowest calls of each kind, which is what a shared drive shows up in.
+ *
+ * A thousand 40ms reads is not a line anyone reads as a problem; "host_read_range
+ * ×1420, 58s in total" is.
+ */
 export function traceTotals(): string[] {
-  const totals = new Map<string, { count: number; ms: number; worst: number; failed: number }>()
-  for (const entry of entries) {
-    if (entry.ms == null) continue
-    const key = `${entry.area} ${groupOf(entry)}`
-    const row = totals.get(key) ?? { count: 0, ms: 0, worst: 0, failed: 0 }
-    row.count += 1
-    row.ms += entry.ms
-    row.worst = Math.max(row.worst, entry.ms)
-    if (entry.outcome === 'failed') row.failed += 1
-    totals.set(key, row)
-  }
-
   const ordered = [...totals.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 25)
   if (ordered.length === 0) return ['(nothing measured)']
   return [
+    'Every call since the app opened, including ones the history below has',
+    'since forgotten or folded together.',
+    '',
     'call                                   count      total     worst  failed',
     ...ordered.map(
       ([key, row]) =>

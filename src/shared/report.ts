@@ -25,6 +25,9 @@ import { episodeNumberFrom, tagsOf } from './plex/metadata.js'
 import { trackChangePhrases } from './plex/track-changes.js'
 import { diagnoseMetrics, formatBytes, formatMs, metricsLines, phase, summarizeMetrics } from './metrics.js'
 import { traceReport, traceTotals } from './trace.js'
+import type { IntakeItem } from './intake/types.js'
+import { describeStage, isSettled } from './intake/types.js'
+import { formatAgo, formatTaken } from './time.js'
 import { TVDB_CREDIT_LINE } from './metadata/credit.js'
 
 export interface ReportContext {
@@ -450,6 +453,22 @@ export interface DiagnosticsContext {
   resultsByPath?: Map<string, AnalysisResult>
   /** How the scanned library breaks down, for context on what was repaired. */
   library?: { total: number; passed: number; fixable: number; reencode: number; blocked: number }
+  /**
+   * The arrivals conveyor as it stands.
+   *
+   * Left out of this report until a diagnostics bundle turned up in which
+   * the app had done nothing else for twelve hours — a watch folder polled
+   * every thirty seconds, and that was the entire session. The report could
+   * say the library had been scanned and that nothing had been repaired, and
+   * had no way whatsoever to say whether anything was on the conveyor, what
+   * stage it had reached, or how long it had been there. That is the half of
+   * the app the bundle was generated about.
+   *
+   * Given but empty is a different answer from not given, and the section is
+   * printed either way: "nothing is waiting" is a finding, and silence from a
+   * report that simply does not carry the fact is not.
+   */
+  arrivals?: readonly IntakeItem[]
   platform?: string
   /**
    * Leave out the running account of what the app did.
@@ -512,6 +531,57 @@ function describePerformanceSettings(settings: AppSettings): string[] {
 }
 
 /**
+ * How many arrivals there are, where they have got to, and the stuck ones.
+ *
+ * The counts come first because the usual question is whether the conveyor
+ * is moving at all. Then the rows, oldest first: a file that has been in one
+ * stage for hours is the thing worth reading, and sorting by how long it has
+ * sat there puts it at the top rather than wherever it happened to be found.
+ *
+ * Paths are printed whole, like everywhere else in this report — a watch
+ * folder nobody can see the name of is half an answer.
+ */
+function describeArrivals(items: readonly IntakeItem[], now: number): string[] {
+  const out: string[] = []
+
+  const byStage = new Map<string, number>()
+  for (const item of items) {
+    const where = describeStage(item)
+    byStage.set(where, (byStage.get(where) ?? 0) + 1)
+  }
+  out.push(
+    `by stage   ${[...byStage.entries()].map(([where, count]) => `${where} ${count}`).join(' · ')}`
+  )
+
+  const roots = [...new Set(items.map((item) => item.watchRoot))]
+  for (const root of roots) out.push(`watch root ${root}`)
+
+  // Longest in its current stage first. An arrival that has not moved is
+  // the only kind anybody generates a report about.
+  const ordered = [...items].sort((a, b) => a.since - b.since)
+  for (const item of ordered.slice(0, 25)) {
+    out.push('')
+    out.push(`• ${item.fileName}`)
+    out.push(
+      `  ${describeStage(item)} for ${formatTaken(Math.max(0, now - item.since))} · ` +
+        `seen ${formatAgo(item.seenAt, now)}${item.note ? ` · ${item.note}` : ''}`
+    )
+    out.push(`  ${item.sourcePath}`)
+    if (item.destination) out.push(`  → ${item.destination}`)
+    if (item.heldFor && item.heldFor.length > 0) out.push(`  held for ${item.heldFor.join('; ')}`)
+    // The last few notes, and only for a row that is not moving: a settled
+    // arrival's log is the same five lines every time and says nothing.
+    if (!isSettled(item.stage) || item.stage === 'failed') {
+      for (const note of item.log.slice(-5)) {
+        out.push(`    ${note.level === 'info' ? ' ' : note.level === 'warn' ? '!' : 'x'} ${note.text}`)
+      }
+    }
+  }
+  if (ordered.length > 25) out.push('', `(and ${ordered.length - 25} more)`)
+  return out
+}
+
+/**
  * Everything needed to answer "why was that slow?" from outside the machine.
  *
  * Deliberately one plain-text block: it is meant to be pasted into a message,
@@ -550,6 +620,15 @@ export function buildDiagnosticsReport(context: DiagnosticsContext): string {
     out.push(`fixable    ${fixable}`)
     out.push(`re-encode  ${reencode}`)
     out.push(`blocked    ${blocked}`)
+  }
+
+  if (context.arrivals) {
+    out.push(section(`Arrivals (${context.arrivals.length})`))
+    out.push(
+      ...(context.arrivals.length === 0
+        ? ['(nothing is on the conveyor — the watch folders hold nothing new)']
+        : describeArrivals(context.arrivals, Date.now()))
+    )
   }
 
   const measured = jobs.filter((job) => job.metrics && phase(job.metrics, 'total'))

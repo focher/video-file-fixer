@@ -162,3 +162,109 @@ describe('reading the report', () => {
     expect(totals).toMatch(/host_read_range\s+3/)
   })
 })
+
+/**
+ * The two faults a twelve-hour diagnostics bundle showed.
+ *
+ * The app had been left watching a folder overnight. Every thirty seconds it
+ * asked two services, scanned the folder, and stat'd the one episode sitting
+ * in it — eight entries, forever. By morning 113,804 entries had been
+ * written, 4,000 survived, and the 1,200 the report prints covered
+ * seventy-five minutes of exactly that and nothing else. The library scan,
+ * every repair and every error of the preceding twelve hours were gone, and
+ * the timings table — which was counted by walking the survivors — described
+ * the poll rather than the session.
+ */
+describe('a watch folder left running all night', () => {
+  /** One round of the poll that filled the report: eight entries, cyclical. */
+  function pollRound(): void {
+    for (const service of ['radarr', 'sonarr']) {
+      trace('ipc', `net_fetch GET https://${service}.example/api/v3/queue?…`)
+      trace('ipc', `net_fetch GET https://${service}.example/api/v3/queue?…`, { ms: 10 })
+    }
+    trace('ipc', 'find_media roots=[1 items] recursive=true')
+    trace('ipc', 'find_media roots=[1 items] recursive=true', { ms: 260 })
+    trace('ipc', 'host_exists Z:\\seedbox', { ms: 2 })
+    trace('ipc', 'host_stat Z:\\seedbox\\episode.mkv', { ms: 1 })
+  }
+
+  it('does not push the day out of the history', () => {
+    trace('scan', 'library scan finished: 3218 files')
+    for (let i = 0; i < 1500; i += 1) pollRound()
+
+    // Twelve thousand calls, and the one line worth keeping is still there.
+    expect(traceReport().join('\n')).toContain('library scan finished: 3218 files')
+    // Eight repeating shapes stay eight lines, not twelve thousand.
+    expect(traceEntries().length).toBeLessThan(20)
+  })
+
+  it('says how many times a folded line happened, and since when', () => {
+    for (let i = 0; i < 150; i += 1) pollRound()
+    const report = traceReport().join('\n')
+    expect(report).toMatch(/host_exists Z:\\seedbox.*×150 since \d\d:\d\d:\d\d/)
+    expect(report).toContain('repeats folded into them')
+  })
+
+  it('still counts every call in the timings, folded or forgotten', () => {
+    for (let i = 0; i < 1500; i += 1) pollRound()
+    const totals = traceTotals().join('\n')
+    // 1500 scans at 260ms each: 6m30s, and the table has to say so even
+    // though the history holds two lines about it.
+    expect(totals).toMatch(/ipc find_media\s+1500\s+6m30s/)
+    expect(totals).toMatch(/ipc net_fetch\s+3000/)
+  })
+
+  it('keeps the worst of a folded run rather than the last', () => {
+    trace('ipc', 'host_stat /a/b', { ms: 2 })
+    trace('ipc', 'host_stat /a/b', { ms: 4000 })
+    trace('ipc', 'host_stat /a/b', { ms: 3 })
+    const report = traceReport().join('\n')
+    expect(report).toContain('4.0s worst  ×3')
+  })
+})
+
+describe('what folding refuses to hide', () => {
+  it('leaves two different files as two lines', () => {
+    trace('ipc', 'host_stat /a/one.mkv', { ms: 40 })
+    trace('ipc', 'host_stat /a/two.mkv', { ms: 40 })
+    expect(traceEntries()).toHaveLength(2)
+  })
+
+  it('never folds a failure, because that is the line somebody came for', () => {
+    for (let i = 0; i < 5; i += 1) {
+      trace('ipc', 'net_fetch GET https://radarr.example/api?…', { ms: 9, outcome: 'failed' })
+    }
+    expect(traceEntries()).toHaveLength(5)
+  })
+
+  it('never folds a line that carries a detail of its own', () => {
+    // Both directions. A detail is the one thing on a line that a count
+    // cannot stand in for, so it neither absorbs a later line nor gets
+    // absorbed into an earlier one that had nothing to say.
+    for (let i = 0; i < 5; i += 1) trace('job', 'step', { ms: 1, detail: 'something particular' })
+    expect(traceEntries()).toHaveLength(5)
+
+    clearTrace()
+    trace('job', 'step', { ms: 1 })
+    trace('job', 'step', { ms: 1, detail: 'and then this happened' })
+    expect(traceEntries()).toHaveLength(2)
+    expect(traceReport().join('\n')).toContain('and then this happened')
+  })
+
+  it('stops folding once the app is doing something else', () => {
+    // The same call twice, with a round of real work in between: far enough
+    // apart that the second is history rather than a repeat.
+    trace('ipc', 'host_stat /a/b', { ms: 1 })
+    for (let i = 0; i < 40; i += 1) trace('job', `converting chunk ${i}`, { ms: 5 })
+    trace('ipc', 'host_stat /a/b', { ms: 1 })
+    const stats = traceEntries().filter((entry) => entry.text === 'host_stat /a/b')
+    expect(stats).toHaveLength(2)
+  })
+
+  it('moves a folded line to the end, so the log stays a timeline', () => {
+    trace('ipc', 'host_stat /a/b', { ms: 1 })
+    trace('job', 'something else', { ms: 1 })
+    trace('ipc', 'host_stat /a/b', { ms: 1 })
+    expect(traceEntries().map((entry) => entry.text)).toEqual(['something else', 'host_stat /a/b'])
+  })
+})
