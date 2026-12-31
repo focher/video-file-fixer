@@ -34,6 +34,40 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.0',
+    headline:
+      'The app updates itself from the releases page, and will not do it while a repair is in flight.',
+    changes: [
+      {
+        title: 'It can update itself now',
+        body:
+          'It asks the releases page whether there is anything newer, once, when it starts, and puts what ' +
+          'it found in About \u2014 the version on offer, or that this is the newest release, or why the check ' +
+          'could not be made. That last one is deliberate: an updater that silently never finds anything ' +
+          'looks exactly like one that is working, and being able to tell those apart is the reason this is ' +
+          'on a screen rather than in a log. Nothing pops up and nothing polls in the background. The ' +
+          'download is checked against this build\u2019s signing key before it is installed, as it always was ' +
+          '\u2014 the signing and publishing have been running since long before anything asked for them.'
+      },
+      {
+        title: 'It will not restart out from under a repair',
+        body:
+          'Installing replaces the program and restarts it, and a repair in flight has moved your original ' +
+          'aside and is writing a copy into the scratch folder. The original goes back only if that job ' +
+          'either finishes or fails cleanly, so ending it in between would leave the film under a temporary ' +
+          'name in a folder you did not choose. Install is refused while a repair is running or waiting, and ' +
+          'while an arrival is converting, checking or being placed \u2014 and the button says which of those ' +
+          'it is waiting for rather than simply going grey.'
+      },
+      {
+        title: 'One point zero',
+        body:
+          'No behaviour rides on the number. It is the same application it was yesterday, with the last ' +
+          'thing it could not do for itself \u2014 fetch its own next version \u2014 now done.'
+      }
+    ]
+  },
+  {
     version: '0.8.16',
     headline:
       'The diagnostics report no longer erases itself: a night of watching a folder used to push the whole day out of it, and it now says what is on the arrivals conveyor.',

@@ -129,7 +129,13 @@ account the report is built from; repeated lines now fold, the timings cover
 the session rather than whatever survived, and there is a section for the
 arrivals conveyor.
 
-## Release 0.8.17 — the workbench
+## Release 1.0.0 — the app updates itself (shipped)
+
+Checks the releases page at launch, offers what it finds in About, and
+refuses to install while a repair is running or queued or an arrival is
+part-way through the conveyor.
+
+## Release 1.0.1 — the workbench
 
 The other half of Part 4, from the audit at
 `docs/superpowers/reviews/2026-12-30-part4-audit-a-workbench.md`.
