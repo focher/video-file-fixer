@@ -58,6 +58,20 @@ beforeEach(() => {
 
 Element.prototype.scrollIntoView = vi.fn()
 
+/**
+ * A budget for the two tests here that open every section in every state.
+ *
+ * They are nested loops over seven sections and six states, each one a real
+ * render and a real click, and they take three to four seconds on a quiet
+ * laptop — two thirds of the default five. That was fine until the suite grew
+ * another file that renders the whole App, at which point a CI runner with
+ * fewer cores ran them alongside it and they timed out. Nothing about them
+ * got slower; they had simply always been one more parallel test away from
+ * the edge. Stated here rather than raised globally, so a test that starts
+ * taking five seconds somewhere else is still a thing somebody hears about.
+ */
+const SLOW = 30_000
+
 /** The states a conditional control needs, each applied on top of the defaults. */
 const STATES: Partial<AppSettings>[] = [
   {},
@@ -111,7 +125,7 @@ describe('every setting is reachable in the section it is homed in', () => {
         localStorage.clear()
       }
       expect([...missing]).toEqual([])
-    })
+    }, SLOW)
   }
 
   it('a section does not draw a control homed in another', async () => {
@@ -130,7 +144,7 @@ describe('every setting is reachable in the section it is homed in', () => {
       }
     }
     expect([...new Set(stray)]).toEqual([])
-  })
+  }, SLOW)
 
   it('Advanced puts the Whisper installer and model fetcher beside the paths they fill in', async () => {
     await open('advanced', { transcriptionEngine: 'whisper-local' })
