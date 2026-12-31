@@ -350,9 +350,12 @@ export async function chooseScratch(
     return { refusal: 'unusable' }
   }
 
-  // Only when both answers are known. A device id is unavailable on Windows,
-  // and refusing a folder the user set deliberately on the strength of "we
-  // could not tell" would make the setting do nothing on a whole platform.
+  // Only when both answers are known. Refusing a folder somebody set
+  // deliberately on the strength of "we could not tell" is worse than the
+  // extra copy it would save. Windows used to be exactly that case and is
+  // not since 0.8.15: `host_volume` answers there through
+  // GetVolumePathNameW and GetVolumeInformationW, so this check now fires on
+  // every platform rather than silently nowhere on one of them.
   try {
     const [scratch, destination] = await Promise.all([
       volumeOfDirectory(directory, host),

@@ -724,6 +724,102 @@ folder it is told to write into: it opens the output file and stops with *No
 such file or directory*, which is how a 27 GB transcode into a fresh output
 folder used to fail in under a second.
 
+### Writing through a temp folder
+
+For a library on a network share. ffmpeg writes thousands of small blocks,
+which is the slowest possible way to use a share; point **Write through a temp
+folder** (Settings → Places) at a fast local disk and the share sees one
+sequential copy of a file that is already whole instead of the whole mux. The
+original is moved aside first and put straight back under its own name if the
+copy does not finish.
+
+It is off by default, and it declines itself whenever it would not help — each
+refusal says so on the job, and none of them is a failure:
+
+| It is not used when | Because |
+| --- | --- |
+| No folder is set | The default. The file is written where it is going. |
+| The repair runs on the machine holding the files | There is no slow link to write across. |
+| The path is not absolute | It names nothing certain. |
+| The folder cannot be made or written to | Falls back to writing in place. |
+| It is on the same volume as the destination | Writing there would cost a copy and save nothing. |
+
+That last one needs the app to know which volume each path is on, and until
+0.8.15 it could not tell on Windows — so the check never fired there, and a
+temp folder set to the same disk as the destination quietly wrote every film
+twice. It is answered on every platform now.
+
+**Copy several back at once** is off by default and worth leaving off unless
+the queue says otherwise: while files are copying, the queue watches what the
+link actually carries at each setting and offers the faster one. One at a time
+is right for a single spinning disk; more at once pays on a share faster than
+one stream can fill.
+
+### Arrivals: the watch-folder conveyor
+
+The Library is a workbench — it waits for a scan and a click. **Arrivals** is a
+conveyor: it watches the folders a download client writes into and carries what
+lands there all the way into the library, named and tagged, without being
+asked. It is off until you turn it on in **Settings → Watch folders**, and it
+runs **only while the app is open**. There is no background service and nothing
+is queued for later, which is worth knowing before relying on it.
+
+What it needs is three folders: **Folders to watch**, **Films go in**, and
+**Series go in**. Finished films get a folder per film named after the film;
+series get a folder per series, then `Season 01`, `Season 02`, and `Specials`
+for season zero — which is the layout Plex asks for. Leave a root empty and
+files of that kind are held rather than filed.
+
+A file crosses the conveyor in stages, and the row says which one it is in and
+how long it has been there:
+
+| Stage | What is happening |
+| --- | --- |
+| **Waiting** | Seen, and not yet known to have finished arriving. |
+| **Identifying** | Working out which film or episode it is. |
+| **Converting** | A repair job is converting and tagging it in the staging folder. |
+| **Checking** | Reading the converted file back and asking the rules about it. |
+| **Placing** | Moving it into the library. |
+| **Placed** | In the library, under its proper name. |
+| **Held** | Converted, but the rules said no. It is in the hold folder. |
+| **Failed** | Something went wrong that is not the file's fault. |
+
+**Knowing when a download has finished** is two different questions. If Radarr
+or Sonarr has claimed the file, their queue is a statement and it is believed.
+If nothing has claimed it, the app falls back to a guess — the file must hold
+still, same size and same timestamp, for the **Quiet period** before it counts
+as finished — and the guess is not added on top of the statement. Files no
+download queue has heard of are ignored altogether unless **Files nobody
+claimed** is ticked.
+
+**The source file is never written to.** A conversion reads the arrival and
+writes somewhere else; the watch folder is left exactly as it was found. An
+arrival that has been dealt with is remembered by path and size, so it is not
+taken again on the next round — and a file genuinely replaced at the same path,
+a proper upgrade over a scene release, has a different size and *is* taken.
+
+**Held** is the normal outcome for anything the rules refuse, and the hold
+folder is where it goes. Left empty, that is a `.videofilefixer-hold` folder
+under the root the file would have gone to, which is on the right volume and so
+costs a rename rather than a copy of the film. The row says what it was held
+for.
+
+**Conversion is `safe-remux` by default**, so an arrival that would need its
+video re-encoded is held and says so rather than quietly costing two hours of
+GPU time per file at three in the morning. Change that on the same settings
+page if that is what you want.
+
+**Dismiss on sight** is for the programmes that are somebody else's to deal
+with. A watch folder is shared, and not everything landing in it is this app's
+work — a talk show that a script of your own renames and files every night
+still arrives here, and dismissing each night's episode by hand is the wrong
+shape of work, because the decision is about the programme. Each entry is
+matched against the whole path, as words, so separators do not matter:
+`The Daily Show` catches `The.Daily.Show.2026.12.19`. Anything matching is
+dismissed on sight and **left exactly where it is**, with the rule that did it
+written on the row. Dismissal is not a stage — the row keeps where it had got
+to, and is simply out of the way.
+
 ### Transcoding
 
 Force transcode uses hardware encoding where it is genuinely available —
@@ -842,10 +938,10 @@ seconds the row says how long it has been silent rather than letting a stopped
 bar speak for itself. A job that fails stays at the step it failed in.
 
 **Copy diagnostics** (or **Save diagnostics…**) in the Queue tab collects the
-build, the ffmpeg in use, the settings that shape repair cost, and the
-measurements of every repair in the session into one plain-text block to paste
-into a bug report. Each individual repair also still has its own **Copy
-report**.
+build, the ffmpeg in use, the settings that shape repair cost, how the scanned
+library breaks down, what is on the Arrivals conveyor, and the measurements of
+every repair in the session into one plain-text block to paste into a bug
+report. Each individual repair also still has its own **Copy report**.
 
 ### When something has stalled
 
@@ -865,10 +961,23 @@ is stuck. Underneath it:
   how many are waiting, and whether the queue is being held.
 - **Where the time went** — every kind of call totalled: how many, how long
   altogether, the worst one, and how many failed. A thousand slow reads of a
-  network share reads as one line rather than a thousand.
+  network share reads as one line rather than a thousand. These cover the
+  whole session, including calls the history below has since forgotten or
+  folded together — they used to be counted by walking whatever was still in
+  memory, which quietly meant a library scan from an hour ago contributed
+  nothing while the table read as the cost of the session.
+- **Arrivals** — what is on the conveyor, longest-stuck first, with the watch
+  folders, the stage each file has reached and how long it has been there,
+  the notes of anything still moving, and the reasons anything held was held.
+  An empty conveyor is printed too, because "nothing is waiting" is an answer
+  and a report that silently omits the fact is not.
 - **What the app did** — timestamped, with job ids shortened to eight
   characters so one file can be followed across the queue, the runner and the
-  bridge.
+  bridge. A call that keeps repeating folds into the line it repeats and says
+  how many times and since when, so a machine left watching a folder all night
+  costs a handful of lines rather than the whole history. Folding stops as
+  soon as anything else is happening, which is when the full account is worth
+  having, and a failure never folds at all.
 
 Every call across the bridge is timed, and every ffmpeg or ffprobe process is
 timed from the moment it starts to the code it exits with. The two checks that
@@ -1234,7 +1343,16 @@ src/
       translate.ts    Batching lines out and counting them back
       audio.ts        The one part that runs ffmpeg
       service.ts      The one part that knows a host exists
+    intake/         Arrivals: the watch-folder conveyor
+      watch.ts        When to look again, and how far to back off
+      run.ts          One round: find, identify, convert, check, place
+      compliance.ts   Whether the converted file may go in the library
+      place.ts        The folder and name it goes under
+      dismiss-rules.ts  Programmes that are somebody else's to deal with
     release-notes.ts What changed, and which versions a run is shown
+    updates.ts      Whether to offer an update, and whether now is the moment
+    trace.ts        What the app actually did, kept for the report
+    report.ts       The diagnostics and per-repair reports
     plex/runner.ts  Running repairs: queue, progress, promotion, backups
     plex/ssh.ts     The ssh transport, and the host that speaks it
     host.ts         What the code needs from a machine, local or remote
@@ -1266,14 +1384,25 @@ command will run before anything touches the disk.
   whether to warn about HEVC (it does not warn by default, and only ever warns),
   the preferred
   final encoding, and the H.264 level ceiling.
-- Dolby Vision profile 5 can be converted to plain HDR10, which is off by
-  default (Settings → Rules, on the Dolby Vision card). It is a full re-encode through
-  libplacebo, and the Dolby Vision layer is deliberately dropped: profile 5
-  has no HDR10 base layer, so relabelling it 8.1 leaves a file that still
-  renders with the wrong colours. The conversion is only offered where the
-  active ffmpeg can actually run libplacebo, which Video File Fixer checks by running
-  it rather than by reading the filter list. Profile 7 is still reported and
-  not repaired — its enhancement layer is a different job.
+- The two Dolby Vision conversions are both off by default, on the
+  **Dolby Vision fallback** rule in Settings → Rules, and they are not the
+  same kind of job.
+
+  **Profile 7 → profile 8.1** discards the enhancement layer and rewrites the
+  metadata. The picture is copied, not re-encoded, so it costs one pass over
+  the file rather than hours. It uses the bundled `dovi_tool`
+  (see [NOTICE.md](NOTICE.md)), and Settings says so if that binary is
+  missing.
+
+  **Profile 5 → plain HDR10** is a full re-encode through libplacebo, and the
+  Dolby Vision layer is deliberately dropped: profile 5 has no HDR10 base
+  layer, so relabelling it 8.1 leaves a file that still renders with the
+  wrong colours. Only rebuilding the picture fixes it. The conversion is
+  offered only where the active ffmpeg can actually run libplacebo, which
+  Video File Fixer checks by running it rather than by reading the filter
+  list.
+
+  Any other profile is reported and not repaired.
 - The bundled ffmpeg binaries are **GPL** builds (that is what carries NVENC and
   libx264); Video File Fixer's own code is MIT. They are shipped as separate
   executables and invoked as subprocesses, never linked. Sources and versions are

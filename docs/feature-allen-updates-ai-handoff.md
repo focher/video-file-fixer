@@ -1,5 +1,18 @@
 # AI handoff: `feature/allen-updates`
 
+> **Historical record — do not code from this.**
+>
+> This briefed an assistant on one branch, merged on 2026-11-30, and it
+> describes an **Electron** application. The app has since been rebuilt on
+> Tauri: there is no `src/main/`, no `src/preload/` and no
+> `electron.vite.config.ts`, so every file path below is dead and the process
+> model it explains is not the one in the repository. It is kept for the
+> reasoning it records, not as a map.
+>
+> For the current layout, see **Layout** in the [README](../README.md); for
+> the invariants, the module doc comments, which are where this project keeps
+> them.
+
 Briefing for an AI coding assistant picking up this branch. It describes the state of the code **after** the branch and the invariants that matter, so you can change it without re-deriving them. The human-facing summary is [feature-allen-updates.md](feature-allen-updates.md).
 
 - Branch: `feature/allen-updates` (commits `aca27d6`, `d669d51`, `05740e2`, `e459374`), now **merged into `main`** and released as 0.1.6.
