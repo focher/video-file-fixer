@@ -334,8 +334,15 @@ export interface ScratchChoice {
  * Every refusal is a reason to write straight to the destination — the way
  * the app has always worked — so none of them is a failure.
  */
-export async function chooseScratch(
-  outputPath: string,
+/**
+ * The temp folder, if it is one this machine can actually write into.
+ *
+ * The part of `chooseScratch` that is about the folder itself rather than
+ * about whether staging the output through it would pay. Split out because
+ * those are two different questions and only one of them applies to a
+ * working file — see `workingFolder`.
+ */
+async function usableScratch(
   settings: AppSettings,
   host: RepairHost
 ): Promise<ScratchChoice> {
@@ -343,12 +350,51 @@ export async function chooseScratch(
   if (directory.length === 0) return { refusal: 'off' }
   if (host.kind !== 'local') return { refusal: 'remote' }
   if (!host.paths.isAbsolute(directory)) return { refusal: 'not-absolute' }
-
   try {
     await host.mkdirp(directory)
   } catch {
     return { refusal: 'unusable' }
   }
+  return { directory }
+}
+
+/**
+ * Where to put a large temporary file that is written, read once and deleted.
+ *
+ * Not the same question as `chooseScratch`, and conflating them cost a user
+ * two seventeen-minute failures. That function decides whether to *stage the
+ * output* in the temp folder, and refuses when the temp folder is on the
+ * same volume as the destination — correctly, because then staging buys a
+ * second write and saves nothing.
+ *
+ * A working file is not the output. Nothing is copied back from it: it is
+ * written, read by the next stage and removed. So "the destination is on the
+ * same volume" tells us nothing about where it should live, and taking that
+ * refusal as an answer sends it to the fallback instead — which for the
+ * Dolby Vision intermediate is the folder the *source* is in. When the source
+ * is on a network share, as a watch folder usually is, that means writing
+ * tens of gigabytes over SMB to the one place the app promises never to
+ * write. On Windows this was hidden until 0.8.15 gave the platform a volume
+ * id: before that the same-volume check could not fire, so the temp folder
+ * was always used and the bug could not happen.
+ *
+ * So: the temp folder whenever it is usable, whatever the destination is on.
+ */
+export async function workingFolder(
+  settings: AppSettings,
+  host: RepairHost
+): Promise<string | undefined> {
+  return (await usableScratch(settings, host)).directory
+}
+
+export async function chooseScratch(
+  outputPath: string,
+  settings: AppSettings,
+  host: RepairHost
+): Promise<ScratchChoice> {
+  const usable = await usableScratch(settings, host)
+  if (!usable.directory) return usable
+  const directory = usable.directory
 
   // Only when both answers are known. Refusing a folder somebody set
   // deliberately on the strength of "we could not tell" is worse than the

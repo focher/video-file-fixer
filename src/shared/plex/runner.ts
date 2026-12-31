@@ -65,6 +65,7 @@ import {
   PromoteError,
   SCRATCH_REFUSAL,
   chooseScratch,
+  workingFolder,
   cloneToBackup,
   discardTemporary,
   isInBackupFolder,
@@ -2414,7 +2415,18 @@ export class RepairRunner {
     const convertedVideo = await timed(
       'job',
       'converting Dolby Vision if needed',
-      () => this.convertDolbyVision7(id, result, signal, scratch.directory),
+      /*
+       * The temp folder, not `scratch.directory`.
+       *
+       * They differ exactly when the temp folder is on the same volume as
+       * the destination: `chooseScratch` refuses then, because staging the
+       * *output* there would buy a second write. This file is not the
+       * output — it is written, read once and deleted — so that refusal
+       * says nothing about it, and taking it as an answer sent tens of
+       * gigabytes to the folder the source is in, over SMB, on the one
+       * share the app promises never to write to.
+       */
+      async () => this.convertDolbyVision7(id, result, signal, await workingFolder(settings, this.host)),
       id
     )
     if (signal.aborted) {
@@ -3705,7 +3717,21 @@ export class RepairRunner {
     const info = await this.host.stat(converted).catch(() => undefined)
     if (!info || info.sizeBytes === 0) {
       await this.host.remove(converted).catch(() => {})
-      throw new Error('Converting the Dolby Vision stream produced nothing. The file has not been touched.')
+      /*
+       * What the programs said, which this used to throw away.
+       *
+       * The branch above prints the stderr tail and this one did not, so the
+       * case where both programs claim success and no file appears — the
+       * hardest of the three to reason about — was the one that reported
+       * nothing but its own conclusion. A user spent seventeen minutes and
+       * forty-two seconds reaching it and learned only that it had happened.
+       */
+      const tail = errors.join('').trim()
+      throw new Error(
+        'Converting the Dolby Vision stream produced nothing. The file has not been touched.' +
+          (tail ? ` Both programs reported success; what they printed was: ${tail.slice(-800)}` : '') +
+          ` Nothing was written to ${converted}.`
+      )
     }
 
     const elapsed = performance.now() - started

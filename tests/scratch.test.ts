@@ -18,7 +18,8 @@ import {
   PromoteError,
   chooseScratch,
   promoteFromScratch,
-  scratchPathFor
+  scratchPathFor,
+  workingFolder
 } from '@shared/plex/output.js'
 import { isTemporaryName } from '@shared/temporary.js'
 import type { RepairHost } from '@shared/host.js'
@@ -546,5 +547,62 @@ describe('the order of operations, end to end', () => {
     expect(await readFile(source, 'utf8')).toBe('the repair')
     expect(await readdir(library)).toEqual(['Film.mkv'])
     expect(await readdir(scratch)).toEqual([])
+  })
+})
+
+/**
+ * Where a large working file goes, which is not the same question.
+ *
+ * `chooseScratch` answers "should the *output* be staged in the temp folder
+ * and copied back?" and refuses when the temp folder is on the same volume
+ * as the destination, because then staging buys a second write and saves
+ * nothing. That refusal is right, and it is about the output.
+ *
+ * The Dolby Vision intermediate is not the output. It is written, read once
+ * by the mux, and deleted. Nothing is copied back from it, so "the
+ * destination is on the same volume" says nothing at all about where it
+ * should live — and treating the refusal as an answer sent it to the
+ * fallback, which for that file is the folder the *source* is in.
+ *
+ * In the run this was written from, the source was a watch folder on an SMB
+ * share: the app wrote a 38 GB working file over the network, into the one
+ * place it promises never to write, and `dovi_tool` produced nothing after
+ * seventeen minutes. On Windows this was impossible before 0.8.15, because
+ * the platform reported no volume id and the same-volume check could never
+ * fire — so the temp folder was always used, and the fix that gave Windows
+ * a volume id is what exposed it.
+ */
+describe('where a working file goes, as against where the output is staged', () => {
+  it('uses the temp folder even when staging the output there would not pay', async () => {
+    const host = localHost()
+    const inside = join(dir, 'out.mkv')
+    const where = settings({ scratchDirectory: dir })
+
+    // The destination is inside the temp folder itself, so certainly the
+    // same volume. This is the user's own configuration: output placement
+    // in-place, temp folder and destination both the one Desktop folder.
+    expect((await chooseScratch(inside, where, host)).refusal).toBe('same-volume')
+    // ...and the working file still goes there, not next to the source.
+    expect(await workingFolder(where, host)).toBe(dir)
+  })
+
+  it('refuses the same things chooseScratch refuses about the folder itself', async () => {
+    const host = localHost()
+    expect(await workingFolder(settings({ scratchDirectory: '' }), host)).toBeUndefined()
+    expect(await workingFolder(settings({ scratchDirectory: 'relative/path' }), host)).toBeUndefined()
+  })
+
+  it('declines when the work is not running on this machine', async () => {
+    // A pipeline of two programs only runs locally, so a local temp folder
+    // is no use to a repair happening somewhere else.
+    const remote = { ...localHost(), kind: 'ssh' } as unknown as RepairHost
+    expect(await workingFolder(settings({ scratchDirectory: dir }), remote)).toBeUndefined()
+  })
+
+  it('still answers when the destination is on a different volume', async () => {
+    // The ordinary case, where chooseScratch says yes too.
+    const host = localHost()
+    const where = settings({ scratchDirectory: dir })
+    expect(await workingFolder(where, host)).toBe(dir)
   })
 })

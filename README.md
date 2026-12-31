@@ -749,6 +749,12 @@ That last one needs the app to know which volume each path is on, and until
 temp folder set to the same disk as the destination quietly wrote every film
 twice. It is answered on every platform now.
 
+Those refusals are about *staging the output*. A large working file — the
+Dolby Vision intermediate is the one that exists — is written, read once and
+deleted, so "the destination is on the same volume" says nothing about where
+it should go. It uses the temp folder whenever there is a usable one, and
+falls back to the folder the source is in only when there is none.
+
 **Copy several back at once** is off by default and worth leaving off unless
 the queue says otherwise: while files are copying, the queue watches what the
 link actually carries at each setting and offers the faster one. One at a time
