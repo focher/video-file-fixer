@@ -125,6 +125,34 @@ path, and the paste returns above the gate.
 - **Two facts only a live service settles:** that
   `/api/v3/mediacover/` accepts the header, and that Sonarr populates
   `SeriesResource.tmdbId`. Both fail safe.
+  **Settled 2026-12-31, against the user's own Radarr 7.1.2.11103 and
+  Sonarr 5.0.0.3250, both behind a reverse proxy with a `/radarr` and a
+  `/sonarr` urlBase.** Both hold.
+
+  | Checked | Result |
+  | --- | --- |
+  | `GET /api/v3/mediacover/{id}/poster.jpg` + `X-Api-Key` | `200 image/jpeg`, 1,249,500 bytes, sniffs as JPEG |
+  | the same with no key | `401`, nothing |
+  | `/MediaCover/{id}/poster.jpg` (the path the API advertises) + header | also `200 image/jpeg` on this install |
+  | `SeriesResource.tmdbId` | present on 300 of 300; non-zero on 295; zero on 5 |
+  | `managerImageUrl` against the real reported path | `…/radarr/api/v3/mediacover/251/poster.jpg?h=…` — urlBase said once, query kept, fetch returns a JPEG |
+  | Sonarr poster through the same builder | `200 image/jpeg`, 133,060 bytes |
+
+  The five series with `tmdbId: 0` degrade exactly as designed: no id,
+  no request, next rung.
+
+  Two things the check turned up that were not the question. The
+  `/api/v3/movie` reply for this library is **8,987,331 bytes — 8.57
+  MiB**, which is over the old 8 MiB `MAX_REPLY_BYTES` and under the 64
+  MiB the `large` flag now allows, so that fix was needed and is
+  sized right. And `baseUrl` earning its keep: a base with a trailing
+  slash builds `//api/v3/…`, which this proxy answers with `200
+  text/html` — the SPA shell, not a 404 — so without the trim the
+  failure would be a parse error with a success code behind it.
+
+  The checks ran from a throwaway test against the live servers and it
+  was deleted afterwards: it needs the user's API keys and two machines
+  that are not on this network.
 
 ## Postscript: the defect this release was really about
 
