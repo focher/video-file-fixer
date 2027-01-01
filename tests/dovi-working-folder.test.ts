@@ -95,8 +95,35 @@ describe('the runner, converting Dolby Vision with the output staged nowhere', (
     expect(wrote).not.toContain('/share/seedbox')
   })
 
-  it('falls back beside the film only when no temp folder is set', async () => {
-    const wrote = await pipelineOutput({ ...DEFAULT_SETTINGS, scratchDirectory: '' })
+  it('falls back beside the destination when no temp folder is set', async () => {
+    /*
+     * The same bug by the other road.
+     *
+     * With no temp folder at all the conversion used to write beside the
+     * *source* film, which for a library on a read-only mount is nowhere it
+     * can write — and for this user's setup is the SMB share again. Beside
+     * the destination is the answer `retimeSubtitles` has always given, and
+     * now the only one either of them gives.
+     */
+    const wrote = await pipelineOutput({
+      ...DEFAULT_SETTINGS,
+      scratchDirectory: '',
+      outputPlacement: 'output-dir',
+      outputDirectory: '/local/library'
+    })
+    expect(wrote).toBeDefined()
+    expect(wrote?.startsWith('/local/library/'), `wrote to ${wrote}`).toBe(true)
+    expect(wrote).not.toContain('/share/seedbox')
+  })
+
+  it('writes beside the film only when that is where the film is going', async () => {
+    // In-place with no temp folder: the destination folder *is* the source
+    // folder, so this is the destination rule agreeing, not the old fallback.
+    const wrote = await pipelineOutput({
+      ...DEFAULT_SETTINGS,
+      scratchDirectory: '',
+      outputPlacement: 'in-place'
+    })
     expect(wrote).toBe(`/share/seedbox/Film (2026)/${wrote?.split('/').pop()}`)
   })
 })

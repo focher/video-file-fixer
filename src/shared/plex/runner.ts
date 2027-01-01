@@ -2416,17 +2416,29 @@ export class RepairRunner {
       'job',
       'converting Dolby Vision if needed',
       /*
-       * The temp folder, not `scratch.directory`.
+       * The temp folder, then beside the destination — never beside the source.
        *
-       * They differ exactly when the temp folder is on the same volume as
-       * the destination: `chooseScratch` refuses then, because staging the
-       * *output* there would buy a second write. This file is not the
-       * output — it is written, read once and deleted — so that refusal
-       * says nothing about it, and taking it as an answer sent tens of
-       * gigabytes to the folder the source is in, over SMB, on the one
-       * share the app promises never to write to.
+       * The temp folder rather than `scratch.directory` because the two differ
+       * exactly when the temp folder shares a volume with the destination:
+       * `chooseScratch` refuses then, since staging the *output* there would
+       * buy a second write. This file is not the output — it is written, read
+       * once and deleted — so that refusal says nothing about it, and taking
+       * it as an answer sent tens of gigabytes to the folder the source is in,
+       * over SMB, on the one share the app promises never to write to.
+       *
+       * And beside the destination when there is no temp folder at all, which
+       * is the same answer `retimeSubtitles` gets one call above. That fallback
+       * used to be the source film's folder, which is the same bug reached by
+       * a different road: a library on a read-only mount has nowhere to put
+       * 38 GB, and the repair fails after the conversion rather than before it.
        */
-      async () => this.convertDolbyVision7(id, result, signal, await workingFolder(settings, this.host)),
+      async () =>
+        this.convertDolbyVision7(
+          id,
+          result,
+          signal,
+          (await workingFolder(settings, this.host)) ?? this.host.paths.dirname(outputPath)
+        ),
       id
     )
     if (signal.aborted) {
@@ -3519,8 +3531,12 @@ export class RepairRunner {
     jobId: string,
     result: AnalysisResult,
     signal: AbortSignal,
-    /** The scratch folder, when one is being used for this repair. */
-    scratchDirectory?: string
+    /**
+     * Where the converted stream is written. Required, and never the source
+     * film's folder: that folder is frequently the read-only share a library
+     * is mounted from, and this file is tens of gigabytes.
+     */
+    workingDirectory: string
   ): Promise<{ streamIndex: number; path: string; frameRate?: number } | undefined> {
     const spec = result.plan.dolbyVision7To81
     if (!spec || signal.aborted) return undefined
@@ -3575,10 +3591,7 @@ export class RepairRunner {
       stamp?.modifiedMs ?? '',
       spec.sourceStreamIndex
     ].join('\u0000')
-    const converted = paths.join(
-      scratchDirectory ?? paths.dirname(result.file.path),
-      `.videofilefixer-${hex12(identity)}-dovi.hevc`
-    )
+    const converted = paths.join(workingDirectory, `.videofilefixer-${hex12(identity)}-dovi.hevc`)
     this.claim(jobId, converted)
 
     /*
@@ -3610,7 +3623,7 @@ export class RepairRunner {
       'Converting the Dolby Vision stream to profile 8.1',
       'The enhancement layer is discarded and the metadata rewritten. The picture is copied through, not ' +
         're-encoded.\n\nThis needs room for about the size of the film\u2019s video track, for as long as the ' +
-        `repair runs, in ${scratchDirectory ?? paths.dirname(result.file.path)}.`
+        `repair runs, in ${workingDirectory}.`
     )
 
     const stages = [
