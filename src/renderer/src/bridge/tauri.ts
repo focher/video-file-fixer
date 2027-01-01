@@ -1720,7 +1720,22 @@ function buildApi() {
           findMedia: (roots, extensions, recursive) => ready.host.findMedia(roots, extensions, recursive),
           known,
           signal: controller.signal,
-          onProgress: (event) => scanProgress.emit(event)
+          onProgress: (event) => scanProgress.emit(event),
+          /*
+           * What a crashed repair left among the films.
+           *
+           * The scan has always picked these out of its own results, since
+           * they carry a media extension and would otherwise be listed as
+           * library files. Removing them is this callback, and the port to
+           * Tauri brought its declaration across without anything to supply
+           * it — so every release since has recognised every leftover and
+           * removed none, while the window kept a line of feedback for
+           * saying how much it got back that could not fire.
+           *
+           * Through the runner because the runner is the only thing that
+           * knows which of them a repair is writing right now.
+           */
+          cleanTemporaries: async (paths) => (await ensureRunner()).sweepTemporaries(paths)
         })
           .then((complete) => scanComplete.emit(complete))
           .catch((error: unknown) => {

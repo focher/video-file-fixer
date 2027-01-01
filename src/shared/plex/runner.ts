@@ -503,19 +503,15 @@ export class RepairRunner {
    */
   private async sweepScratch(id: string, directory: string): Promise<void> {
     try {
-      const active = this.activeTemporaryPaths()
-      const now = Date.now()
       const entries = await this.host.list(directory)
-      for (const entry of entries) {
-        if (entry.isDirectory) continue
-        const path = this.host.paths.join(directory, entry.name)
-        const stat = await this.host.stat(path).catch(() => undefined)
-        if (!isStaleTemporary(path, stat?.modifiedMs, now, active)) continue
-        await this.host.remove(path).catch(() => undefined)
+      const paths = entries
+        .filter((entry) => !entry.isDirectory)
+        .map((entry) => this.host.paths.join(directory, entry.name))
+      for (const { path } of await this.sweepTemporaries(paths)) {
         this.log(
           id,
           'info',
-          `Removed a leftover file from the scratch folder: ${entry.name}`,
+          `Removed a leftover file from the scratch folder: ${this.host.paths.basename(path)}`,
           'A repair that never finished wrote it. Nothing has touched it since, and no repair running ' +
             'now owns it, so it was taking up room for nothing.'
         )
@@ -523,6 +519,46 @@ export class RepairRunner {
     } catch {
       /* housekeeping; a folder that cannot be listed is not a failed repair */
     }
+  }
+
+  /**
+   * Remove the leftovers in a list of paths, and say what was got back.
+   *
+   * The same rule `sweepScratch` applies, which is why that function is now
+   * written in terms of this one: a name only this app gives, nothing this
+   * app is writing right now, and nothing touched inside the quiet period —
+   * that last one because another session, or another machine on the share,
+   * may be part-way through writing it.
+   *
+   * It exists separately because the scratch folder is not the only place a
+   * leftover lands. A repair that is not written through one writes beside
+   * the destination, where the leftover sits among the films, and the thing
+   * that walks the films is the library scan. `runScan` has always picked
+   * them out of its own results — they carry a media extension, so they
+   * would otherwise be listed as library files — and removing them is a
+   * callback it is handed. The Tauri port carried the declaration over
+   * without anything to supply it, so for every release since, the scan has
+   * recognised every leftover and removed none.
+   *
+   * Never throws: a file that cannot be read or cannot be removed is left
+   * where it is and not reported as got back.
+   */
+  async sweepTemporaries(paths: readonly string[]): Promise<{ path: string; bytes: number }[]> {
+    const active = this.activeTemporaryPaths()
+    const now = Date.now()
+    const cleaned: { path: string; bytes: number }[] = []
+    for (const path of paths) {
+      const stat = await this.host.stat(path).catch(() => undefined)
+      if (!stat || stat.isDirectory) continue
+      if (!isStaleTemporary(path, stat.modifiedMs, now, active)) continue
+      try {
+        await this.host.remove(path)
+      } catch {
+        continue
+      }
+      cleaned.push({ path, bytes: stat.sizeBytes })
+    }
+    return cleaned
   }
 
   /** Told about every backup a repair makes, so it can be expired later. */
