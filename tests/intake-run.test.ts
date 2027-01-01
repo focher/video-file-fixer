@@ -261,11 +261,19 @@ describe.runIf(enabled)('an arrival, end to end', () => {
    */
   it('holds a file the rules refuse, in the hold folder, with the reasons', async () => {
     const folder = join(watch, 'Loud.2020.1080p')
-    await arrive(folder, 'loud.2020.mkv', ['-c:a', 'flac'])
+    /*
+     * A file with no audio at all.
+     *
+     * It used to be a FLAC one, on the reasoning that FLAC cannot live in MP4
+     * so the container could never change. That is no longer a refusal: an
+     * arrival is converted into an m4v and audio MP4 cannot store is now
+     * re-encoded on the way, so that file converts cleanly and is filed. No
+     * audio is a refusal nothing can lift, which is what this test needs —
+     * the claim is that the hold exists, not that FLAC in particular trips it.
+     */
+    await arrive(folder, 'loud.2020.mkv', ['-an'])
 
     const kit = harness(
-      // FLAC cannot live in MP4, so the container cannot change and the rules
-      // keep saying so however the conversion goes.
       settings({ compatibilityAudio: 'off' }),
       radarrSaysReady(folder, { id: 9, title: 'Loud', year: 2020, releaseDate: '2020-01-01' })
     )
@@ -275,6 +283,27 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     expect(item.heldFor?.length).toBeGreaterThan(0)
     // Nothing of it is in the library proper.
     expect(existsSync(join(movies, 'Loud (2020)'))).toBe(false)
+  }, 180_000)
+
+  /*
+   * The other half of the same change: an arrival whose audio MP4 cannot
+   * store is no longer held. It is re-encoded on the way into the m4v and
+   * filed, which is the point of the container winning.
+   */
+  it('files an arrival whose audio MP4 cannot store, re-encoding it on the way', async () => {
+    const folder = join(watch, 'Quiet.2019.1080p')
+    await arrive(folder, 'quiet.2019.mkv', ['-c:a', 'flac'])
+
+    const kit = harness(
+      settings({ compatibilityAudio: 'off' }),
+      radarrSaysReady(folder, { id: 11, title: 'Quiet', year: 2019, releaseDate: '2019-01-01' })
+    )
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(movies, 'Quiet (2019)', 'Quiet (2019).m4v'))
+    expect(existsSync(item.writtenTo!)).toBe(true)
+    expect(item.converted?.streams.filter((s) => s.kind === 'audio').map((s) => s.codec)).toEqual(['aac'])
   }, 180_000)
 
   it('does not take the same download twice', async () => {

@@ -169,14 +169,15 @@ describe.runIf(enabled)('integration: probe + analyze + repair', () => {
       '-disposition:a:0', 'default'
     ])
 
+    // MKV target: the original is kept and a companion is added beside it.
+    const settings = { ...DEFAULT_SETTINGS, targetContainer: 'mkv' as const }
     const file = await probeFile(path, { ffprobePath: FFPROBE!, host: localHost() })
-    const result = analyzeFile(file, DEFAULT_SETTINGS)
+    const result = analyzeFile(file, settings)
     expect(result.plan.strategy).toBe('transcode-audio')
     expect(result.plan.addCompatibilityAudio?.sourceStreamIndex).toBe(1)
 
-    // FLAC cannot live in MP4, so the target stays MKV and the original is kept.
     const outputPath = join(workDir, `flac.fixed.${result.plan.targetContainer}`)
-    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath })
+    const { args } = buildRepairCommand({ result, settings, outputPath })
     await execFileAsync(FFMPEG!, ['-hide_banner', '-loglevel', 'error', ...args], { timeout: 120_000 })
 
     const repaired = await probeFile(outputPath, { ffprobePath: FFPROBE!, host: localHost() })
@@ -187,6 +188,46 @@ describe.runIf(enabled)('integration: probe + analyze + repair', () => {
     const defaults = repaired.streams.filter((s) => s.kind === 'audio' && s.disposition.default)
     expect(defaults).toHaveLength(1)
     expect(defaults[0].codec).toBe('aac')
+  }, 180_000)
+
+  /*
+   * The same source against the default settings, which target MP4.
+   *
+   * This is the whole policy end to end and through a real ffmpeg: FLAC has
+   * nowhere to go in an MP4, so rather than the container giving way the
+   * track is re-encoded in place of itself. The file that comes out is an
+   * MP4 with one AAC track and no FLAC — and, critically, it is not an MP4
+   * with no audio at all, which is what the container backstop used to
+   * produce when a plan put an unstorable track in front of it.
+   */
+  it('reaches MP4 by re-encoding audio MP4 cannot store', async () => {
+    const path = await makeFile('flac-to-mp4.mkv', [
+      ...SOURCES.slice(0, 8),
+      '-map', '0:v', '-map', '1:a',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+      '-c:a', 'flac',
+      '-metadata:s:v:0', 'language=eng',
+      '-metadata:s:a:0', 'language=eng',
+      '-disposition:a:0', 'default'
+    ])
+
+    const file = await probeFile(path, { ffprobePath: FFPROBE!, host: localHost() })
+    const result = analyzeFile(file, DEFAULT_SETTINGS)
+    expect(result.plan.targetContainer).toBe('mp4')
+    expect(result.plan.addCompatibilityAudio).toBeUndefined()
+    expect(result.plan.replaceAudio?.map((spec) => spec.sourceStreamIndex)).toEqual([1])
+
+    const outputPath = join(workDir, 'flac.fixed.mp4')
+    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath })
+    await execFileAsync(FFMPEG!, ['-hide_banner', '-loglevel', 'error', ...args], { timeout: 120_000 })
+
+    const repaired = await probeFile(outputPath, { ffprobePath: FFPROBE!, host: localHost() })
+    expect(repaired.container).toBe('mp4')
+    const codecs = repaired.streams.filter((s) => s.kind === 'audio').map((s) => s.codec)
+    expect(codecs).toEqual(['aac'])
+
+    const defaults = repaired.streams.filter((s) => s.kind === 'audio' && s.disposition.default)
+    expect(defaults).toHaveLength(1)
   }, 180_000)
 
   it('re-encodes 10-bit H.264 down to a direct-playable 8-bit stream', async () => {

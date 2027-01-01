@@ -686,9 +686,19 @@ A "safe remux" never re-encodes video or discards audio. It rewraps the
 container, moves the MP4 index to the front, fixes codec tags, corrects language
 tags and default/forced flags, rewrites styled subtitles as plain text, and —
 when nothing in the file is universally playable — **adds** an AAC track
-alongside the originals rather than replacing them. If MP4 cannot hold one of
-your audio tracks, the file stays MKV: losing a lossless track is worse than a
-Direct Stream remux.
+alongside the originals rather than replacing them.
+
+If MP4 cannot hold one of your audio tracks — TrueHD, DTS-HD MA and FLAC are the
+common ones — **MP4 wins**: the track is re-encoded as AAC in place of itself,
+keeping its language, its name and its position, and the lossless original does
+not survive. The reasoning is the directive this app exists for. A file kept as
+MKV with a TrueHD track is the combination remote clients are least able to
+direct play, so keeping it pristine means keeping it unplayable. Set **Target
+container** to MKV if you would rather have the lossless track than the direct
+play; that setting is the last word and nothing is re-encoded to satisfy a
+container you did not ask for. Video is the one thing that can still force MKV,
+and only when it is being copied rather than re-encoded — a copied VC-1 track
+has nowhere to go.
 
 Originals are kept by default (moved to a `.videofilefixer-backups` folder beside the
 file). Output is written to a temporary file and only promoted into place after

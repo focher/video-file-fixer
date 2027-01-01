@@ -300,11 +300,18 @@ describe('a refusal that names the AAC track being added', () => {
     audio({ index: 1, codec: 'truehd', channels: 8, channelLayout: '7.1', language: 'eng' })
   ])
 
+  /*
+   * MKV, matching the output path below. Into an MP4 the TrueHD track is
+   * re-encoded in place of itself and no track is added at all, so there
+   * would be no added track for these tests to find.
+   */
+  const settings = { ...DEFAULT_SETTINGS, targetContainer: 'mkv' as const }
+
   const built = (): ReturnType<typeof buildRepairCommand> => {
-    const result = analyzeFile(film, DEFAULT_SETTINGS)
+    const result = analyzeFile(film, settings)
     // Without a plan that actually adds the track there is nothing here to pin.
     expect(result.plan.addCompatibilityAudio?.sourceStreamIndex).toBe(1)
-    return buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: '/out/x.mkv' })
+    return buildRepairCommand({ result, settings, outputPath: '/out/x.mkv' })
   }
 
   const added = (command: ReturnType<typeof buildRepairCommand>): OutputStream => {

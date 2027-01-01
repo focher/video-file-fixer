@@ -7,6 +7,16 @@ import type { AppSettings } from '@shared/types.js'
 import { audio, flags, mainAudio, mkv, mp4, subtitle, video } from './fixtures.js'
 
 const base: AppSettings = DEFAULT_SETTINGS
+
+/*
+ * For the tests about *client playability* rather than about the container.
+ *
+ * Targeting MP4 now re-encodes audio MP4 cannot store, which would answer the
+ * compatibility question as a side effect and leave these tests passing for
+ * the wrong reason. Targeting MKV takes the container out of the argument so
+ * each one exercises only the Compatible audio setting it is about.
+ */
+const keepMkv: AppSettings = { ...DEFAULT_SETTINGS, targetContainer: 'mkv' }
 const codes = (result: ReturnType<typeof analyzeFile>): string[] => result.findings.map((f) => f.code)
 
 describe('analyzeFile — clean files', () => {
@@ -48,15 +58,64 @@ describe('analyzeFile — container', () => {
     expect(result.plan.faststart).toBe(true)
   })
 
-  it('keeps MKV rather than dropping audio MP4 cannot store', () => {
+  it('reaches MP4 by re-encoding audio MP4 cannot store', () => {
     const result = analyzeFile(
       mkv([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'flac', channels: 2, language: 'eng' })]),
       base
     )
+    // MP4 wins. FLAC cannot travel, so it is re-encoded in place of itself
+    // rather than sending the whole file back to MKV.
+    expect(result.plan.targetContainer).toBe('mp4')
+    expect(codes(result)).toContain('audio-unsupported-in-mp4')
+    expect(codes(result)).not.toContain('container-blocked-by-stream')
+    expect(result.plan.replaceAudio?.map((spec) => spec.sourceStreamIndex)).toEqual([1])
+    // Not both: the replacement is the playable track, so a companion beside
+    // it would be a second AAC rendering of the same soundtrack.
+    expect(result.plan.addCompatibilityAudio).toBeUndefined()
+  })
+
+  it('leaves audio MP4 cannot store alone when MKV is the target', () => {
+    const result = analyzeFile(
+      mkv([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'flac', channels: 2, language: 'eng' })]),
+      { ...base, targetContainer: 'mkv' }
+    )
+    // The setting is the last word: nothing is re-encoded to satisfy a
+    // container the user did not ask for.
     expect(result.plan.targetContainer).toBe('mkv')
-    expect(codes(result)).toContain('container-blocked-by-stream')
-    // The companion AAC track is still added, so clients have something to play.
-    expect(result.plan.addCompatibilityAudio).toBeDefined()
+    expect(result.plan.replaceAudio ?? []).toEqual([])
+    expect(codes(result)).not.toContain('audio-unsupported-in-mp4')
+  })
+
+  it('leaves audio MP4 cannot store alone when MKV files are not to be converted', () => {
+    const result = analyzeFile(
+      mkv([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'flac', channels: 2, language: 'eng' })]),
+      { ...base, remuxMkvToMp4: false }
+    )
+    expect(result.plan.targetContainer).toBe('mkv')
+    expect(result.plan.replaceAudio ?? []).toEqual([])
+  })
+
+  it('treats DTS-HD MA as unstorable in MP4, exactly as it treats TrueHD', () => {
+    const lossless = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, codec: 'dts', profile: 'DTS-HD MA', channels: 8, language: 'eng' })
+      ]),
+      base
+    )
+    expect(lossless.plan.replaceAudio?.map((spec) => spec.sourceStreamIndex)).toEqual([1])
+
+    // The core is a different format under the same codec name, and it both
+    // stores and plays. It must not be swept up with the lossless profiles.
+    const core = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, codec: 'dts', profile: 'DTS', channels: 6, language: 'eng' })
+      ]),
+      base
+    )
+    expect(core.plan.targetContainer).toBe('mp4')
+    expect(codes(core)).not.toContain('audio-unsupported-in-mp4')
   })
 
   it('still rewraps to MP4 when every stream can live there', () => {
@@ -172,13 +231,39 @@ describe('analyzeFile — audio', () => {
         video({ language: 'eng' }),
         audio({ index: 1, codec: 'truehd', channels: 8, channelLayout: '7.1', language: 'eng' })
       ]),
-      base
+      keepMkv
     )
     expect(codes(result)).toContain('audio-codec-unsupported')
     expect(codes(result)).toContain('audio-no-compatible-track')
     expect(result.plan.strategy).toBe('transcode-audio')
     expect(result.plan.addCompatibilityAudio).toMatchObject({ sourceStreamIndex: 1, channels: 6, language: 'eng' })
+    // The TrueHD track itself is untouched — that is what "add" means.
+    expect(result.plan.replaceAudio ?? []).toEqual([])
     // The video is untouched, so this still counts as a safe repair.
+    expect(result.plan.requiresTranscode).toBe(false)
+  })
+
+  /*
+   * The same disc rip headed for MP4, which is the default.
+   *
+   * "Add" cannot be honoured there: MP4 has nowhere to put TrueHD, so keeping
+   * it is not one of the options. The track is re-encoded in place of itself
+   * and no companion is added beside it, because the re-encoded track already
+   * is the one every client can play.
+   */
+  it('re-encodes TrueHD in place of itself when MP4 is the target', () => {
+    const result = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        audio({ index: 1, codec: 'truehd', channels: 8, channelLayout: '7.1', language: 'eng' })
+      ]),
+      base
+    )
+    expect(result.plan.targetContainer).toBe('mp4')
+    expect(codes(result)).toContain('audio-unsupported-in-mp4')
+    expect(result.plan.addCompatibilityAudio).toBeUndefined()
+    expect(result.plan.replaceAudio).toMatchObject([{ sourceStreamIndex: 1, channels: 6 }])
+    // One audio encode, not a video one.
     expect(result.plan.requiresTranscode).toBe(false)
   })
 
@@ -269,7 +354,7 @@ describe('analyzeFile — audio', () => {
         audio({ index: 1, codec: 'aac', channels: 8, channelLayout: '7.1', language: 'eng' }),
         audio({ index: 2, codec: 'truehd', channels: 8, language: 'eng' })
       ]),
-      base
+      keepMkv
     )
     expect(codes(result)).toContain('audio-no-compatible-track')
     expect(result.plan.addCompatibilityAudio).toBeDefined()
@@ -295,11 +380,28 @@ describe('analyzeFile — audio', () => {
   it('leaves the audio blockers unresolved when the setting is off, rather than claiming an encode', () => {
     const result = analyzeFile(
       mkv([video({ language: 'eng' }), audio({ index: 1, codec: 'truehd', channels: 8 })]),
-      { ...base, compatibilityAudio: 'off' }
+      { ...keepMkv, compatibilityAudio: 'off' }
     )
     expect(result.plan.strategy).not.toBe('transcode-audio')
     expect(result.plan.costNote).not.toContain('audio encode')
     expect(result.plan.unresolved.map((f) => f.code)).toContain('audio-no-compatible-track')
+  })
+
+  /*
+   * The same setting, the other container. "Off" is a preference about adding
+   * a track for playability; it is not a veto over what MP4 can physically
+   * store. Targeting MP4 therefore still re-encodes the TrueHD — and, unlike
+   * the regression above, the claim is backed by an actual plan.
+   */
+  it('still re-encodes unstorable audio into MP4 when the compatibility setting is off', () => {
+    const result = analyzeFile(
+      mkv([video({ language: 'eng' }), audio({ index: 1, codec: 'truehd', channels: 8 })]),
+      { ...base, compatibilityAudio: 'off' }
+    )
+    expect(result.plan.targetContainer).toBe('mp4')
+    expect(result.plan.strategy).toBe('transcode-audio')
+    expect(result.plan.replaceAudio?.map((spec) => spec.sourceStreamIndex)).toEqual([1])
+    expect(result.plan.unresolved.map((f) => f.code)).not.toContain('audio-no-compatible-track')
   })
 
   it('replaces the unplayable tracks when the setting says replace', () => {
@@ -331,10 +433,28 @@ describe('analyzeFile — audio', () => {
         audio({ index: 1, codec: 'truehd', channels: 8, language: 'eng' }),
         mainAudio({ index: 2, language: 'eng' })
       ]),
-      { ...base, compatibilityAudio: 'replace' }
+      { ...keepMkv, compatibilityAudio: 'replace' }
     )
     expect(result.plan.replaceAudio).toBeUndefined()
     expect(result.plan.strategy).not.toBe('transcode-audio')
+  })
+
+  /*
+   * The same file headed for MP4. Nothing here is a playability fault — the
+   * AAC track settles that — but the TrueHD still cannot enter the container,
+   * so it is re-encoded and the AAC track beside it is left strictly alone.
+   */
+  it('re-encodes only the unstorable track when the rest already plays', () => {
+    const result = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        audio({ index: 1, codec: 'truehd', channels: 8, language: 'eng' }),
+        mainAudio({ index: 2, language: 'eng' })
+      ]),
+      { ...base, compatibilityAudio: 'replace' }
+    )
+    expect(result.plan.targetContainer).toBe('mp4')
+    expect(result.plan.replaceAudio?.map((spec) => spec.sourceStreamIndex)).toEqual([1])
   })
 })
 
@@ -408,11 +528,12 @@ describe('analyzeFile — the anime case', () => {
     const found = codes(result)
     expect(found).toContain('video-high10-profile')
     expect(found).toContain('subtitle-image-default')
-    // FLAC cannot be stored in MP4, so the file stays MKV rather than losing
-    // the lossless track; the report says so instead of claiming a rewrap.
-    expect(found).toContain('container-blocked-by-stream')
-    expect(found).not.toContain('container-not-mp4')
-    expect(result.plan.targetContainer).toBe('mkv')
+    // FLAC cannot be stored in MP4, and MP4 is what was asked for, so the
+    // track is re-encoded rather than the container giving way.
+    expect(found).toContain('audio-unsupported-in-mp4')
+    expect(found).not.toContain('container-blocked-by-stream')
+    expect(found).toContain('container-not-mp4')
+    expect(result.plan.targetContainer).toBe('mp4')
     expect(result.verdict).toBe('fail')
     expect(result.plan.strategy).toBe('transcode-video')
     expect(result.plan.requiresTranscode).toBe(true)

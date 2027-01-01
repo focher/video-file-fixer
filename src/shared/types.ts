@@ -261,6 +261,8 @@ export type FindingCode =
   | 'audio-channels-high'
   | 'audio-no-compatible-track'
   | 'audio-missing'
+  /** MP4 has nowhere to put this track, so it is re-encoded rather than kept. */
+  | 'audio-unsupported-in-mp4'
   // subtitles
   | 'subtitle-image-based'
   | 'subtitle-image-default'

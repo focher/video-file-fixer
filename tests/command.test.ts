@@ -299,18 +299,27 @@ describe('buildRepairCommand — the hearing-impaired flag', () => {
 })
 
 describe('buildRepairCommand — companion audio', () => {
+  /*
+   * MKV, because the companion is the thing under test.
+   *
+   * Into an MP4 a TrueHD track is re-encoded in place of itself and no
+   * companion is added at all — the container settles it before this feature
+   * is reached. Targeting MKV keeps these two about the companion.
+   */
+  const settings = { ...DEFAULT_SETTINGS, targetContainer: 'mkv' as const }
+
   it('maps the source track twice and encodes the copy to AAC', () => {
     const result = analyzeFile(
       mkv([video({ language: 'eng' }), mainAudio({ index: 1, codec: 'truehd', channels: 8, language: 'eng' })]),
-      DEFAULT_SETTINGS
+      settings
     )
-    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+    const { args } = buildRepairCommand({ result, settings, outputPath: OUT })
 
     expect(maps(args)).toEqual(['0:0', '0:1', '0:1'])
     // The companion track is first among the audio streams.
     expect(valueAfter(args, '-c:a:0')).toBe('aac')
     expect(valueAfter(args, '-ac:a:0')).toBe('6')
-    expect(valueAfter(args, '-b:a:0')).toBe(`${6 * DEFAULT_SETTINGS.aacBitratePerChannel}k`)
+    expect(valueAfter(args, '-b:a:0')).toBe(`${6 * settings.aacBitratePerChannel}k`)
     expect(valueAfter(args, '-disposition:a:0')).toBe('default')
     // The TrueHD original is copied, not re-encoded.
     expect(valueAfter(args, '-c:a')).toBe('copy')
@@ -323,9 +332,9 @@ describe('buildRepairCommand — companion audio', () => {
         mainAudio({ index: 1, codec: 'truehd', channels: 8, language: 'eng' }),
         audio({ index: 2, codec: 'dts', profile: 'DTS-HD MA', channels: 8, language: 'eng' })
       ]),
-      DEFAULT_SETTINGS
+      settings
     )
-    const { args } = buildRepairCommand({ result, settings: DEFAULT_SETTINGS, outputPath: OUT })
+    const { args } = buildRepairCommand({ result, settings, outputPath: OUT })
 
     const dispositions = args.flatMap((arg, index) =>
       arg.startsWith('-disposition:a:') ? [[arg, args[index + 1]] as const] : []
@@ -768,6 +777,30 @@ describe('buildRepairCommand — replacing incompatible audio', () => {
   })
 
   it('leaves a playable track alone rather than re-encoding the whole file', () => {
+    // MKV: into an MP4 the TrueHD track would be re-encoded whatever this
+    // setting says, because the container cannot hold it. The claim being
+    // made here is the narrower one — that "replace" does not touch a track
+    // which is merely exotic when a playable one sits beside it.
+    const keepMkv = { ...settings, targetContainer: 'mkv' as const }
+    const result = analyzeFile(
+      mkv([
+        video({ language: 'eng' }),
+        mainAudio({ index: 1, language: 'eng' }),
+        audio({ index: 2, codec: 'truehd', channels: 8, language: 'eng' })
+      ]),
+      keepMkv
+    )
+    const { args } = buildRepairCommand({ result, settings: keepMkv, outputPath: OUT })
+
+    expect(valueAfter(args, '-c:a')).toBe('copy')
+    expect(args.some((arg) => /^-c:a:\d+$/.test(arg))).toBe(false)
+  })
+
+  /*
+   * The same file into MP4: the container decides, and only the track it
+   * cannot hold is encoded. The playable track is still copied.
+   */
+  it('encodes only the track the container cannot hold, into MP4', () => {
     const result = analyzeFile(
       mkv([
         video({ language: 'eng' }),
@@ -778,8 +811,12 @@ describe('buildRepairCommand — replacing incompatible audio', () => {
     )
     const { args } = buildRepairCommand({ result, settings, outputPath: OUT })
 
+    // Both tracks survive into the output — the TrueHD is re-encoded, not
+    // silently dropped by the container backstop.
+    expect(maps(args)).toEqual(['0:0', '0:1', '0:2'])
     expect(valueAfter(args, '-c:a')).toBe('copy')
-    expect(args.some((arg) => /^-c:a:\d+$/.test(arg))).toBe(false)
+    expect(valueAfter(args, '-c:a:1')).toBe('aac')
+    expect(args.some((arg) => arg === '-c:a:0')).toBe(false)
   })
 })
 

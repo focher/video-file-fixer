@@ -48,6 +48,19 @@ export const addCompatibilityAudio: RepairModule = {
     if (!state.needsCompatibilityAudio) return {}
     if (audio.length === 0) return {}
 
+    /*
+     * Nothing to add when the container is already forcing an AAC track.
+     *
+     * "Add" means keeping the originals and putting a companion beside them,
+     * and that bargain is off as soon as MP4 is the target and a track cannot
+     * go in: `repair.replace-incompatible-audio` is about to re-encode that
+     * track as AAC in place of itself, which leaves the file with exactly the
+     * universally playable track this module exists to provide. Running anyway
+     * would add a second AAC track derived from the same audio — two tracks,
+     * one soundtrack, and the original still gone.
+     */
+    if (state.unstorableAudio.length > 0) return {}
+
     // Derive the companion track from the audio the viewer would actually pick:
     // the one chosen as default, so the new track carries the right language.
     const chosen =

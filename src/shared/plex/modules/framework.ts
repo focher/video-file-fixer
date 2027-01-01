@@ -166,6 +166,16 @@ export interface ScanState {
   needsCompatibilityAudio: boolean
   /** Not one audio track is playable everywhere, and the setting says to replace them. */
   needsAudioReplacement: boolean
+  /**
+   * Audio the target container has nowhere to put, which is re-encoded rather
+   * than allowed to decide where the file is going.
+   *
+   * Distinct from `incompatibleAudio`, which is about what clients can decode.
+   * A TrueHD track in an MKV beside an AC3 one is perfectly playable and still
+   * cannot enter an MP4; this is that second question, asked separately
+   * because the answers differ and the remedies are the same.
+   */
+  unstorableAudio: AudioStream[]
 
   /** Streams that cannot travel into the target container and have to be left out. */
   dropStreams: number[]
@@ -258,6 +268,7 @@ export interface ScanSignals {
   incompatibleAudio?: AudioStream[]
   needsCompatibilityAudio?: boolean
   needsAudioReplacement?: boolean
+  unstorableAudio?: AudioStream[]
   dropStreams?: number[]
   resyncSubtitles?: SubtitleStream[]
   readSubtitleText?: number[]
@@ -463,6 +474,7 @@ export function initialState(settings: AppSettings): ScanState {
     incompatibleAudio: [],
     needsCompatibilityAudio: false,
     needsAudioReplacement: false,
+    unstorableAudio: [],
     dropStreams: [],
     resyncSubtitles: [],
     readSubtitleText: [],
@@ -513,6 +525,7 @@ export function mergeSignals(state: ScanState, signals: ScanSignals | undefined)
   if (signals.firstSubtitleIndex !== undefined) next.firstSubtitleIndex = signals.firstSubtitleIndex
 
   if (signals.incompatibleAudio?.length) next.incompatibleAudio = [...state.incompatibleAudio, ...signals.incompatibleAudio]
+  if (signals.unstorableAudio?.length) next.unstorableAudio = [...state.unstorableAudio, ...signals.unstorableAudio]
   if (signals.dropStreams?.length) next.dropStreams = [...state.dropStreams, ...signals.dropStreams]
   if (signals.resyncSubtitles?.length) next.resyncSubtitles = [...state.resyncSubtitles, ...signals.resyncSubtitles]
   if (signals.readSubtitleText?.length) next.readSubtitleText = [...state.readSubtitleText, ...signals.readSubtitleText]

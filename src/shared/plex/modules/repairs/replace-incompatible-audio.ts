@@ -25,13 +25,34 @@ export const replaceIncompatibleAudio: RepairModule = {
   ifDisabled:
     'Nothing is re-encoded in place. A file whose every audio track needs converting keeps them, and the ' +
     'findings stay on the report as unresolved.',
-  answers: ['audio-no-compatible-track', 'audio-codec-unsupported', 'audio-codec-limited', 'audio-channels-high'],
+  answers: [
+    'audio-no-compatible-track',
+    'audio-codec-unsupported',
+    'audio-codec-limited',
+    'audio-channels-high',
+    'audio-unsupported-in-mp4'
+  ],
 
   run({ settings, state }) {
-    if (!state.needsAudioReplacement) return {}
-    if (state.incompatibleAudio.length === 0) return {}
+    /*
+     * Two reasons a track is re-encoded here, and they are asked separately.
+     *
+     * `incompatibleAudio` is about what clients can decode, and it is only
+     * acted on when the Compatible audio setting says `replace`. `unstorableAudio`
+     * is about what the target container can hold, which is not a preference
+     * — an MP4 cannot carry TrueHD whatever anyone would like — so it is
+     * acted on whenever the container check put something there. The two sets
+     * overlap often and the container check already drops what this one is
+     * covering, but a track reaching here twice would get two specs on one
+     * stream, so the merge is by index rather than by concatenation.
+     */
+    const byIndex = new Map<number, (typeof state.incompatibleAudio)[number]>()
+    if (state.needsAudioReplacement) for (const stream of state.incompatibleAudio) byIndex.set(stream.index, stream)
+    for (const stream of state.unstorableAudio) byIndex.set(stream.index, stream)
+    if (byIndex.size === 0) return {}
 
-    const replaceAudio: AudioReplacementSpec[] = state.incompatibleAudio.map((stream) => {
+    const streams = [...byIndex.values()].sort((a, b) => a.index - b.index)
+    const replaceAudio: AudioReplacementSpec[] = streams.map((stream) => {
       const channels = Math.max(2, Math.min(stream.channels || 2, MAX_SAFE_CHANNELS))
       return {
         sourceStreamIndex: stream.index,
@@ -41,6 +62,7 @@ export const replaceIncompatibleAudio: RepairModule = {
     })
 
     const count = replaceAudio.length
+    const forContainer = state.unstorableAudio.length > 0
     return {
       strategy: 'transcode-audio',
       plan: { replaceAudio },
@@ -50,7 +72,11 @@ export const replaceIncompatibleAudio: RepairModule = {
           detail:
             `${count === 1 ? 'The track' : 'Each track'} is replaced by an AAC version of itself, keeping its ` +
             'language, its name and its place in the file. The original audio is not kept — that is what ' +
-            'replacing means, and why the other setting exists. The video is copied, not re-encoded.'
+            'replacing means, and why the other setting exists. The video is copied, not re-encoded.' +
+            (forContainer
+              ? ' Some of this is the container rather than the codec: MP4 has nowhere to put the original, ' +
+                'so carrying it across was never an option. Target MKV instead and it stays as it is.'
+              : '')
         }
       ]
     }

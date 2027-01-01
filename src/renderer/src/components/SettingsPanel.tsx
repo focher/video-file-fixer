@@ -371,7 +371,12 @@ function RuleDial({
       )
     case 'targetContainer':
       return (
-        <Field setting={setting} note={note} label="Target container">
+        <Field
+          setting={setting}
+          note={note}
+          label="Target container"
+          hint="This is the last word. Asked for MP4, a track MP4 cannot store is re-encoded so the file can get there; asked for MKV, nothing is re-encoded to satisfy a container."
+        >
           <select
             value={settings.targetContainer}
             onChange={(event) => set({ targetContainer: event.target.value as 'mp4' | 'mkv' })}
@@ -379,6 +384,12 @@ function RuleDial({
             <option value="mp4">MP4 — direct plays on every client</option>
             <option value="mkv">MKV — keep the original container</option>
           </select>
+          {settings.targetContainer === 'mp4' ? (
+            <span className="muted">
+              MP4 cannot hold TrueHD, DTS-HD MA or FLAC. Those tracks are re-encoded as AAC in place of
+              themselves, which means the lossless original does not survive. Choose MKV to keep them.
+            </span>
+          ) : null}
         </Field>
       )
     case 'remuxMkvToMp4':
@@ -536,6 +547,13 @@ function RuleDial({
           {settings.compatibilityAudio === 'off' ? (
             <span className="muted">
               Files like this will keep reporting as blocked, because nothing will be fixing them.
+            </span>
+          ) : null}
+          {settings.targetContainer === 'mp4' ? (
+            <span className="muted">
+              This choice is about what clients can play, not about what the container can hold. With MP4 as the
+              target, a track MP4 has nowhere to put is re-encoded whichever option is chosen here — including
+              &ldquo;Neither&rdquo;.
             </span>
           ) : null}
         </Field>

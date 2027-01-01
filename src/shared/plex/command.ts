@@ -347,11 +347,23 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
     }
   }
 
+  /*
+   * Tracks with an AAC version planned in place of themselves. They are not
+   * copied into the output, so what MP4 can store as a copy says nothing
+   * about them — an encode produces AAC whatever went in.
+   */
+  const reencodedAudio = new Set((plan.replaceAudio ?? []).map((spec) => spec.sourceStreamIndex))
+
   for (const stream of audioTracks) {
-    // Backstop: the planner keeps the container as MKV when an audio codec
-    // cannot live in MP4, so this should never drop anything. It exists so a
-    // bad plan produces a file missing a track rather than an unplayable mux.
-    if (toMp4 && !canStreamCopyIntoMp4('audio', stream.codec)) continue
+    // Backstop: the planner either targets MKV or plans an encode for audio
+    // MP4 cannot hold, so this should never drop anything. It exists so a bad
+    // plan produces a file missing a track rather than an unplayable mux.
+    // `promote` hands these back as the general stream type, so the profile —
+    // which is what tells DTS core from DTS-HD MA — is read defensively.
+    const profile = 'profile' in stream ? stream.profile : undefined
+    if (toMp4 && !reencodedAudio.has(stream.index) && !canStreamCopyIntoMp4('audio', stream.codec, profile)) {
+      continue
+    }
     keep(stream)
   }
 

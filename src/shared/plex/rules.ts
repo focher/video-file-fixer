@@ -252,10 +252,30 @@ export const MP4_CONVERTIBLE_SUBTITLE_CODECS = new Set(
   [...TEXT_SUBTITLE_CODECS].filter((codec) => codec !== 'mov_text')
 )
 
-export function canStreamCopyIntoMp4(kind: 'video' | 'audio' | 'subtitle', codec: string): boolean {
+/**
+ * Whether a track can travel into an MP4 as a copy and still be playable.
+ *
+ * The profile matters for exactly one codec. DTS is two formats wearing one
+ * name — the core, which clients decode, and the lossless extensions, which
+ * they do not — and ffprobe tells them apart only in `profile`. Without it
+ * this function said yes to DTS-HD MA while saying no to TrueHD, so of two
+ * lossless tracks that clients treat identically, one forced a file to stay
+ * MKV and the other rode into an MP4 that could store it but not play it.
+ * `audioCodecTier` has always drawn that line; this now draws it in the same
+ * place. A caller with no profile to hand gets the old answer, which is the
+ * right one for the core.
+ */
+export function canStreamCopyIntoMp4(
+  kind: 'video' | 'audio' | 'subtitle',
+  codec: string,
+  profile?: string
+): boolean {
   const normalized = codec.toLowerCase()
   if (kind === 'video') return MP4_VIDEO_CODECS.has(normalized)
-  if (kind === 'audio') return MP4_AUDIO_CODECS.has(normalized)
+  if (kind === 'audio') {
+    if (normalized === 'dts' && profile && DTS_LOSSLESS_PROFILES.has(profile.toLowerCase())) return false
+    return MP4_AUDIO_CODECS.has(normalized)
+  }
   return MP4_SUBTITLE_CODECS.has(normalized) || MP4_CONVERTIBLE_SUBTITLE_CODECS.has(normalized)
 }
 

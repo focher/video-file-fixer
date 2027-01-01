@@ -106,8 +106,8 @@ const BY_CODE: Partial<Record<FindingCode, Explain>> = {
     youCan: 'Keep the file as MKV if the subtitle default matters, or set the preference in the Plex client.'
   },
   'container-blocked-by-stream': {
-    why: 'A stream in this file cannot live in MP4, so the container stays as it is. That is a deliberate choice, not a failure: losing a lossless audio track is worse than a Direct Stream remux.',
-    youCan: 'Nothing, unless you would rather drop that stream — the file plays, it just gets remuxed by the server for some clients.'
+    why: 'The picture is in a format MP4 cannot store and is being copied rather than re-encoded, so there is nothing on the way that would change it. The container stays as it is.',
+    youCan: 'Nothing, unless you want the video re-encoded — which would let it into an MP4, at the cost of a full transcode. The file plays either way; some clients will have the server remux it.'
   }
 }
 
