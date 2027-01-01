@@ -1065,6 +1065,10 @@ function buildApi() {
         try {
           const ready = await toolchain()
           if ('problem' in ready) throw new Error(ready.problem)
+          // The per-path modes, which the settings do not carry. Without
+          // them the run cannot tell a Report-only file from any other and
+          // counts it as given a picture it never gets.
+          const overrides = await invoke<ModeOverrides>('overrides_get')
           const session = metadataSession({ fetch: fetchThroughRust }, ready.settings)
           return await timed('batch', `artwork for ${files.length} files`, () =>
             artworkForSelection(
@@ -1072,7 +1076,8 @@ function buildApi() {
                 host: ready.host,
                 settings: ready.settings,
                 fetch: (request: HttpRequest) => fetchThroughRust(request),
-                store: stagedPosters
+                store: stagedPosters,
+                overrides
               },
               files,
               {
@@ -1826,7 +1831,8 @@ function buildApi() {
             host: ready.host,
             settings,
             fetch: (request: HttpRequest) => fetchThroughRust(request),
-            store: stagedPosters
+            store: stagedPosters,
+            overrides
           })
 
           const jobs: Job[] = []

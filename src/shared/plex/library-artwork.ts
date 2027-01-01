@@ -29,7 +29,8 @@ import type { HostPaths, RepairHost } from '../host.js'
 import type { MetadataMatch } from '../metadata/providers/types.js'
 import type { HttpReply, HttpRequest } from '../providers/http.js'
 import { guessEpisode } from '../tmdb.js'
-import type { AppSettings, Job, MediaFile, MetadataEdit, RepairMode } from '../types.js'
+import { effectiveMode } from '../mode.js'
+import type { AppSettings, Job, MediaFile, MetadataEdit, ModeOverrides, RepairMode } from '../types.js'
 import { artworkProviders } from './artwork-providers.js'
 import { artworkFinder } from './artwork-source.js'
 import { bareNumber, tagsOf } from './metadata.js'
@@ -152,6 +153,20 @@ export interface LibraryArtworkDeps {
   fetch: (request: HttpRequest) => Promise<HttpReply>
   /** Where staged pictures are remembered, which outlives this batch. */
   store: PosterStore
+  /**
+   * The per-path repair modes, which the settings do not carry.
+   *
+   * Required rather than optional, and that is the point of it. The run
+   * used to have no way to ask what mode a file was in — it had the
+   * settings, and the overrides live apart from them — so it staged a
+   * picture for a file in Report only and counted it as given, while the
+   * repair it queued took the file's own mode and wrote nothing. A banner
+   * that said a film had been given a picture it did not get.
+   *
+   * An optional field would have closed it only for the callers that
+   * remembered. `{}` is a perfectly good value here; leaving it out is not.
+   */
+  overrides: ModeOverrides
 }
 
 export interface LibraryArtworkRequest {
@@ -381,6 +396,17 @@ export type ArtworkRunOutcome =
   /** Not an MP4: no `covr`, nowhere to put a picture. The file is untouched. */
   | 'cannot-carry'
   /**
+   * This file, or a folder above it, is set to Report only. Nothing was
+   * asked, nothing was staged and nothing will be queued.
+   *
+   * Report only means nothing is written into the file, and a hidden poster
+   * staged beside it is a write. Pressing the button is the instruction, but
+   * the instruction the file already carries is the narrower one and it is
+   * the one that holds — exactly as `repairModeFor` has it for every other
+   * path in the app.
+   */
+  | 'report-only'
+  /**
    * The film is on another machine, where a repair only ever writes it out
    * again whole. Refused rather than queued. The file is untouched.
    */
@@ -411,6 +437,7 @@ export const ARTWORK_RUN_WORDS: Record<ArtworkRunOutcome, string> = {
   'spoken-for': 'already waiting on one',
   'nothing-found': 'nothing found',
   'cannot-carry': 'cannot carry one',
+  'report-only': 'set to Report only',
   'another-machine': 'on another machine',
   'not-in-place': 'would have had to be copied',
   'could-not-look': 'could not be looked at'
@@ -655,15 +682,28 @@ async function oneFileInTheRun(
     const refusal = cannotWriteInPlace(deps)
     if (refusal) return { ...where, ...refusal }
     /*
-     * Staged as a repair that writes, whatever this file's own mode says —
-     * but the repair that is queued takes the file's own mode, so a file in
-     * Report only is counted as given a picture and then has nothing written
-     * into it. See §8.2 of the artwork design.
+     * And then this file's own mode, which is the last thing asked before
+     * anything is fetched.
      *
-     * Pressing the button is the instruction, exactly as pressing Save on
-     * the metadata screen is, and a file sitting in Report only is not a
-     * reason to drop it on the floor. See `applyMetadata`.
+     * Pressing the button is an instruction, and so is setting a file or a
+     * folder to Report only. The narrower one holds, which is what
+     * `repairModeFor` says on every other path in the app: report-only wins
+     * over an explicit mode, because otherwise the setting is a suggestion.
+     *
+     * This used to be the other way round and only by accident. `stage` was
+     * handed a literal `'safe-remux'`, so the ladder's own Report-only
+     * guard could not fire here; the row came out `given` and the repair
+     * the caller queued then took the file's real mode and wrote nothing.
+     * Forty files in a Report-only folder were counted as given a picture
+     * and none of them got one.
+     *
+     * Per file rather than once for the run, because an override is per
+     * path: one episode set to Report only in a season that is not should
+     * be the only one passed over.
      */
+    if (effectiveMode(file.path, deps.overrides, deps.settings.defaultMode) === 'report') {
+      return { ...where, outcome: 'report-only' }
+    }
     /*
      * One walk of the ladder, with the lookup *inside* it.
      *

@@ -73,12 +73,15 @@ export default function ArtworkRunBanner({
           not own. Finding a picture and queueing a repair is the whole of
           what has happened by the time this is on screen; whether the
           picture lands is the repair's own answer, given on the Jobs tab
-          when it runs. A file whose mode is Report only is the case that
-          makes the difference visible rather than theoretical: the run
-          stages its picture and counts it `given`, and the repair it
-          queues is then skipped without writing anything (`repairModeFor`
-          in `shared/mode.ts`, which report-only wins outright). See §8.2
-          of the artwork design.
+          when it runs — a header with no room beside it is the ordinary
+          case of a queued repair that writes nothing.
+
+          A Report-only file used to be the sharper version of the same
+          gap: the run staged its picture, counted it `given`, and the
+          repair it queued was then skipped without writing. That one is
+          closed — the run reads the per-path modes now and answers
+          `report-only` before it stages anything — but the sentence stays
+          as it is, because the rest of the gap is real and permanent.
 
           So the repair is named by what it is for, which is true of every
           one of them, and the Jobs tab is named as where the answer is.

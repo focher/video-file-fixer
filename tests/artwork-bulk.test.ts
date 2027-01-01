@@ -373,7 +373,11 @@ function kit(appSettings: AppSettings, host: RepairHost = localHost(), apple = f
     if (request.url.startsWith(APPLE)) return { status: 200, text: DETAILS }
     return { status: 404, text: '{}' }
   }
-  return { deps: { host, settings: appSettings, fetch, store }, store, asked: (): readonly string[] => asked }
+  return {
+    deps: { host, settings: appSettings, fetch, store, overrides: {} },
+    store,
+    asked: (): readonly string[] => asked
+  }
 }
 
 /** A stub identifier that records who it was asked about. */
@@ -823,7 +827,13 @@ describe('giving a whole selection its artwork', () => {
 
     const ticked: string[] = []
     const withRadarr = await artworkForSelection(
-      { host: localHost(), settings: arr({ artworkOrder: ['neighbours', 'radarr'] }), fetch: net(ticked), store: posterStore() },
+      {
+        host: localHost(),
+        settings: arr({ artworkOrder: ['neighbours', 'radarr'] }),
+        fetch: net(ticked),
+        store: posterStore(),
+        overrides: {}
+      },
       [await lone('A (2001)')],
       { identify: identifier(() => NINETEEN_SEVENTEEN).identify }
     )
@@ -833,7 +843,7 @@ describe('giving a whole selection its artwork', () => {
 
     const untouched: string[] = []
     const shipped = await artworkForSelection(
-      { host: localHost(), settings: arr({}), fetch: net(untouched), store: posterStore() },
+      { host: localHost(), settings: arr({}), fetch: net(untouched), store: posterStore(), overrides: {} },
       [await lone('B (2002)')],
       { identify: identifier(() => NINETEEN_SEVENTEEN).identify }
     )
@@ -1542,58 +1552,73 @@ describe('giving a whole selection its artwork', () => {
   })
 
   /*
-   * Report only, pressed anyway: the two halves of the run disagreeing.
+   * Report only: the run says so, and stages nothing.
    *
-   * This pins what the app does today, and it is not what the app should
-   * do. See §8.2 of the artwork design for the decision that closes it.
+   * The two halves of this feature used to disagree. The staging half
+   * handed `stage` a literal `'safe-remux'`, so the ladder's Report-only
+   * guard could never fire on this path and the row came out `given`. The
+   * queue half did not ignore the mode: the bridge puts the Library's
+   * explicit `'safe-remux'` through `repairModeFor`, where report-only wins
+   * over anything explicit, so the repair was skipped and nothing written.
+   * The banner said a file had been given a picture that had nothing in it.
    *
-   * The staging half ignores the file's mode: `oneFileInTheRun` hands
-   * `stage` a literal `'safe-remux'`, so the Report-only guard in the
-   * ladder can never fire on this path and the row comes out `given`. The
-   * queue half does not ignore it: the Library enqueues with an explicit
-   * `'safe-remux'` and the bridge puts that through `repairModeFor`, where
-   * report-only wins over anything explicit — so the repair is skipped and
-   * nothing is written.
-   *
-   * The result is a banner that says a file was given a picture when
-   * nothing went into it. Nothing is damaged and nothing is left behind;
-   * the report is simply false, and the strings that asserted the write
-   * were corrected rather than the behaviour. When somebody fixes the
-   * behaviour this test is what goes red, which is the point of it: the
-   * first `expect` below is the claim to overturn.
+   * Closing it needed the run to be able to see the mode at all, which it
+   * could not: `LibraryArtworkDeps` carried the settings and the settings
+   * do not hold the per-path overrides. They are a dependency now, and the
+   * answer is a per-file outcome of its own — asked after the run-wide
+   * refusals and before the ladder, so nothing is fetched for a file that
+   * is not going to be queued.
    */
-  it.skipIf(!enabled)('counts a Report-only file as given a picture, and then writes nothing into it', async () => {
+  it.skipIf(!enabled)('says a Report-only file is set to Report only, and stages nothing', async () => {
     const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
     await film(join(season, 'The Show - S01E01.m4v'), art)
     const path = await film(join(season, 'The Show - S01E02.m4v'))
 
-    // Report only for everything, which the run cannot see in any case:
-    // `LibraryArtworkDeps` carries the settings but no mode overrides.
     const where = settings({ defaultMode: 'report' })
     const { deps } = kit(where)
     const report = await artworkForSelection(deps, [await probe(path)])
 
-    // The staging half, as it behaves today.
-    expect(report.rows.map((row) => row.outcome), 'the claim this test exists to overturn').toEqual(['given'])
-    expect(describeArtworkRun(report)).toBe('1 given a picture')
+    expect(report.rows.map((row) => row.outcome)).toEqual(['report-only'])
+    expect(describeArtworkRun(report)).toBe('1 set to Report only')
+    expect(report.rows[0].artworkPath).toBeUndefined()
     const waiting = join(season, '.The Show - S01E02.m4v.artwork.jpg')
-    expect(report.rows[0].artworkPath).toBe(waiting)
-    expect(existsSync(waiting), 'a hidden poster written beside a Report-only film').toBe(true)
-    expect(artworkRunQueued(report), 'and queued like any other').toHaveLength(1)
+    expect(existsSync(waiting), 'no hidden poster beside a Report-only film').toBe(false)
+    expect(artworkRunQueued(report), 'and nothing queued').toEqual([])
 
-    // The queue half, through the seam the bridge uses on every repair.
-    const runAs = repairModeFor(path, {}, where.defaultMode, 'safe-remux')
-    expect(runAs, 'report-only wins over the mode the Library asked for').toBe('report')
+    // The other half, unchanged: had one been queued, it would have been
+    // skipped. Kept because the two halves agreeing is the whole fix.
+    expect(repairModeFor(path, {}, where.defaultMode, 'safe-remux')).toBe('report')
+  }, 240_000)
 
-    const edits: MetadataEdit = { setArtwork: true, artworkPath: report.rows[0].artworkPath }
-    const job = await run(analyzeEditOnly(await probe(path), where, edits), where, edits, localHost(), runAs)
+  /*
+   * And the same for one file set to Report only inside a run that is not.
+   *
+   * The per-path override is the case the default-mode test cannot reach:
+   * the settings alone would say `safe-remux` for both files here, and only
+   * the overrides say otherwise. It is also the case that proves the run
+   * asks per file rather than once — the other episode is still given its
+   * picture.
+   */
+  it.skipIf(!enabled)('passes over one file set to Report only and gives the rest theirs', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(season, 'The Show - S01E01.m4v'), art)
+    const spared = await film(join(season, 'The Show - S01E02.m4v'))
+    const given = await film(join(season, 'The Show - S01E03.m4v'))
 
-    expect(job.state, said(job)).toBe('skipped')
-    expect(job.outcome).toBe('report-only')
-    expect(job.message).toBe('Report-only mode \u2014 nothing was written')
-    expect(job.command, 'and no film copied either').toBeUndefined()
-    // The whole of the gap, in one line: counted as given, and empty.
-    expect(await readArtwork(path, localHost()), 'nothing went into the file').toBeUndefined()
+    const where = settings({ defaultMode: 'safe-remux' })
+    const { deps } = kit(where)
+    const report = await artworkForSelection(
+      { ...deps, overrides: { [spared]: 'report' } },
+      [await probe(spared), await probe(given)]
+    )
+
+    expect(outcomes(report.rows)).toEqual({
+      'The Show - S01E02.m4v': 'report-only',
+      'The Show - S01E03.m4v': 'given'
+    })
+    expect(existsSync(join(season, '.The Show - S01E02.m4v.artwork.jpg'))).toBe(false)
+    expect(existsSync(join(season, '.The Show - S01E03.m4v.artwork.jpg'))).toBe(true)
+    expect(artworkRunQueued(report).map((row) => row.fileName)).toEqual(['The Show - S01E03.m4v'])
   }, 240_000)
 
   /*
@@ -1718,7 +1743,7 @@ describe('giving a whole selection its artwork', () => {
     // Every outcome reaches the sentence; none can be counted and unsaid.
     expect(line).toBe(
       '1 given a picture · 1 already had one · 1 already waiting on one · 1 nothing found · 1 cannot carry one · ' +
-        '1 on another machine · 1 would have had to be copied · 1 could not be looked at'
+        '1 set to Report only · 1 on another machine · 1 would have had to be copied · 1 could not be looked at'
     )
     // And no two of them read as the same thing.
     expect(new Set(Object.values(ARTWORK_RUN_WORDS)).size).toBe(every.length)

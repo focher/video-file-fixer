@@ -440,11 +440,12 @@ When it finishes, the banner counts what became of every file, in these words:
 
 | | |
 | --- | --- |
-| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header has no room the repair says *no room beside the header for a picture* and nothing goes into the file, and if the picture is gone by the time it runs, or is not an image, the repair is reported as blocked. A file whose mode is Report only is counted here too, and its repair writes nothing. |
+| **given a picture** | One was found, and a repair is queued to write it. Not yet written: if the header has no room the repair says *no room beside the header for a picture* and nothing goes into the file, and if the picture is gone by the time it runs, or is not an image, the repair is reported as blocked. |
 | **already had one** | The file already carries one, and nothing was asked. |
 | **already waiting on one** | A picture is already waiting beside it — one you pasted and have not saved, or one staged for a repair that has not run. Left alone, because it is your choice. |
 | **nothing found** | The sources had no picture for it, or could not be asked. The file is untouched. |
 | **cannot carry one** | Not an MP4, judged by what is inside as well as by the name; there is nowhere to put a picture. |
+| **set to Report only** | This file, or a folder above it, is set to Report only. Nothing was asked and nothing was staged: Report only means nothing is written, and a picture waiting beside the film is a write. |
 | **on another machine** | The film is on another machine, with Settings → Connections → Remote host switched on. Skipped. |
 | **would have had to be copied** | Repairs are set to be written somewhere other than over the original. Skipped. |
 | **could not be looked at** | The one failure. Listed by name with the reason, and the rest of the run carries on. |
@@ -457,6 +458,8 @@ and then running it again. Three answers are decided before either refusal —
 selection that already had its pictures says so and is not reported as refused;
 any other file is refused before a picture is looked for, *nothing found*
 included, because finding that out is the cost the refusal exists to avoid.
+*Set to Report only* is asked after both refusals and, like them, before a
+picture is looked for.
 
 **It never copies a film for a picture.** A run over a selection refuses what
 it could only do by writing the whole film out again, which is what the two

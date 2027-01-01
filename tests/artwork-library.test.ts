@@ -249,7 +249,7 @@ function kit(appSettings: AppSettings, net: Net = {}) {
     }
     return { status: 404, text: '{}' }
   }
-  const posters = libraryArtwork({ host: localHost(), settings: appSettings, fetch, store })
+  const posters = libraryArtwork({ host: localHost(), settings: appSettings, fetch, store, overrides: {} })
   return { posters, store, asked: (): readonly string[] => asked }
 }
 
@@ -481,7 +481,8 @@ describe('whether the Library goes looking at all', () => {
       host: watched,
       settings: settings(),
       fetch: async () => ({ status: 404 }),
-      store: posterStore()
+      store: posterStore(),
+      overrides: {}
     })
     await posters.stage({
       file: listed('Dune (2021).m4v'),
