@@ -34,6 +34,88 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.2',
+    headline:
+      'Asked for MP4, a soundtrack the container cannot hold is re-encoded rather than sending the whole film back to MKV \u2014 and every working file now goes to your temp folder.',
+    changes: [
+      {
+        title: 'MP4 wins over a track it cannot hold',
+        body:
+          'The container check used to yield. One audio track MP4 has nowhere to put \u2014 TrueHD, DTS-HD MA ' +
+          '\u2014 and the whole file stayed MKV so the track would survive. That protected the archive and lost ' +
+          'the argument this app exists to win: MKV with a TrueHD track is the combination a remote Plex ' +
+          'client is least able to direct play, so the file was being kept pristine and unplayable. Asked ' +
+          'for MP4, the track is now re-encoded as AAC in place of itself, keeping its language, its name ' +
+          'and its position. The lossless original does not survive, and that is said in the finding, in ' +
+          'the action and on the settings card rather than left to be discovered. Set Target container to ' +
+          'MKV and none of it happens \u2014 that setting is still the last word.'
+      },
+      {
+        title: 'Radarr and Sonarr can be asked about a real library again',
+        body:
+          'Every reply from the network was capped at eight megabytes, a number chosen when the only ' +
+          'replies were subtitles. Radarr answers \u201cwhat is in your library\u201d with the whole library in one ' +
+          'document, which past about three thousand films is more than that \u2014 so identifying a file by ' +
+          'its path failed, fell through to a slower route that happened to work, and nothing looked ' +
+          'broken. Those two calls now have a ceiling of their own, the size is checked as the reply ' +
+          'arrives rather than after it is all in memory, and replies are compressed in transit.'
+      },
+      {
+        title: 'Every working file goes to your temp folder',
+        body:
+          'Three places were still writing their working files somewhere else: an arrival staged its ' +
+          'conversion under the library root, the subtitle workshop wrote its cue files and its extracted ' +
+          'audio beside your film, and with no temp folder configured the Dolby Vision conversion fell ' +
+          'back to the folder the film was read from. On a network share that last one is tens of ' +
+          'gigabytes over SMB into the one place the app promises never to write. One rule now: the temp ' +
+          'folder when there is one, the destination folder when there is not, the source folder never. ' +
+          'Arrivals included \u2014 a file is converted, read back and judged in the temp folder, and only a ' +
+          'copy that has passed is moved into the library.'
+      },
+      {
+        title: 'An arrival says where it is going, before it goes',
+        body:
+          'Arrivals has a Destination column. It names the folder from the moment the match is accepted ' +
+          '\u2014 before the conversion runs, not after it \u2014 because a film aimed at the series root, or ' +
+          'either aimed at a volume you did not mean, is a thing to catch while it is still a plan. The ' +
+          'whole path is in the tooltip, and opening the row spells it out.'
+      },
+      {
+        title: 'A series folder that already exists wins',
+        body:
+          'If a show\u2019s folder is already there and keeps every episode loose in it \u2014 no Season 01, no ' +
+          'Specials \u2014 a new arrival joins them rather than starting a season folder beside them. Plex ' +
+          'reads either layout, so nothing stopped working before; what it produced was a library half ' +
+          'one thing and half the other, which is a job by hand to undo.'
+      },
+      {
+        title: 'Thai subtitles were being given half a line',
+        body:
+          'Thai was grouped with Chinese, Japanese and Korean as a \u201cwide\u201d script and held to half the ' +
+          'usual characters per line. Thai letters are not wide; they are narrow and written without ' +
+          'spaces, which is a different problem with a different answer. Lines are now measured by width ' +
+          'and broken by whether the script uses spaces, as two separate questions, and a break is never ' +
+          'put between a letter and the mark sitting on it.'
+      },
+      {
+        title: 'A Report-only file is no longer counted as given a picture',
+        body:
+          'An artwork run counted a file set to Report only among the ones it had given a picture to. It ' +
+          'had not \u2014 Report only means look and do not touch, and the file was correctly left alone. Only ' +
+          'the tally was wrong, which is the worst place for it to be: the number is the whole reason to ' +
+          'read the summary. Such a file is now reported as what it is.'
+      },
+      {
+        title: 'Leftovers from an interrupted run are cleared again',
+        body:
+          'A scan recognised every abandoned working file it walked past and removed none of them \u2014 the ' +
+          'sweep existed and nothing called it, which has been true since the app moved to its current ' +
+          'framework. It is wired up again, and the staged artwork files an interrupted run used to leave ' +
+          'hidden beside your films are now remembered and swept at the next launch.'
+      }
+    ]
+  },
+  {
     version: '1.0.1',
     headline:
       'A Dolby Vision conversion wrote its working file to the folder your film came from, which on a network share meant it produced nothing at all.',
