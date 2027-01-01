@@ -55,8 +55,15 @@ function hasEnded(state: Job['state']): boolean {
  * sibling — while a picture outlives the batch that staged it by as long as
  * its repair sits in the queue. The repair ends, the picture goes, and the
  * one rule is that there is no exit from a staged picture that does not pass
- * through here: a repair that was never queued, one that failed, one that was
- * cancelled before it started, and the whole app being shut down.
+ * through here: a repair that was never queued, one that failed, and one
+ * that was cancelled before it started.
+ *
+ * The app being shut down was on that list and did not belong there. This
+ * is a Map in a window: quitting takes the Map and leaves the file, and the
+ * hidden poster sat beside the film for good. It is on the list again now,
+ * by the only route that can keep it there — `remember` writes the paths
+ * down as they change and `sweepStagedPosters` clears them at the next
+ * launch.
  */
 export interface PosterStore {
   /** A picture has been written; this is now the thing that will remove it. */
@@ -81,22 +88,51 @@ export interface PosterStore {
   spokenFor: (path: string) => boolean
 }
 
-export function posterStore(): PosterStore {
+export interface PosterStoreOptions {
+  /**
+   * Told the whole list every time it changes, so it can outlive the window.
+   *
+   * The comment above claims every exit from a staged picture passes through
+   * this store, and lists the app shutting down among them. It did not: the
+   * store is a Map, and quitting takes the Map and leaves the file. Writing
+   * the list down is how that claim becomes true — `sweepStagedPosters`
+   * clears it at the next launch, where every path on it is certainly an
+   * orphan.
+   *
+   * The whole list rather than a change, because the consumer is a file and
+   * a file is replaced rather than amended. Never awaited and never allowed
+   * to throw: a list that could not be written is a leak, and a repair that
+   * failed because of one is worse.
+   */
+  remember?: (paths: string[]) => void
+}
+
+export function posterStore(options: PosterStoreOptions = {}): PosterStore {
   /** Every picture written out and not yet removed, with how to remove it. */
   const staged = new Map<string, () => Promise<void>>()
   /** Which repair owns which picture. */
   const held = new Map<string, string>()
+
+  function changed(): void {
+    try {
+      options.remember?.([...staged.keys()])
+    } catch {
+      /* the list is a safety net; failing to write it never fails a repair */
+    }
+  }
 
   function remove(path: string): void {
     const go = staged.get(path)
     staged.delete(path)
     for (const [id, owned] of held) if (owned === path) held.delete(id)
     if (go) void go().catch(() => undefined)
+    changed()
   }
 
   return {
     keep(path, go) {
       staged.set(path, go)
+      changed()
     },
     hold(jobId, path) {
       held.set(jobId, path)

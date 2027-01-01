@@ -52,6 +52,7 @@ import {
 } from '@shared/metadata/service.js'
 import { copyBackWidth } from '@shared/plex/copy-back.js'
 import { createBackupRegistry, findBackups } from '@shared/plex/backups-store.js'
+import { STAGED_POSTERS_FILE, sweepStagedPosters } from '@shared/plex/staged-posters.js'
 import { findDuplicates, removeDuplicates } from '@shared/plex/duplicates.js'
 import { repairModeFor } from '@shared/mode.js'
 import { withOutput } from '@shared/plex/destination.js'
@@ -216,7 +217,45 @@ const activeScans = new Map<string, AbortController>()
  * job update, which is why this is wired to the same emitter the window
  * listens on rather than to the end of anything.
  */
-const stagedPosters = posterStore()
+const stagedPosters = posterStore({
+  remember: (paths) => {
+    void invoke('data_write', {
+      name: STAGED_POSTERS_FILE,
+      contents: JSON.stringify(paths, null, 2)
+    }).catch((error: unknown) => console.warn('Could not write down the staged pictures', error))
+  }
+})
+
+/**
+ * Clear up after a session that did not get to finish, once, at launch.
+ *
+ * Everything on the list belongs to a window that is gone, so there is no
+ * picture on it that somebody is still deciding about: a pasted picture
+ * waiting to be saved lives in that window's state, and that state went
+ * with it. Which is why this works where a sweep of the library folder
+ * could not — beside the film, an orphan and a picture waiting on an unsaved
+ * paste are the same bytes under the same name.
+ *
+ * Not awaited by anything. A leftover poster is a few hundred kilobytes in
+ * a hidden file; nothing should wait on removing one, and nothing should
+ * fail because it could not be removed.
+ */
+void (async (): Promise<void> => {
+  try {
+    const raw = await invoke<string | null>('data_read', { name: STAGED_POSTERS_FILE })
+    if (!raw) return
+    const parsed: unknown = JSON.parse(raw)
+    const paths = Array.isArray(parsed) ? parsed.filter((one): one is string => typeof one === 'string') : []
+    if (paths.length === 0) return
+    const ready = await toolchain()
+    if ('problem' in ready) return
+    const removed = await sweepStagedPosters(paths, ready.host)
+    trace('app', `swept ${removed.length} staged picture(s) left by an earlier session`)
+    await invoke('data_write', { name: STAGED_POSTERS_FILE, contents: '[]' })
+  } catch (error) {
+    console.warn('Could not sweep the pictures an earlier session staged', error)
+  }
+})()
 
 /**
  * How far a run over a selection has got, and which of them can be stopped.

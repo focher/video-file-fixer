@@ -109,9 +109,19 @@ path, and the paste returns above the gate.
   it as given; the repair it queues writes nothing. §8.2 of the artwork
   design records the gap and the decision it needs. A test pins today's
   behaviour and is meant to fail when somebody fixes it.
+  **Closed 2026-12-31:** answer 1, a `report-only` outcome, with the
+  per-path modes made a required dependency of the run. §8.2 now records
+  the decision rather than the gap.
 - **R14.** A staged poster survives shutdown. A launch sweep cannot tell
   an orphan from a poster waiting on an unsaved paste, so a real fix
   needs the store persisted.
+  **Closed 2026-12-31:** the store is persisted, which was the right
+  half of that reasoning, and the other half turned out not to be a
+  problem. A sweep of the *folder* cannot tell the two apart, but a list
+  read at launch can: the paste a picture might be waiting on lives in
+  window state, and the window is gone, so every path on the list is an
+  orphan. `sweepStagedPosters` checks the name before removing anything,
+  because the list is a file something else could corrupt.
 - **Two facts only a live service settles:** that
   `/api/v3/mediacover/` accepts the header, and that Sonarr populates
   `SeriesResource.tmdbId`. Both fail safe.
