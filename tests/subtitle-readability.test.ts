@@ -20,7 +20,100 @@ describe('the line budget', () => {
     // A Latin name inside Japanese dialogue is still Japanese.
     expect(lineLimitFor('マイケルは帰ってこなかった。')).toBe(WIDE_LINE_LIMIT)
   })
+
+  /*
+   * Thai used to be given the wide budget, on the strength of being
+   * spaceless. Those are two different facts about a script and only one of
+   * them is about width: Thai letters are drawn about as wide as Latin ones,
+   * and its tone marks and vowel signs stack above and below without taking
+   * any width at all. Sixteen characters is less than half a line of it, so
+   * every Thai cue longer than about four words was cut to pieces that did
+   * not need cutting — and the broadcast guideline for Thai is the same
+   * forty-two as for Latin.
+   */
+  it('gives Thai the full line, because it is narrow even though it has no spaces', () => {
+    expect(lineLimitFor('ฉันบอกเขาไปแล้วว่ามันจบแล้ว')).toBe(LINE_LIMIT)
+  })
+
+  it('still breaks Thai between characters, because there is no space to break at', () => {
+    const text = 'ฉันบอกเขาไปแล้วว่ามันจบแล้วและไม่มีอะไรจะพูดอีกต่อไปในคืนนั้น'
+    const wrapped = wrapCueText(text, LINE_LIMIT)
+    expect(wrapped).toBeDefined()
+    const lines = wrapped!.split('\n')
+    expect(lines).toHaveLength(2)
+    // Joined back with nothing, not with a space: Thai has no word space to
+    // put back, and inserting one would change the text.
+    expect(lines.join('')).toBe(text)
+  })
+
+  /*
+   * Breaking between any two characters is right for Japanese, where every
+   * character stands on its own. Thai stacks: a tone mark or a vowel sign is
+   * drawn onto the consonant before it and has no width of its own. Cut
+   * between the two and the mark starts the next line attached to nothing,
+   * which is a rendering artefact rather than a line break.
+   */
+  it('never starts a Thai line with a mark that belongs to the letter before it', () => {
+    /*
+     * Over a spread of Thai lines rather than one. Where the break lands
+     * depends on the length, and a single sentence only ever exercises one
+     * position — the first version of this test passed with the guard taken
+     * out, because its own midpoint happened to be a consonant.
+     */
+    let checked = 0
+    for (const text of thaiLines()) {
+      const wrapped = wrapCueText(text, LINE_LIMIT)
+      if (!wrapped) continue
+      checked++
+      for (const line of wrapped.split('\n')) expect(line).not.toMatch(/^\p{M}/u)
+    }
+    expect(checked).toBeGreaterThan(50)
+  })
+
+  it('does the same when a long Thai cue is cut in time rather than wrapped', () => {
+    let checked = 0
+    for (const text of thaiLines()) {
+      const pieces = cutText(text + text, LINE_LIMIT)
+      if (pieces.length < 2) continue
+      checked++
+      for (const piece of pieces) expect(piece).not.toMatch(/^\p{M}/u)
+      expect(pieces.join('')).toBe(text + text)
+    }
+    expect(checked).toBeGreaterThan(50)
+  })
 })
+
+/**
+ * A spread of Thai lines of different lengths, built from real syllables so
+ * the tone marks and vowel signs fall where they really fall.
+ *
+ * Deterministic, because a test that fails on one run in ten is a test
+ * nobody trusts. The point is the range of lengths: the break position is a
+ * function of the length, and a guard at one position proves nothing about
+ * the rest.
+ *
+ * Lehmer rather than the usual `seed * 1103515245 + 12345`, because that
+ * multiplication leaves the range a double holds exactly and the sequence
+ * collapses onto a handful of values. It did, here: the corpus came out
+ * almost all one syllable, the mark density was a thousandth of Thai's, and
+ * the guard below could be deleted with every test still green.
+ */
+function thaiLines(): string[] {
+  const syllables = ['เขา', 'ไม่', 'ได้', 'บอก', 'ใคร', 'เลย', 'ว่า', 'จะ', 'ไป', 'ที่', 'ไหน', 'คืน', 'นั้น', 'กลัว', 'พูด', 'ด้วย']
+  const lines: string[] = []
+  let seed = 1
+  for (let count = 12; count < 34; count++) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      let text = ''
+      for (let index = 0; index < count; index++) {
+        seed = (seed * 48271) % 2147483647
+        text += syllables[seed % syllables.length]
+      }
+      lines.push(text)
+    }
+  }
+  return lines
+}
 
 describe('wrapping a cue onto two lines', () => {
   it('leaves a line that already fits alone', () => {

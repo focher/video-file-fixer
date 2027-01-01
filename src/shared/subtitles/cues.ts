@@ -235,8 +235,33 @@ export const LINE_LIMIT = 42
  */
 export const WIDE_LINE_LIMIT = 16
 
-/** CJK ideographs, kana, Hangul and Thai: the scripts drawn a full cell wide. */
-const FULL_WIDTH = /[฀-๿ᄀ-ᇿ぀-ヿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ]/u
+/** CJK ideographs, kana and Hangul: the scripts drawn a full cell wide. */
+const FULL_WIDTH = /[ᄀ-ᇿ぀-ヿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ]/u
+/**
+ * The scripts with no word space to break at: the full-width ones, and Thai.
+ *
+ * These were one list, and Thai was in it, which made Thai full width. It is
+ * not. Thai letters are about as wide as Latin ones, and its tone marks and
+ * vowel signs stack above and below taking no width at all, so the sixteen
+ * characters the wide budget allows is less than half a line of it — every
+ * Thai cue past about four words was cut into pieces that did not need
+ * cutting. The broadcast guideline for Thai is the same forty-two as Latin.
+ *
+ * Two facts about a script had been written down as one. "No space to break
+ * at" is the one Thai shares with Japanese; "twice as wide" is the one it
+ * does not, and only the second decides the budget.
+ */
+const SPACELESS = /[฀-๿ᄀ-ᇿ぀-ヿ㐀-䶿一-鿿가-힯豈-﫿ｦ-ﾟ]/u
+/**
+ * A combining mark: a Thai tone mark or vowel sign, and the same thing in any
+ * other script.
+ *
+ * It is drawn onto the character before it and has no width of its own, so a
+ * break between the two puts it at the head of the next line attached to
+ * nothing. Only the between-characters break has to care — a break at a space
+ * can never land here, because a mark never follows one.
+ */
+const COMBINING = /\p{M}/u
 /** A letter in any script; spaces, digits and punctuation say nothing about language. */
 const LETTER = /\p{L}/u
 /** Any tag at all: none of them occupy a pixel, so none of them count. */
@@ -282,14 +307,32 @@ const BREAKABLE_GAP = /[^\S\u00a0\u202f]+/g
  * punctuation — which every script shares — from tipping the vote.
  */
 export function lineLimitFor(text: string): number {
-  let wide = 0
+  return mostly(text, FULL_WIDTH) ? WIDE_LINE_LIMIT : LINE_LIMIT
+}
+
+/** Whether most of the letters in the text belong to a given script family. */
+function mostly(text: string, script: RegExp): boolean {
+  let hits = 0
   let letters = 0
   for (const char of text.replace(TAG, '')) {
     if (!LETTER.test(char)) continue
     letters++
-    if (FULL_WIDTH.test(char)) wide++
+    if (script.test(char)) hits++
   }
-  return wide * 2 > letters ? WIDE_LINE_LIMIT : LINE_LIMIT
+  return hits * 2 > letters
+}
+
+/**
+ * Whether the text is in a script that offers no word space to break at, and
+ * so may be broken between characters.
+ *
+ * Asked apart from the budget, because the two answers differ for Thai. It
+ * says what the script allows, not what this line contains — the callers
+ * still check that the line really has no breakable space in it, because a
+ * Japanese cue with spaces in it has somewhere better to break.
+ */
+export function spacelessScript(text: string): boolean {
+  return mostly(text, SPACELESS)
 }
 
 /**
@@ -319,7 +362,7 @@ export function wrapCueText(text: string, limit: number): string | undefined {
   // Whether the script uses spaces is a fact about what the author wrote, so it
   // is read before the lines are joined: joining with a space would otherwise
   // make every hard-broken Japanese cue look like it had one.
-  const spaceless = !BREAKABLE_SPACE.test(text.replace(/\n/g, '')) && lineLimitFor(text) === WIDE_LINE_LIMIT
+  const spaceless = !BREAKABLE_SPACE.test(text.replace(/\n/g, '')) && spacelessScript(text)
   const flat = spaceless ? lines.join('') : lines.join(' ').replace(/ {2,}/g, ' ').trim()
   if (visibleLength(flat) <= limit) return flat
 
@@ -334,6 +377,7 @@ export function wrapCueText(text: string, limit: number): string | undefined {
       // Japanese typesetting never starts a line with a stop or a closing
       // bracket, nor ends one on an opening bracket.
       if (NO_LINE_START.test(chars[at]) || NO_LINE_END.test(chars[at - 1])) continue
+      if (COMBINING.test(chars[at])) continue
       const first = chars.slice(0, at).join('')
       const second = chars.slice(at).join('')
       const firstLength = visibleLength(first)
@@ -442,7 +486,7 @@ function cutPoints(text: string): CutPoint[] {
   // A script written without spaces marks its pauses with full-width
   // punctuation and nothing after it, so the boundary is the mark itself, taken
   // together with whatever closes around it.
-  const spaceless = !BREAKABLE_SPACE.test(text) && lineLimitFor(text) === WIDE_LINE_LIMIT
+  const spaceless = !BREAKABLE_SPACE.test(text) && spacelessScript(text)
   let offset = 0
   for (const char of text) {
     offset += char.length
@@ -459,6 +503,7 @@ function cutPoints(text: string): CutPoint[] {
       // piece with punctuation that belongs to the end of this one.
       const next = text.charAt(offset)
       if (WIDE_MARKS.includes(next) || /[」』）]/.test(next) || text.startsWith('</', offset)) continue
+      if (COMBINING.test(next)) continue
       add(offset, offset, RANK_CHARACTER)
     }
   }
