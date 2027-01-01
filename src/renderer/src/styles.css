@@ -4694,7 +4694,8 @@ body.resizing-columns * {
 .arrivals .row {
   grid-template-columns:
     var(--col-0, 24px) var(--col-1, 96px) var(--col-2, minmax(150px, 1.2fr))
-    var(--col-3, minmax(190px, 1.5fr)) var(--col-4, 92px) var(--col-5, 72px) var(--col-6, 236px);
+    var(--col-3, minmax(190px, 1.5fr)) var(--col-4, 92px) var(--col-5, 72px)
+    var(--col-6, minmax(120px, 0.9fr)) var(--col-7, 236px);
   cursor: pointer;
 }
 
@@ -4706,7 +4707,8 @@ body.resizing-columns * {
   .arrivals .row {
     grid-template-columns:
       var(--col-0, 22px) var(--col-1, 88px) var(--col-2, minmax(150px, 1.1fr))
-      var(--col-3, minmax(190px, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px) var(--col-6, 236px);
+      var(--col-3, minmax(190px, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px)
+      var(--col-6, minmax(100px, 0.8fr)) var(--col-7, 236px);
   }
 }
 
@@ -4777,10 +4779,44 @@ body.resizing-columns * {
 }
 
 .intake-name,
-.intake-note {
+.intake-note,
+.intake-going {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/*
+ * Narrow enough that the path would be two characters and an ellipsis, which
+ * answers nothing and costs the row a hundred pixels. Below this the column
+ * goes altogether and the grid returns to the seven it had before. Nothing
+ * is lost that was readable: the whole path is still in the row's tooltip,
+ * and opening the row says "Going to" in full.
+ */
+@media (max-width: 1010px) {
+  .arrivals .row {
+    grid-template-columns:
+      var(--col-0, 22px) var(--col-1, 88px) var(--col-2, minmax(150px, 1.1fr))
+      var(--col-3, minmax(190px, 1.2fr)) var(--col-4, 84px) var(--col-5, 64px)
+      var(--col-7, 236px);
+  }
+
+  .arrivals .row > .head.destination,
+  .arrivals .row > .intake-going {
+    display: none;
+  }
+}
+
+/*
+ * Where it is going. Cut from the end like everything else here, because the
+ * front of the path is the part being checked: which volume, and whether a
+ * film has been aimed at the series root. Losing the episode's folder to an
+ * ellipsis costs nothing — the whole path is in the title, and the row's
+ * detail spells it out.
+ */
+.intake-going {
+  font-size: 12px;
+  color: var(--text-dim);
 }
 
 .intake-note {

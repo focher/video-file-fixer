@@ -802,6 +802,15 @@ stops working; it is a library that is half one thing and half the other,
 which is a job by hand to undo. A show nothing has filed yet, or one whose
 folder already has a season folder in it, gets the layout above.
 
+**Every row says where it is going.** The **Destination** column names the
+folder the file is bound for from the moment its match is accepted — before
+the conversion runs, not after it. That is the point: a film aimed at the
+series root, or either aimed at a volume you did not mean, is a thing to
+catch while it is still a plan. The folder is on the row, the whole path is
+in its tooltip, and opening the row spells it out under **Going to**. Once
+the file is in the library that line becomes **Placed at**, with the name it
+was actually given.
+
 A file crosses the conveyor in stages, and the row says which one it is in and
 how long it has been there:
 

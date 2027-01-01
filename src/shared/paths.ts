@@ -78,3 +78,23 @@ export const windowsPaths: HostPaths = build('\\')
 export function pathsFor(platform: string): HostPaths {
   return platform === 'win32' || platform === 'windows' ? windowsPaths : posixPaths
 }
+
+/**
+ * The folder part of a path whose platform is not known here.
+ *
+ * The renderer is handed paths made by whatever host produced them — a Mac
+ * library and a Windows seedbox can sit in the same list — so it cannot pick
+ * a separator in advance the way `pathsFor` does. Whichever separator comes
+ * last is the one this path uses, and a path with no separator at all names
+ * no folder to show.
+ */
+export function folderOf(value: string): string | undefined {
+  const trimmed = value.replace(/[\\/]+$/, '')
+  const cut = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  if (cut < 0) return undefined
+  const head = trimmed.slice(0, cut)
+  // A file at the root of a volume: "/Film.mkv" and "C:\Film.mkv" both keep
+  // the separator, because "" and "C:" are not folders anybody recognises.
+  if (head === '') return trimmed.slice(0, 1)
+  return /^[a-zA-Z]:$/.test(head) ? `${head}\\` : head
+}

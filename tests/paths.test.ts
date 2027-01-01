@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pathsFor, posixPaths, windowsPaths } from '@shared/paths.js'
+import { folderOf, pathsFor, posixPaths, windowsPaths } from '@shared/paths.js'
 
 describe('posix paths', () => {
   const p = posixPaths
@@ -64,5 +64,27 @@ describe('pathsFor', () => {
     expect(pathsFor('win32').sep).toBe('\\')
     expect(pathsFor('linux').sep).toBe('/')
     expect(pathsFor('darwin').sep).toBe('/')
+  })
+})
+
+describe('folderOf', () => {
+  it('reads the folder without being told which platform wrote the path', () => {
+    expect(folderOf('/Volumes/MEDIA/Movies/Alien (1979)/Alien (1979).m4v')).toBe(
+      '/Volumes/MEDIA/Movies/Alien (1979)'
+    )
+    expect(folderOf('Z:\\Movies\\Alien (1979)\\Alien (1979).m4v')).toBe('Z:\\Movies\\Alien (1979)')
+  })
+
+  it('keeps the separator for a file sitting at the root of a volume', () => {
+    expect(folderOf('/Alien.m4v')).toBe('/')
+    expect(folderOf('C:\\Alien.m4v')).toBe('C:\\')
+  })
+
+  it('has nothing to say about a bare name', () => {
+    expect(folderOf('Alien.m4v')).toBeUndefined()
+  })
+
+  it('ignores a trailing separator rather than calling the folder its own parent', () => {
+    expect(folderOf('/Volumes/MEDIA/Movies/')).toBe('/Volumes/MEDIA')
   })
 })

@@ -23,6 +23,7 @@ import type { MetadataMatch } from '@shared/metadata/providers/types.js'
 import { describeStage, isDismissed, isIdentified, isSettled } from '@shared/intake/types.js'
 import { metadataProviderById } from '@shared/metadata/providers/index.js'
 import type { IntakeSortKey, IntakeSortState } from '@shared/intake/sort.js'
+import { folderOf } from '@shared/paths.js'
 import { formatAge, formatDay, formatTimeOfDay } from '../format.js'
 import { useColumns } from '../columns.js'
 import Artwork, { ArtworkRow } from './Artwork.js'
@@ -183,7 +184,7 @@ export default function IntakePanel({
   onOpenSettings: () => void
 }): React.JSX.Element {
   const [open, setOpen] = useState<string>()
-  const { style, Grip } = useColumns('videofilefixer.columns.arrivals', 7)
+  const { style, Grip } = useColumns('videofilefixer.columns.arrivals', 8)
 
   /*
    * The pictures for the one row that is open.
@@ -424,6 +425,16 @@ export default function IntakePanel({
               <SortHeader label="Time" column="time" sort={sort} onSort={onSort} title="Sort by time of day, across every day in the list" />
               <Grip index={5} label="Time" />
             </span>
+            <span className="head destination">
+              {/*
+                Where it is going, named before it goes. There is no sort on
+                it: the column exists to be glanced at, and a list ordered by
+                destination answers a question nobody watching a conveyor is
+                asking.
+              */}
+              Destination
+              <Grip index={6} label="Destination" />
+            </span>
             <span className="head">Action</span>
           </div>
 
@@ -476,6 +487,22 @@ export default function IntakePanel({
                     {formatDay(item.seenAt)}
                   </span>
                   <span className="intake-when">{formatTimeOfDay(item.seenAt)}</span>
+
+                  {/*
+                    The folder, not the path. The name the file will take is
+                    worked out from templates and is shown in full when the
+                    row is opened; what a glance down this column is for is
+                    the root — that a film has not been aimed at the series
+                    folder, and that neither has been aimed at the wrong
+                    volume. An arrival whose match is not settled yet has no
+                    destination, and an empty cell says so honestly.
+                  */}
+                  <span
+                    className="intake-going"
+                    title={item.destination ? `Going to ${item.destination}` : undefined}
+                  >
+                    {item.destination ? (folderOf(item.destination) ?? item.destination) : ''}
+                  </span>
 
                   <span className="intake-row-actions">
                     <Slot>
@@ -677,6 +704,18 @@ export default function IntakePanel({
                               : item.edit.tags.title}
                             {item.edit.tags.show && item.edit.tags.title ? ` — ${item.edit.tags.title}` : ''}
                           </dd>
+                        </>
+                      ) : null}
+                      {/*
+                        Said while it is still true. Once the file is in the
+                        library "Placed at" below names the same folder and
+                        the real name with it, so repeating the plan there
+                        would be two lines saying one thing.
+                      */}
+                      {item.destination && item.stage !== 'done' ? (
+                        <>
+                          <dt>Going to</dt>
+                          <dd className="mono">{folderOf(item.destination) ?? item.destination}</dd>
                         </>
                       ) : null}
                       {item.writtenTo && item.writtenTo !== item.sourcePath ? (
