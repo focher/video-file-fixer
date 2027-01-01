@@ -24,10 +24,12 @@ import { runFfmpeg } from '../plex/ffmpeg-run.js'
 import {
   chooseScratch,
   discardTemporary,
+  hex12,
   promoteFromScratch,
   promoteOutput,
   scratchPathFor,
-  temporaryPathFor
+  temporaryPathFor,
+  workingFolder
 } from '../plex/output.js'
 import { listenForSpeech } from './audio.js'
 import {
@@ -636,17 +638,34 @@ export async function writeSubtitleTracks(
   if (usable.length === 0) return { problem: 'There are no lines to write.' }
 
   const container = paths.extname(mediaPath).slice(1).toLowerCase()
-  const stem = paths.basename(mediaPath, paths.extname(mediaPath))
-  const stamp = Date.now()
-  const working = usable.map((_, position) =>
-    paths.join(paths.dirname(mediaPath), `.videofilefixer-${stem}-${stamp}-${position}.srt`)
-  )
   // Muxing subtitles in rewrites the whole film, exactly as a repair does, so
   // it is written through the scratch folder on the same terms.
   const scratch = await chooseScratch(mediaPath, shop.settings, host)
   let temporary = scratch.directory
     ? scratchPathFor(mediaPath, scratch.directory, host)
     : temporaryPathFor(mediaPath, host)
+
+  /*
+   * The cue files go where the work goes, which is the temp folder when
+   * there is one.
+   *
+   * They used to be written into the folder the film is in, which is the one
+   * folder that is not ours. A library scanner watches it; it is routinely a
+   * share, and may be mounted read only — in which case the mux never ran at
+   * all, because the first thing it needed was a file it could not create.
+   * They are kilobytes, so this is not about speed; it is about not writing
+   * into somebody's library to do our own bookkeeping.
+   *
+   * Named from a hash of the film rather than from its title and the clock:
+   * one folder now holds the working files of every film, so the name has to
+   * tell them apart, and twelve hex digits after the prefix is the shape
+   * `isTemporaryName` matches — which is what lets a sweep clear one up
+   * after a crash instead of leaving it for ever.
+   */
+  const workroom = scratch.directory ?? paths.dirname(mediaPath)
+  const working = usable.map((_, position) =>
+    paths.join(workroom, `.videofilefixer-${hex12(mediaPath)}-subtitle-${position}.srt`)
+  )
 
   try {
     report({ step: 'Writing the lines out' })
@@ -832,10 +851,29 @@ export interface Transcription {
   how: string
 }
 
-/** Scratch audio goes beside the film, so the read is local to wherever it is. */
-function scratchPath(shop: Workshop, mediaPath: string, name: string): string {
-  const paths = shop.host.paths
-  return paths.join(paths.dirname(mediaPath), `.videofilefixer-subtitles-${name}`)
+/**
+ * Where transcription puts the audio it pulls out of the film.
+ *
+ * This is the biggest temporary file the subtitle workshop makes — decoded
+ * 16 kHz mono PCM is about 115 MB an hour, so a feature is a quarter of a
+ * gigabyte — and it is written once and read once. That is exactly what the
+ * temp folder is for, so it goes there when one is set and beside the film
+ * when none is.
+ *
+ * It used to go beside the film unconditionally, "so the read is local to
+ * wherever it is". For a film on a share that reasoning is backwards: the
+ * WAV was written across the wire and then read straight back over it, when
+ * the one machine that needed it was this one.
+ *
+ * The name carries a hash of the film's path, for two reasons. One folder
+ * now holds the working files of every film, and `audio.wav` under a fixed
+ * name would have two transcriptions overwrite each other. And twelve hex
+ * digits after the prefix is the shape `isTemporaryName` matches — the old
+ * name did not match it, so a transcription killed halfway left a
+ * quarter-gigabyte WAV that no sweep and no scan would ever recognise.
+ */
+function workPath(workroom: string, mediaPath: string, name: string, host: RepairHost): string {
+  return host.paths.join(workroom, `.videofilefixer-${hex12(mediaPath)}-subtitles-${name}`)
 }
 
 export async function transcribe(
@@ -865,11 +903,16 @@ export async function transcribe(
     for (const path of written) await shop.host.remove(path).catch(() => undefined)
   }
 
+  // Asked once, here, rather than per file: both engines write several, and
+  // a folder that changed answer halfway through would scatter them.
+  const workroom =
+    (await workingFolder(shop.settings, shop.host)) ?? shop.host.paths.dirname(result.file.path)
+
   try {
     const outcome =
       engine === 'whisper-local'
-        ? await transcribeLocally(shop, result, track.index, produced, options, written, report)
-        : await transcribeRemotely(shop, result, track.index, spoken, produced, options, written, report)
+        ? await transcribeLocally(shop, result, track.index, produced, options, written, report, workroom)
+        : await transcribeRemotely(shop, result, track.index, spoken, produced, options, written, report, workroom)
     if ('problem' in outcome) return outcome
     // Whisper hands back a cue per breath of speech, which can be five
     // sentences long. The split is here and not in the two engine functions so
@@ -887,7 +930,8 @@ async function transcribeLocally(
   produced: string,
   options: TranscribeOptions,
   written: string[],
-  report: Report
+  report: Report,
+  workroom: string
 ): Promise<Transcription | ProviderProblem> {
   // Settings first, then whatever the native side resolved: a build this app
   // installed is as real as one somebody typed the path of, and asking for it
@@ -903,7 +947,7 @@ async function transcribeLocally(
     }
   }
 
-  const audioPath = scratchPath(shop, result.file.path, 'audio.wav')
+  const audioPath = workPath(workroom, result.file.path, 'audio.wav', shop.host)
   written.push(audioPath)
 
   // The first half of the wait, and it decodes a whole audio track, so it gets
@@ -985,7 +1029,8 @@ async function transcribeRemotely(
   produced: string,
   options: TranscribeOptions,
   written: string[],
-  report: Report
+  report: Report,
+  workroom: string
 ): Promise<Transcription | ProviderProblem> {
   const service = asrService(shop.settings.transcriptionEngine)
   if (!service) {
@@ -1023,7 +1068,7 @@ async function transcribeRemotely(
     const step = `Transcribing piece ${chunk.index + 1} of ${chunks.length}`
     report({ step, fraction: chunk.index / chunks.length })
 
-    const audioPath = scratchPath(shop, result.file.path, `chunk-${chunk.index}.wav`)
+    const audioPath = workPath(workroom, result.file.path, `chunk-${chunk.index}.wav`, shop.host)
     written.push(audioPath)
     await shop.host.exec(
       shop.ffmpegPath,
