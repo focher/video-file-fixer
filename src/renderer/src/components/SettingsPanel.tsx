@@ -465,6 +465,18 @@ function RuleDial({
             <span className="muted">
               This ffmpeg has no working libplacebo, so the conversion cannot run here. It needs a build with the
               filter and a Vulkan device for it to run on.
+              {/*
+                What the test run printed. The sentence above is the same on a
+                build without the filter, on a machine without a driver, and
+                on a probe that was asking wrongly; this is the only part that
+                says which, and it is the part somebody can act on.
+              */}
+              {environment.capabilities.libplaceboWhy ? (
+                <>
+                  {' '}
+                  The test run said: <span className="mono">{environment.capabilities.libplaceboWhy}</span>
+                </>
+              ) : null}
             </span>
           ) : null}
         </Field>

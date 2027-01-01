@@ -109,6 +109,12 @@ function describeEnvironment(environment: EnvironmentInfo): string[] {
     // is only what ffmpeg claims to have built in, which is often more.
     const usable = (['nvenc', 'qsv', 'amf', 'videotoolbox'] as const).filter((name) => caps[name])
     out.push(`hw encode  ${usable.length > 0 ? usable.join(', ') : 'none — software only'}`)
+    // The report was silent about this, which made it useless for the one
+    // question people send a report about here: why a Dolby Vision profile 5
+    // file will not convert. The refusal and its reason are one line.
+    out.push(
+      `libplacebo ${caps.libplacebo ? 'yes' : `no${caps.libplaceboWhy ? ` — ${caps.libplaceboWhy}` : ''}`}`
+    )
     if (caps.available.length > 0) out.push(`ffmpeg has ${caps.available.join(', ')}`)
   }
   return out

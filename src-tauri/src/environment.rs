@@ -33,6 +33,17 @@ const HARDWARE_ENCODERS: &[&str] = &[
 /// probe does not hold the window on a spinner.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The name the Vulkan device is created under, and the name the filter graph
+/// asks for.
+///
+/// One constant because they are one thing. ffmpeg refuses the whole run when
+/// they differ — "Invalid filter device", before it has even opened the input
+/// — so a probe with two spellings reports "no libplacebo" on every machine,
+/// whatever the build and the GPU can actually do. That is not hypothetical:
+/// the 0.4.0 rename rewrote the old product name in both lines and hyphenated
+/// the second of them, and for a month this said no to everyone.
+const VULKAN_DEVICE: &str = "videofilefixer";
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
@@ -43,6 +54,13 @@ pub struct Capabilities {
     pub qsv: bool,
     pub amf: bool,
     pub libplacebo: bool,
+    /// What the probe printed when libplacebo could not run.
+    ///
+    /// Swallowing it is how the device-name typo survived a month: the screen
+    /// said "this ffmpeg has no working libplacebo", which was a true
+    /// statement about a probe that could never have succeeded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub libplacebo_why: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ffmpeg_version: Option<String>,
 }
@@ -79,7 +97,18 @@ pub struct Environment {
 
 /// Run a command, returning its combined output, or `None` if it failed, could
 /// not start, or took too long.
+///
+/// Most probes only want the yes or no. `run_reporting` is for the one that
+/// has to be able to say why, and this is written in terms of it.
 async fn run(binary: &str, args: &[&str]) -> Option<String> {
+    run_reporting(binary, args).await.ok()
+}
+
+/// Run a command, keeping what a failure printed.
+///
+/// The `Err` side is for a person to read: what the program wrote to its error
+/// output, or why it could not be started or had to be abandoned.
+async fn run_reporting(binary: &str, args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(binary);
     command
         .args(args)
@@ -97,16 +126,24 @@ async fn run(binary: &str, args: &[&str]) -> Option<String> {
         command.creation_flags(0x0800_0000);
     }
 
-    let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
-        .await
-        .ok()?
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
+    let output = match tokio::time::timeout(PROBE_TIMEOUT, command.output()).await {
+        Err(_) => return Err(format!("it was still running after {}s", PROBE_TIMEOUT.as_secs())),
+        Ok(Err(why)) => return Err(format!("it could not be started: {why}")),
+        Ok(Ok(output)) => output,
+    };
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
-    Some(text)
+    if !output.status.success() {
+        // What it printed, not the exit code: the code is the same number for
+        // every way this can go wrong, and the text is the whole answer.
+        let said = text.trim();
+        return Err(if said.is_empty() {
+            format!("it exited {} and printed nothing", output.status)
+        } else {
+            said.to_string()
+        });
+    }
+    Ok(text)
 }
 
 /// The first line of the version banner, which also proves the binary runs.
@@ -148,32 +185,38 @@ async fn encoder_works(ffmpeg: &str, encoder: &str) -> bool {
 /// build can have libplacebo and still refuse an option this chain needs, and
 /// finding that out during a repair costs an hour of encoding and a file whose
 /// colours are wrong.
-async fn libplacebo_works(ffmpeg: &str, filter: &str) -> bool {
-    run(
-        ffmpeg,
-        &[
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-init_hw_device",
-            "vulkan=videofilefixer",
-            "-filter_hw_device",
-            "video-file-fixer",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=320x240:rate=25:duration=0.2",
-            "-vf",
-            filter,
-            "-frames:v",
-            "2",
-            "-f",
-            "null",
-            "-",
-        ],
-    )
-    .await
-    .is_some()
+async fn libplacebo_works(ffmpeg: &str, filter: &str) -> Result<(), String> {
+    let args = libplacebo_probe_args(filter);
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_reporting(ffmpeg, &borrowed).await.map(|_| ())
+}
+
+/// The probe's arguments, built rather than written out.
+///
+/// Separate from running them so the one thing that has silently broken here
+/// — the two spellings of the device name drifting apart — can be asserted
+/// without an ffmpeg to run.
+fn libplacebo_probe_args(filter: &str) -> Vec<String> {
+    vec![
+        "-hide_banner".to_string(),
+        "-loglevel".to_string(),
+        "error".to_string(),
+        "-init_hw_device".to_string(),
+        format!("vulkan={VULKAN_DEVICE}"),
+        "-filter_hw_device".to_string(),
+        VULKAN_DEVICE.to_string(),
+        "-f".to_string(),
+        "lavfi".to_string(),
+        "-i".to_string(),
+        "testsrc=size=320x240:rate=25:duration=0.2".to_string(),
+        "-vf".to_string(),
+        filter.to_string(),
+        "-frames:v".to_string(),
+        "2".to_string(),
+        "-f".to_string(),
+        "null".to_string(),
+        "-".to_string(),
+    ]
 }
 
 async fn detect(ffmpeg: &str, dolby_vision_filter: &str) -> Capabilities {
@@ -192,7 +235,7 @@ async fn detect(ffmpeg: &str, dolby_vision_filter: &str) -> Capabilities {
     let videotoolbox = has("_videotoolbox") && encoder_works(ffmpeg, "h264_videotoolbox").await;
     let qsv = has("_qsv") && encoder_works(ffmpeg, "h264_qsv").await;
     let amf = has("_amf") && encoder_works(ffmpeg, "h264_amf").await;
-    let libplacebo = libplacebo_works(ffmpeg, dolby_vision_filter).await;
+    let placebo = libplacebo_works(ffmpeg, dolby_vision_filter).await;
 
     Capabilities {
         platform: node_platform().to_string(),
@@ -201,7 +244,8 @@ async fn detect(ffmpeg: &str, dolby_vision_filter: &str) -> Capabilities {
         videotoolbox,
         qsv,
         amf,
-        libplacebo,
+        libplacebo: placebo.is_ok(),
+        libplacebo_why: placebo.err(),
         ffmpeg_version: version_of(ffmpeg).await,
     }
 }
@@ -260,10 +304,13 @@ pub async fn resolve(
         ffmpeg_path,
         ffmpeg.source,
         capabilities.available.join(", "),
-        if capabilities.libplacebo {
-            ", libplacebo"
-        } else {
-            ""
+        // Why, not just whether. A log that says the filter is missing on
+        // every machine is a log that says nothing; the reason is what makes
+        // a run on somebody else's computer worth reading.
+        match (&capabilities.libplacebo, &capabilities.libplacebo_why) {
+            (true, _) => ", libplacebo".to_string(),
+            (false, Some(why)) => format!(", no libplacebo: {}", why.replace('\n', " ")),
+            (false, None) => ", no libplacebo".to_string(),
         }
     );
 
@@ -287,5 +334,39 @@ pub async fn resolve(
         problem: None,
         hint: None,
         capabilities: Some(capabilities),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The two halves of the device name, which ffmpeg requires to agree.
+    ///
+    /// This is the assertion that was missing. The 0.4.0 rename hyphenated one
+    /// of them and nothing noticed, because the only symptom was the probe
+    /// answering "no" — which is also what it answers on a machine with no
+    /// Vulkan driver, and that is a real and common answer.
+    #[test]
+    fn the_device_is_created_under_the_name_the_filter_asks_for() {
+        let args = libplacebo_probe_args("libplacebo=apply_dolbyvision=true");
+        let after = |flag: &str| -> String {
+            let at = args
+                .iter()
+                .position(|arg| arg == flag)
+                .expect("the flag is in the probe");
+            args[at + 1].clone()
+        };
+        assert_eq!(after("-init_hw_device"), format!("vulkan={VULKAN_DEVICE}"));
+        assert_eq!(after("-filter_hw_device"), VULKAN_DEVICE);
+    }
+
+    /// The chain being proved is the chain that will run, passed in from the
+    /// one place it is written down.
+    #[test]
+    fn the_filter_it_is_given_is_the_filter_it_runs() {
+        let args = libplacebo_probe_args("libplacebo=whatever:format=yuv420p10le");
+        let at = args.iter().position(|arg| arg == "-vf").expect("a filter flag");
+        assert_eq!(args[at + 1], "libplacebo=whatever:format=yuv420p10le");
     }
 }

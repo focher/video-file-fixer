@@ -3,7 +3,7 @@ import { DEFAULT_SETTINGS } from '@shared/defaults.js'
 import { analyzeFile } from '@shared/plex/analyze.js'
 import { buildDiagnosticsReport, buildFileReport, buildJobReport } from '@shared/report.js'
 import { TVDB_CREDIT_LINE } from '@shared/metadata/credit.js'
-import type { Job } from '@shared/types.js'
+import type { EnvironmentInfo, Job } from '@shared/types.js'
 import type { IntakeItem } from '@shared/intake/types.js'
 import { mainAudio, mkv, mp4, video } from './fixtures.js'
 
@@ -61,6 +61,7 @@ describe('buildJobReport', () => {
     expect(text).toContain('0.1.1')
     expect(text).toContain('/app/bin/ffmpeg')
     expect(text).toContain('hw encode  nvenc')
+    expect(text).toContain('libplacebo no')
     expect(text).toContain('h264_nvenc')
     // The source layout, so stream indexes in the command mean something.
     expect(text).toContain(result.file.path)
@@ -502,5 +503,50 @@ describe('what the diagnostics report says about arrivals', () => {
     expect(text).toContain('film-39.mkv')
     expect(text).not.toContain('film-14.mkv')
     expect(text.match(/^• /gm) ?? []).toHaveLength(25)
+  })
+})
+
+/*
+ * The one question people send a report about here is why a Dolby Vision
+ * profile 5 file will not convert, and for a month the answer was a probe
+ * that could never have succeeded — with nothing in the report to say so.
+ */
+describe('what the report says about libplacebo', () => {
+  const environment = (libplacebo: boolean, libplaceboWhy?: string): EnvironmentInfo => ({
+    ready: true,
+    ffmpegPath: '/app/bin/ffmpeg',
+    ffprobePath: '/app/bin/ffprobe',
+    capabilities: {
+      platform: 'win32',
+      available: [],
+      nvenc: false,
+      qsv: false,
+      amf: false,
+      videotoolbox: false,
+      libplacebo,
+      libplaceboWhy
+    }
+  })
+
+  it('gives the reason it could not run, when there is one', () => {
+    const text = buildJobReport({
+      job: job(),
+      result,
+      environment: environment(false, 'Invalid filter device video-file-fixer.'),
+      appVersion: '1.0.2',
+      platform: 'Windows'
+    })
+    expect(text).toContain('libplacebo no — Invalid filter device video-file-fixer.')
+  })
+
+  it('says yes without an explanation nobody needs', () => {
+    const text = buildJobReport({
+      job: job(),
+      result,
+      environment: environment(true),
+      appVersion: '1.0.2',
+      platform: 'Windows'
+    })
+    expect(text).toContain('libplacebo yes')
   })
 })

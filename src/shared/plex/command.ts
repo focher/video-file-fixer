@@ -15,7 +15,7 @@ import type {
   RepairPlan,
   TrackPlanChange
 } from '../types.js'
-import { canStreamCopyIntoMp4, DOLBY_VISION_HDR10_FILTER, isMp4NativeSubtitle } from './rules.js'
+import { canStreamCopyIntoMp4, DOLBY_VISION_HDR10_FILTER, isMp4NativeSubtitle, VULKAN_DEVICE } from './rules.js'
 import { UNDEFINED_LANGUAGE, languageForContainer } from '../languages.js'
 import { h264LevelLabel } from './h264-level.js'
 import { HANDLER_NAMES, isCoverArt } from './tracks.js'
@@ -225,7 +225,7 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
   // Global options come before the input, which is why this is decided here
   // rather than beside the filter that needs it.
   const vulkan = plan.videoTranscode?.dolbyVisionToHdr10
-    ? ['-init_hw_device', 'vulkan=videofilefixer', '-filter_hw_device', 'videofilefixer']
+    ? ['-init_hw_device', `vulkan=${VULKAN_DEVICE}`, '-filter_hw_device', VULKAN_DEVICE]
     : []
 
   // Every retimed subtitle is its own input, so each can be mapped in place of
@@ -441,7 +441,12 @@ export function buildRepairCommand(options: BuildCommandOptions): BuiltCommand {
       if (caps && !caps.libplacebo) {
         throw new Error(
           'Converting Dolby Vision profile 5 needs an ffmpeg with a working libplacebo filter (and a Vulkan ' +
-            'device for it to run on). This one does not have both.'
+            'device for it to run on). This one does not have both.' +
+            // What the probe actually saw. Without it the sentence above is
+            // the same whether the build lacks the filter, the machine lacks
+            // a driver, or the probe itself was asking wrongly — and those
+            // want three different answers from whoever reads it.
+            (caps.libplaceboWhy ? ` The test run said: ${caps.libplaceboWhy}` : '')
         )
       }
       // First in the chain: everything after it works on BT.2020 PQ pixels.

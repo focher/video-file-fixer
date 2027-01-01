@@ -9,7 +9,7 @@
  */
 
 import type { EncoderCapabilities } from '../types.js'
-import { DOLBY_VISION_HDR10_FILTER } from './rules.js'
+import { DOLBY_VISION_HDR10_FILTER, VULKAN_DEVICE } from './rules.js'
 
 /* ------------------------------------------------------------------ *
  * Encoder discovery
@@ -92,7 +92,7 @@ export async function detectEncoders(ffmpegPath: string, options: DetectOptions)
   let amf = available.some((name) => name.endsWith('_amf'))
   if (amf) amf = await probeEncoderWorks(ffmpegPath, 'h264_amf', exec)
 
-  const libplacebo = await probeLibplaceboWorks(ffmpegPath, exec)
+  const placebo = await probeLibplacebo(ffmpegPath, exec)
 
   return {
     platform: options.platform,
@@ -101,7 +101,8 @@ export async function detectEncoders(ffmpegPath: string, options: DetectOptions)
     videotoolbox,
     qsv,
     amf,
-    libplacebo,
+    libplacebo: placebo.works,
+    libplaceboWhy: placebo.why,
     ffmpegVersion
   }
 }
@@ -115,35 +116,43 @@ export async function detectEncoders(ffmpegPath: string, options: DetectOptions)
  * failure that `probeEncoderWorks` exists to avoid, and the cost of being
  * wrong here is worse: a Dolby Vision file whose colours are silently ruined.
  */
-export async function probeLibplaceboWorks(
+export async function probeLibplacebo(
   ffmpegPath: string,
   exec: (command: string, args: string[]) => Promise<string>
-): Promise<boolean> {
+): Promise<{ works: boolean; why?: string }> {
   try {
-    await exec(ffmpegPath, [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-init_hw_device',
-      'vulkan=videofilefixer',
-      '-filter_hw_device',
-      'videofilefixer',
-      '-f',
-      'lavfi',
-      '-i',
-      'testsrc=size=320x240:rate=25:duration=0.2',
-      '-vf',
-      DOLBY_VISION_HDR10_FILTER,
-      '-frames:v',
-      '2',
-      '-f',
-      'null',
-      '-'
-    ])
-    return true
-  } catch {
-    return false
+    await exec(ffmpegPath, libplaceboProbeArgs())
+    return { works: true }
+  } catch (error) {
+    // Kept, not dropped. “It does not work” is the same sentence for a
+    // machine with no Vulkan driver and for a probe whose own arguments are
+    // wrong, and only one of those is the user’s to do anything about.
+    return { works: false, why: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/** The probe's arguments, built rather than written out, so they can be read back. */
+export function libplaceboProbeArgs(): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-init_hw_device',
+    `vulkan=${VULKAN_DEVICE}`,
+    '-filter_hw_device',
+    VULKAN_DEVICE,
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc=size=320x240:rate=25:duration=0.2',
+    '-vf',
+    DOLBY_VISION_HDR10_FILTER,
+    '-frames:v',
+    '2',
+    '-f',
+    'null',
+    '-'
+  ]
 }
 
 /** Encode a few frames of test pattern to confirm an encoder opens on this machine. */

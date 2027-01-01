@@ -86,6 +86,20 @@ export const DOLBY_VISION_HDR10_FILTER =
   'color_trc=smpte2084:format=yuv420p10le'
 
 /**
+ * The name the Vulkan device is created under, and the name the filter graph
+ * asks for.
+ *
+ * Here beside the filter because it is part of the same chain, and one
+ * constant because the two uses are one thing. ffmpeg refuses the whole run
+ * when they differ — “Invalid filter device”, before it has opened the input
+ * — so a copy with two spellings answers “no libplacebo” on every machine
+ * whatever the build and the GPU can do. The native probe had exactly that
+ * from the rename in 0.4.0 until someone on Windows reported the refusal a
+ * month later, which is why neither copy writes the name out any more.
+ */
+export const VULKAN_DEVICE = 'videofilefixer'
+
+/**
  * The codec tag HEVC should carry in MP4, given the tag it has now.
  *
  * Apple clients accept HEVC in MP4 only when the parameter sets live in the

@@ -4,6 +4,7 @@ import { analyzeFile } from '@shared/plex/analyze.js'
 import { isBlocked } from '@shared/plex/blocked.js'
 import type { AppSettings, EncoderCapabilities } from '@shared/types.js'
 import { buildRepairCommand } from '@shared/plex/command.js'
+import { VULKAN_DEVICE } from '@shared/plex/rules.js'
 import { mainAudio, mkv, mp4, video } from './fixtures.js'
 
 const OUT = '/out/Example (2020).mp4'
@@ -102,7 +103,19 @@ describe('the command for a profile 5 conversion', () => {
     const { args } = buildRepairCommand({ result, settings: CONVERT, caps: CAPS, outputPath: OUT })
     expect(args.indexOf('-init_hw_device')).toBeGreaterThanOrEqual(0)
     expect(args.indexOf('-init_hw_device')).toBeLessThan(args.indexOf('-i'))
-    expect(valueAfter(args, '-filter_hw_device')).toBe('videofilefixer')
+  })
+
+  /*
+   * The device is created under one name and the graph asks for it by name.
+   * ffmpeg refuses the whole run when they differ, and the one that checked
+   * this checked only the second of the two — so the pair is compared here
+   * rather than each half being matched against a string written out twice.
+   */
+  it('asks for the device it just created', () => {
+    const { args } = buildRepairCommand({ result, settings: CONVERT, caps: CAPS, outputPath: OUT })
+    const asked = valueAfter(args, '-filter_hw_device')
+    expect(valueAfter(args, '-init_hw_device')).toBe(`vulkan=${asked}`)
+    expect(asked).toBe(VULKAN_DEVICE)
   })
 
   it('tags the output BT.2020 PQ, or players show HDR10 as washed-out SDR', () => {
@@ -121,6 +134,23 @@ describe('the command for a profile 5 conversion', () => {
         outputPath: OUT
       })
     ).toThrow(/libplacebo/)
+  })
+
+  /*
+   * “It does not have both” is the same sentence for a build without the
+   * filter, a machine without a Vulkan driver, and a probe asking wrongly.
+   * Only the third is the app’s fault, and for a month it was the answer
+   * everybody got — with nothing on screen to tell them apart.
+   */
+  it('says what the probe saw, when the probe said anything', () => {
+    expect(() =>
+      buildRepairCommand({
+        result,
+        settings: CONVERT,
+        caps: { ...CAPS, libplacebo: false, libplaceboWhy: 'Invalid filter device video-file-fixer.' },
+        outputPath: OUT
+      })
+    ).toThrow(/Invalid filter device video-file-fixer\./)
   })
 
   it('leaves an ordinary re-encode untouched', () => {

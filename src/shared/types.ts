@@ -1722,5 +1722,16 @@ export interface EncoderCapabilities {
    * cannot use it — which is why this is a test run, not a list lookup.
    */
   libplacebo: boolean
+  /**
+   * What the probe printed when libplacebo could not run.
+   *
+   * Swallowing it is how a typo in the probe's own arguments survived a
+   * month: the screen said “this ffmpeg has no working libplacebo”, which was
+   * a true statement about a probe that could never have succeeded, and
+   * indistinguishable from the same sentence on a machine with no Vulkan
+   * driver. A refusal that cannot be read is a refusal that cannot be
+   * checked.
+   */
+  libplaceboWhy?: string
   ffmpegVersion?: string
 }
