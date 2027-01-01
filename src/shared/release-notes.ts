@@ -34,6 +34,34 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.3',
+    headline:
+      'Converting Dolby Vision profile 5 has been refused on every machine since the rename, because of a typo in the check that decides whether it can run.',
+    changes: [
+      {
+        title: 'Profile 5 can be converted again',
+        body:
+          'Before it offers the conversion, the app proves it can run: it builds a Vulkan device, pushes a test ' +
+          'frame through the real filter chain, and believes the result rather than a list of features. The ' +
+          'device is created under a name and the filter then asks for it by that name, and the rename in ' +
+          '0.4.0 rewrote the old product name in both lines and hyphenated one of them. ffmpeg refuses the ' +
+          'whole run when the two differ \u2014 before it has even opened its input \u2014 and the check read that as ' +
+          '\u201cthis ffmpeg cannot do it\u201d. So it said no on every machine and every platform for a month, ' +
+          'whatever the build and the graphics card could actually do. The name is now written once and used ' +
+          'in all three places that need it, which is the only shape that cannot drift again.'
+      },
+      {
+        title: 'And if it still says no, it now says why',
+        body:
+          'This survived a month because the check threw away what ffmpeg told it. \u201cThis ffmpeg has no working ' +
+          'libplacebo\u201d is a true and ordinary sentence on a machine with no Vulkan driver, and it was the same ' +
+          'sentence when the check itself was at fault \u2014 nothing on screen could tell the two apart. What the ' +
+          'test run printed is now kept and shown: under the setting in Settings \u2192 Rules, in the message when ' +
+          'a repair is refused, and in the diagnostics report, which did not mention libplacebo at all.'
+      }
+    ]
+  },
+  {
     version: '1.0.2',
     headline:
       'Asked for MP4, a soundtrack the container cannot hold is re-encoded rather than sending the whole film back to MKV \u2014 and every working file now goes to your temp folder.',
