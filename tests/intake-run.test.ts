@@ -14,7 +14,7 @@
 
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -253,6 +253,103 @@ describe.runIf(enabled)('an arrival, end to end', () => {
       join(series, 'Barry (2018)', 'Season 01', 'Barry - S1E8 - Know Your Truth.m4v')
     )
     expect(existsSync(item.writtenTo!)).toBe(true)
+  }, 180_000)
+
+  /** Sonarr's queue, answering with one finished episode of Barry. */
+  function sonarrSaysReady(folder: string, season: number, episode: number) {
+    return async (request: HttpRequest): Promise<HttpReply> => {
+      if (!request.url.includes('/api/v3/queue')) return { status: 404, text: '{}' }
+      return {
+        status: 200,
+        text: JSON.stringify({
+          records: [
+            {
+              title: `Barry S0${season}E0${episode}`,
+              outputPath: folder,
+              status: 'completed',
+              trackedDownloadState: 'importPending',
+              series: { id: 3, title: 'Barry', year: 2018 },
+              episode: {
+                seasonNumber: season,
+                episodeNumber: episode,
+                title: 'Know Your Truth',
+                airDate: '2018-04-29'
+              }
+            }
+          ]
+        })
+      }
+    }
+  }
+
+  const sonarr = { radarrUrl: '', radarrApiKey: '', sonarrUrl: 'http://sonarr.test', sonarrApiKey: 'key' }
+
+  /*
+   * `Show/Season NN/` is what Plex asks for and what this writes into a
+   * series folder that is not there yet. Into one that is there and keeps
+   * every episode loose, it was writing a second layout beside the first and
+   * splitting the show across both. Plex reads either, so nothing stopped
+   * working — the library was simply half each, and putting it back is a job
+   * by hand.
+   */
+  it('joins the episodes already loose in a series folder rather than starting a Season 01 beside them', async () => {
+    const show = join(series, 'Barry (2018)')
+    await mkdir(show, { recursive: true })
+    await arrive(show, 'Barry - S1E7 - The Audition.m4v')
+
+    const folder = join(watch, 'Barry.S01E08.1080p.WEB')
+    await arrive(folder, 'barry.s01e08.mkv')
+
+    const kit = harness(settings(sonarr), sonarrSaysReady(folder, 1, 8))
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(show, 'Barry - S1E8 - Know Your Truth.m4v'))
+    expect(existsSync(join(show, 'Season 01')), 'no second layout beside the first').toBe(false)
+  }, 180_000)
+
+  /*
+   * And the other way round, which is the reason the test above cannot just
+   * be "use the folder that exists": a folder with season folders in it says
+   * what was intended, whatever else is loose in it.
+   */
+  it('keeps using season folders when the series folder already has one', async () => {
+    const show = join(series, 'Barry (2018)')
+    await mkdir(join(show, 'Season 01'), { recursive: true })
+    await arrive(join(show, 'Season 01'), 'Barry - S1E7 - The Audition.m4v')
+    // A stray loose file as well, which on its own would read as flat.
+    await arrive(show, 'Barry - S1E1 - Chapter One.m4v')
+
+    const folder = join(watch, 'Barry.S01E08.1080p.WEB')
+    await arrive(folder, 'barry.s01e08.mkv')
+
+    const kit = harness(settings(sonarr), sonarrSaysReady(folder, 1, 8))
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(show, 'Season 01', 'Barry - S1E8 - Know Your Truth.m4v'))
+  }, 180_000)
+
+  /*
+   * A folder is not evidence of a layout. `Barry (2018)/` holding a poster
+   * and nothing else says somebody made the folder, not that they keep
+   * episodes loose in it — and the first episode filed into it decides the
+   * layout for every one after, so guessing wrong here is the expensive
+   * guess. Three things have to hold, and "holds media directly" is one.
+   */
+  it('still uses a season folder when the series folder is there but holds no episodes', async () => {
+    const show = join(series, 'Barry (2018)')
+    await mkdir(show, { recursive: true })
+    await writeFile(join(show, 'poster.jpg'), 'not an episode')
+
+    const folder = join(watch, 'Barry.S01E08.1080p.WEB')
+    await arrive(folder, 'barry.s01e08.mkv')
+
+    const kit = harness(settings(sonarr), sonarrSaysReady(folder, 1, 8))
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(show, 'Season 01', 'Barry - S1E8 - Know Your Truth.m4v'))
   }, 180_000)
 
   /*

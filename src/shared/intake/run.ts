@@ -29,7 +29,7 @@ import type {
   MetadataEdit,
   RepairMode
 } from '../types.js'
-import { adviseProblem, explainProblem, nameFor } from '../plex/naming.js'
+import { adviseProblem, explainProblem, isSeasonFolder, nameFor } from '../plex/naming.js'
 import type { HttpReply, HttpRequest, MetadataMatch, MetadataQuery } from '../metadata/providers/types.js'
 import { isProblem } from '../metadata/providers/types.js'
 import { newId } from '../ids.js'
@@ -52,8 +52,8 @@ import {
   type DownloadService
 } from '../metadata/providers/queue.js'
 import { judge } from '../plex/bulk-metadata.js'
-import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, readiness, sight, type Sighting } from './watch.js'
-import { placementFor, type Placement } from './place.js'
+import { INTAKE_HOLD_FOLDER, INTAKE_WORKING_FOLDER, isMedia, readiness, sight, type Sighting } from './watch.js'
+import { placementFor, seriesFolder, type Placement, type SeriesLayout } from './place.js'
 import { complianceOf } from './compliance.js'
 import {
   canBeDismissedByRule,
@@ -584,7 +584,7 @@ export class IntakeRun {
     }
 
     const tags = tagsFor(match)
-    const placement = this.placementFor(match, tags, item)
+    const placement = await this.placementFor(match, tags, item)
     if (placement.kind === 'problem') {
       this.put(this.hold({ ...item, match }, [placement.why]))
       return
@@ -642,18 +642,75 @@ export class IntakeRun {
     return { match: isProblem(full) ? exact : full }
   }
 
-  private placementFor(match: MetadataMatch, tags: Record<string, string>, item: IntakeItem): Placement {
+  private async placementFor(
+    match: MetadataMatch,
+    tags: Record<string, string>,
+    item: IntakeItem
+  ): Promise<Placement> {
     const { host, settings } = this.deps
+    const isEpisode = isEpisodeMatch(match)
     return placementFor({
       tags,
       sourceStem: host.paths.basename(item.fileName, host.paths.extname(item.fileName)),
       roots: { movies: settings.intakeMoviesRoot, series: settings.intakeSeriesRoot },
       templates: { movie: settings.movieTemplate, episode: settings.episodeTemplate },
-      isEpisode: isEpisodeMatch(match),
+      isEpisode,
       seriesYear: match.year,
+      seriesLayout: isEpisode ? await this.seriesLayoutOf(tags.show, match.year) : undefined,
       join: host.paths.join,
       isAbsolute: host.paths.isAbsolute
     })
+  }
+
+  /** One answer per series folder for the life of the run; see `seriesLayoutOf`. */
+  private readonly layouts = new Map<string, SeriesLayout>()
+
+  /**
+   * Whether the series folder already there keeps its episodes loose.
+   *
+   * The placer writes `Show/Season 01/`, which is what Plex asks for. Into a
+   * folder that already holds every episode loose, that writes a second
+   * layout beside the first and splits the show across both. Plex reads
+   * either one, so nothing stops working; the library is simply half each,
+   * and putting it back is a job by hand. So an existing folder wins.
+   *
+   * Narrow on purpose. Three things all have to hold: the folder is there,
+   * it holds media directly, and it holds no season folder. A show nothing
+   * has filed yet gets the layout Plex asks for, which is the whole of what
+   * this did before. A folder that has both gets `nested`, because the
+   * season folders are the part that says what was intended.
+   *
+   * `isSeasonFolder` rather than a match on what the placer writes: a
+   * library built by another tool writes `S02`, and a folder this failed to
+   * recognise would be read as loose and have an episode dropped beside the
+   * season folders.
+   *
+   * Cached because a season of eight episodes asks eight times, and a
+   * listing of a show folder on a share is a round trip. It is an economy
+   * and not a correctness device — the answer happens to be stable under
+   * the run's own writes either way, since the first episode filed leaves
+   * behind exactly the evidence the next one reads the same way — but it
+   * does mean nothing has to reason about that.
+   */
+  private async seriesLayoutOf(show: string | undefined, year: string | undefined): Promise<SeriesLayout> {
+    const { host, settings } = this.deps
+    const root = settings.intakeSeriesRoot.trim()
+    const folder = seriesFolder((show ?? '').trim(), year)
+    if (root === '' || folder === '') return 'nested'
+
+    const directory = host.paths.join(root, folder)
+    const known = this.layouts.get(directory)
+    if (known) return known
+
+    const entries = await host.list(directory).catch(() => undefined)
+    const answer: SeriesLayout =
+      entries === undefined ||
+      entries.some((entry) => entry.isDirectory && isSeasonFolder(entry.name)) ||
+      !entries.some((entry) => !entry.isDirectory && isMedia(entry.name, settings.mediaExtensions))
+        ? 'nested'
+        : 'flat'
+    this.layouts.set(directory, answer)
+    return answer
   }
 
   /**
@@ -677,11 +734,11 @@ export class IntakeRun {
    * is actually being written. That is the pre-existing behaviour and it is
    * only ever reached by somebody who has not set a library up.
    */
-  private libraryFolderFor(
+  private async libraryFolderFor(
     tags: Record<string, string>,
     isEpisode: boolean,
     item: IntakeItem
-  ): string | undefined {
+  ): Promise<string | undefined> {
     const { host, settings } = this.deps
     const placed = placementFor({
       tags,
@@ -690,6 +747,11 @@ export class IntakeRun {
       templates: { movie: settings.movieTemplate, episode: settings.episodeTemplate },
       isEpisode,
       seriesYear: item.match?.year,
+      // The same question the placement asked, and it has to be the same
+      // answer: the neighbours worth asking are the ones in the folder the
+      // file is going into, and in a loose library that is the series
+      // folder rather than a season folder that does not exist.
+      seriesLayout: isEpisode ? await this.seriesLayoutOf(tags.show, item.match?.year) : undefined,
       join: host.paths.join,
       isAbsolute: host.paths.isAbsolute
     })
@@ -979,7 +1041,7 @@ export class IntakeRun {
      * request and places by hand a minute later is the same film either way,
      * and its neighbours are the same neighbours.
      */
-    const lookIn = this.libraryFolderFor(tags, isEpisode, item) ?? home
+    const lookIn = (await this.libraryFolderFor(tags, isEpisode, item)) ?? home
     /*
      * Matroska has no attached-picture disposition and no `covr` to write
      * into, so a file on its way to one is not given a picture at all —

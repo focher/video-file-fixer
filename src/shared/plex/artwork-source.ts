@@ -47,6 +47,7 @@ import { isOurs } from '../intake/watch.js'
 import { guessEpisode } from '../tmdb.js'
 import type { AppSettings, ArtworkShape } from '../types.js'
 import { readArtwork, sniffArtwork, type Artwork } from './itunes-atoms.js'
+import { isSeasonFolder } from './naming.js'
 
 export interface ArtworkRequest {
   /** The folder the finished file will sit in; it may not exist yet. */
@@ -345,23 +346,6 @@ function sameFilm(fileStem: string, stem: string): boolean {
   const rest = fileStem.slice(stem.length)
   if (rest.startsWith(' {')) return true
   return rest.startsWith(' - ') && !isExtraSuffix(rest.slice(3))
-}
-
-/**
- * A folder named `Season 2`, `Season 02`, `S02` or `Specials`, which sits
- * under its show.
- *
- * `S02` is here because libraries built by other tools write it that way and
- * this one reads them; `place.ts` only ever writes `Season NN`. Unrecognised,
- * the folder reads as the show itself, so the scan never walks up to the
- * other seasons and an episode whose own season carries nothing finds
- * nothing. `Series 2` and `Staffel 2` are still not recognised: no library
- * here is laid out that way, and widening this is the one direction that
- * costs something — a folder wrongly taken for a season sends the scan up a
- * level, into whatever else is there.
- */
-function isSeasonFolder(name: string): boolean {
-  return /^(s(eason)?[\s._-]*\d+|specials)$/i.test(name.trim())
 }
 
 interface Candidate {

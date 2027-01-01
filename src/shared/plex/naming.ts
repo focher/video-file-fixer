@@ -264,3 +264,27 @@ export function explainProblem(problem: NamingProblem): string {
       return 'This pattern is all punctuation a filesystem will not take, so files keep the names they have.'
   }
 }
+
+/**
+ * A folder named `Season 2`, `Season 02`, `S02` or `Specials`, which sits
+ * under its show.
+ *
+ * `S02` is here because libraries built by other tools write it that way and
+ * this one reads them; `place.ts` only ever writes `Season NN`. Unrecognised,
+ * the folder reads as the show itself, so the artwork scan never walks up to
+ * the other seasons and an episode whose own season carries nothing finds
+ * nothing. `Series 2` and `Staffel 2` are still not recognised: no library
+ * here is laid out that way, and widening this is the one direction that
+ * costs something — a folder wrongly taken for a season sends the scan up a
+ * level, into whatever else is there.
+ *
+ * It lives here rather than beside either of its callers because they have
+ * to agree. The artwork scan reads a folder to decide whether to walk up
+ * from it, and the intake placer reads the same folder to decide whether a
+ * series is laid out in seasons at all — two answers about one folder, and
+ * a library the scan called nested and the placer called flat would have
+ * the arrival filed where its own neighbours are not looked for.
+ */
+export function isSeasonFolder(name: string): boolean {
+  return /^(s(eason)?[\s._-]*\d+|specials)$/i.test(name.trim())
+}

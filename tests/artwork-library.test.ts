@@ -1044,6 +1044,54 @@ describe('how the bridge wires it up', () => {
     expect(source.indexOf('posters.stage(')).toBeLessThan(source.indexOf('edits: withPicture'))
   })
 
+  /*
+   * The seam the ladder's own tests cannot reach.
+   *
+   * `artworkFinder` refuses a neighbour from another series, and that
+   * refusal is tested thoroughly — but only ever by handing the finder a
+   * `show` directly. Whether anything in `src/` ever hands it one is a
+   * different question, and nothing asked it. A caller that stopped
+   * passing `show` would leave every one of those tests green and put a
+   * Landman poster into an episode of Yellowstone.
+   *
+   * So this goes through `libraryArtwork` with a flat `TV Shows/` folder
+   * holding two series, which is the shape the filter exists for. Under
+   * `Show/Season NN/` the folder is already one show and the filter has
+   * nothing to do.
+   */
+  it.skipIf(!enabled)('tells the ladder whose episode it is, so a flat folder cannot cross series', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    // One series with a picture, one without, side by side in one folder.
+    await film(join(library, 'Landman - S01E01.m4v'), art)
+    const wanted = await film(join(library, 'Yellowstone - S01E02.m4v'))
+
+    const { posters, asked } = kit(settings())
+    const staged = await posters.stage({
+      file: await probe(wanted),
+      targetContainer: 'mp4',
+      mode: 'safe-remux'
+    })
+
+    expect(staged, 'a neighbour from another series is not this episode’s poster').toBeUndefined()
+    expect(asked(), 'and with no match to ask about, no service was troubled').toEqual([])
+  })
+
+  it.skipIf(!enabled)('still takes a neighbour from the same series in that flat folder', async () => {
+    const art = await poster(join(dir, 'poster.jpg'), 'red', '200x300')
+    await film(join(library, 'Yellowstone - S01E01.m4v'), art)
+    const wanted = await film(join(library, 'Yellowstone - S01E02.m4v'))
+
+    const { posters } = kit(settings())
+    const staged = await posters.stage({
+      file: await probe(wanted),
+      targetContainer: 'mp4',
+      mode: 'safe-remux'
+    })
+
+    expect(staged?.from, 'the same-series neighbour answered').toBe('the other files in Season 1')
+    expect(staged?.path).toBeDefined()
+  })
+
   it('stages against the mode the repair will actually run in', async () => {
     const source = await readFile(bridge, 'utf8')
     expect(source).toContain('const runAs = repairModeFor(')

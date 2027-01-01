@@ -7,6 +7,10 @@
  *   Movies/Dune (2021)/Dune (2021).m4v
  *   TV Shows/Barry (2018)/Season 01/Barry - S1E8 - Know Your Truth.m4v
  *
+ * Unless the series folder is already there and already keeps its episodes
+ * loose, in which case the episode joins them rather than starting a second
+ * layout beside the first. See `SeriesLayout`.
+ *
  * The folder a film sits in is named the same as the film, which is not
  * decoration: Plex matches on the folder as well as the file, and a film alone
  * in a folder of its own is the arrangement that survives a subtitle, a
@@ -60,10 +64,35 @@ export interface PlacementRequest {
   isEpisode: boolean
   /** The series' own year, which is not in the tags — those carry the air date. */
   seriesYear?: string
+  /**
+   * How the series folder this episode belongs to is already laid out, where
+   * it is already there.
+   *
+   * Absent — a series nothing has filed yet — the answer is `nested`, which
+   * is the layout Plex asks for and the one this has always written.
+   *
+   * The caller reads it off the disk, because this function does not touch
+   * one: every other answer it gives is arithmetic on a name, and making it
+   * asynchronous to ask about a folder would put IO into the one place in
+   * the feature that has none. See `IntakeRun.seriesLayoutOf`.
+   */
+  seriesLayout?: SeriesLayout
   /** Path arithmetic for the machine the library is on. */
   join: (...parts: string[]) => string
   isAbsolute: (value: string) => boolean
 }
+
+/**
+ * How a series folder keeps its episodes.
+ *
+ * `nested` is `Show/Season 01/`, which is what Plex asks for and what this
+ * writes into a folder that is not there yet. `flat` is every episode loose
+ * in the series folder, which plenty of libraries are — and into one of
+ * those, writing the nested layout would split the show across two layouts
+ * and leave somebody a job by hand. Plex reads both; a library that is half
+ * each is the harm.
+ */
+export type SeriesLayout = 'nested' | 'flat'
 
 /**
  * The season folder, in the form Plex reads.
@@ -131,9 +160,13 @@ export function placementFor(request: PlacementRequest): Placement {
     return { kind: 'problem', why: 'This is an episode, but nothing said which season it is in.' }
   }
 
+  // The season is still required in the loose case. It is not in the path
+  // any more, but it is in the file's name under every shipped pattern, and
+  // an episode that cannot say which season it is in is not one to name.
+  const series = join(root, folder)
   return {
     kind: 'ok',
-    directory: join(root, folder, seasonFolder(Number(season))),
+    directory: request.seriesLayout === 'flat' ? series : join(series, seasonFolder(Number(season))),
     stem: named.stem,
     isEpisode: true
   }

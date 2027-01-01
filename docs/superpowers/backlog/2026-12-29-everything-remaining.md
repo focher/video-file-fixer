@@ -154,13 +154,17 @@ else.
 
 ---
 
-## Parked, and staying parked unless asked
+## Parked — both done, 2026-12-31
 
-These are not in the list above and are not started without the user saying
-so.
+The user asked for the backlog to be cleared, so neither is parked any more.
 
-- `place.ts` writing `Show/Season NN/` into a flat library.
+- `place.ts` writing `Show/Season NN/` into a flat library. **Done.** An
+  existing series folder that keeps its episodes loose now wins; a new one,
+  or one that already has a season folder, gets the Plex layout as before.
 - Thai wrongly assigned `WIDE_LINE_LIMIT = 16` in the cue splitter.
+  **Done.** "No space to break at" and "twice as wide" were one predicate
+  and are now two. Thai keeps the first and gets the full forty-two, and no
+  break lands before a combining mark.
 
 ---
 

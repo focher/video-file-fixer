@@ -794,6 +794,14 @@ series get a folder per series, then `Season 01`, `Season 02`, and `Specials`
 for season zero — which is the layout Plex asks for. Leave a root empty and
 files of that kind are held rather than filed.
 
+**A series folder that already exists wins.** If the show's folder is there
+and keeps every episode loose in it — no `Season 01`, no `S02`, no
+`Specials` — the arrival joins them rather than starting a season folder
+beside them. Plex reads either layout, so the harm is not that something
+stops working; it is a library that is half one thing and half the other,
+which is a job by hand to undo. A show nothing has filed yet, or one whose
+folder already has a season folder in it, gets the layout above.
+
 A file crosses the conveyor in stages, and the row says which one it is in and
 how long it has been there:
 

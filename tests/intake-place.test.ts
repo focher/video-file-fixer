@@ -95,6 +95,62 @@ describe('an episode', () => {
     })
   })
 
+  /*
+   * The layout Plex asks for is the layout this writes — into a series
+   * folder that does not exist yet. Into one that does, and that keeps its
+   * episodes loose, it would be writing a second layout beside the first
+   * and splitting the show across both. Plex reads either, so nothing
+   * breaks; the library is simply half one thing and half another, and
+   * putting it back is a job by hand.
+   *
+   * So the existing folder wins where there is one. The caller reads the
+   * layout off the disk; this takes the answer.
+   */
+  it('goes loose in the series folder when that folder already keeps them loose', () => {
+    const where = placementFor({
+      ...base,
+      isEpisode: true,
+      seriesYear: '2018',
+      seriesLayout: 'flat',
+      tags: { show: 'Barry', season_number: '1', episode_id: '8', title: 'Know Your Truth' }
+    })
+    expect(where).toEqual({
+      kind: 'ok',
+      directory: '/library/TV Shows/Barry (2018)',
+      stem: 'Barry - S1E8 - Know Your Truth',
+      isEpisode: true
+    })
+  })
+
+  it('goes under a season folder when the series folder is nested, or is not there at all', () => {
+    for (const seriesLayout of ['nested', undefined] as const) {
+      const where = placementFor({
+        ...base,
+        isEpisode: true,
+        seriesYear: '2018',
+        seriesLayout,
+        tags: { show: 'Barry', season_number: '1', episode_id: '8', title: 'Know Your Truth' }
+      })
+      expect(where.kind === 'ok' && where.directory).toBe('/library/TV Shows/Barry (2018)/Season 01')
+    }
+  })
+
+  /*
+   * A loose layout does not excuse a missing season number. The number is
+   * not in the path any more, but it is still in the file's name under every
+   * shipped pattern, and a file that cannot say which season it is in is not
+   * one this should be naming.
+   */
+  it('is still refused without a season number, loose layout or not', () => {
+    const where = placementFor({
+      ...base,
+      isEpisode: true,
+      seriesLayout: 'flat',
+      tags: { show: 'Barry', episode_id: '8', title: 'Know Your Truth' }
+    })
+    expect(where.kind).toBe('problem')
+  })
+
   it('drops the year from the folder when nothing says one', () => {
     const where = placementFor({
       ...base,
