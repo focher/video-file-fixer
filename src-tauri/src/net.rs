@@ -99,10 +99,24 @@ const ENDPOINT_KEYS: &[&str] = &[
     "bazarrUrl",
 ];
 
-/// Enough for any reply here. A subtitle is kilobytes and a model's answer is
-/// smaller; this exists so that a wrong address cannot pull something enormous
-/// into memory.
+/// Enough for almost any reply here. A subtitle is kilobytes and a model's
+/// answer is smaller; this exists so that a wrong address cannot pull
+/// something enormous into memory.
 const MAX_REPLY_BYTES: usize = 8 * 1024 * 1024;
+
+/// The ceiling for a reply the caller has said in advance will be large.
+///
+/// Radarr and Sonarr answer "what is in your library" with the whole library
+/// in one reply, and there is no paged or filtered endpoint that can match a
+/// file by path — so the size is inherent to the question, not a sign that
+/// something has gone wrong. The default above was written for subtitles and
+/// model replies and had never heard of it: a library past eight megabytes
+/// failed every identify, fell through to the history endpoint, and cost a
+/// wasted multi-megabyte download each time.
+///
+/// Still bounded, and still chosen here rather than by the caller: `large`
+/// says which question is being asked, not how many bytes to allow.
+const MAX_LARGE_REPLY_BYTES: usize = 64 * 1024 * 1024;
 
 /// A ceiling on what may be posted, well above the 25 MB the speech endpoints
 /// accept and well below a film.
@@ -125,6 +139,14 @@ pub struct Request {
     /// undecoded for the page to work out what it is.
     #[serde(default)]
     binary: bool,
+    /// This reply is a whole library and is expected to be big.
+    ///
+    /// Raises the ceiling to `MAX_LARGE_REPLY_BYTES` for this one request.
+    /// Set by the handful of callers that ask a question whose honest answer
+    /// is megabytes; everything else keeps the smaller limit, which is the
+    /// point of it being per-request rather than simply raised.
+    #[serde(default)]
+    large: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -268,19 +290,59 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|error| error.to_string())
 }
 
-async fn finish(response: reqwest::Response, binary: bool) -> Result<Reply, String> {
-    let status = response.status().as_u16();
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|error| format!("the reply could not be read: {error}"))?;
+/// The ceiling this reply is held to.
+///
+/// Taken as the question being asked rather than as a number, and resolved
+/// here, so no call site can pick the wrong constant — the one that used to
+/// be passed in was a choice made three lines from the only test that could
+/// have checked it, and a mutation putting `MAX_REPLY_BYTES` in both arms
+/// went unnoticed.
+fn limit_for(large: bool) -> usize {
+    if large {
+        MAX_LARGE_REPLY_BYTES
+    } else {
+        MAX_REPLY_BYTES
+    }
+}
 
-    if bytes.len() > MAX_REPLY_BYTES {
-        return Err("that address sent more than this expects".to_string());
+async fn finish(mut response: reqwest::Response, binary: bool, large: bool) -> Result<Reply, String> {
+    let status = response.status().as_u16();
+    let limit = limit_for(large);
+
+    /*
+     * Read in chunks and stop at the limit, rather than buffering the whole
+     * reply and measuring it afterwards.
+     *
+     * `response.bytes()` pulled every byte into memory first and only then
+     * asked whether it was too many — so the guard that exists to stop
+     * something enormous being pulled into memory pulled it into memory and
+     * then threw it away, having prevented nothing and paid for all of it.
+     * Dropping the response here closes the connection, so an answer that
+     * runs away is cut off mid-flight.
+     *
+     * A server that declares the size saves even the first chunk.
+     */
+    if let Some(declared) = response.content_length() {
+        if declared > limit as u64 {
+            return Err("that address sent more than this expects".to_string());
+        }
+    }
+
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        let chunk = response
+            .chunk()
+            .await
+            .map_err(|error| format!("the reply could not be read: {error}"))?;
+        let Some(chunk) = chunk else { break };
+        if bytes.len() + chunk.len() > limit {
+            return Err("that address sent more than this expects".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
     if binary {
-        Ok(Reply { status, text: None, bytes: Some(bytes.to_vec()) })
+        Ok(Reply { status, text: None, bytes: Some(bytes) })
     } else {
         Ok(Reply {
             status,
@@ -329,7 +391,7 @@ pub async fn net_fetch(app: AppHandle, request: Request, following: bool) -> Res
         .await
         .map_err(|error| describe(&request.url, &error))?;
 
-    finish(response, request.binary).await
+    finish(response, request.binary, request.large).await
 }
 
 /// Post a file from disk as a multipart form.
@@ -411,7 +473,7 @@ pub async fn net_upload(app: AppHandle, request: Upload, path: String) -> Result
         .await
         .map_err(|error| describe(&request.url, &error))?;
 
-    finish(response, false).await
+    finish(response, false, false).await
 }
 
 /// What went wrong, named by the host rather than by the library.
@@ -495,6 +557,101 @@ pub(crate) mod url_lite {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /*
+     * A reply that arrives in pieces and never says how big it is.
+     *
+     * This is the shape that matters in practice. A gzipped JSON reply comes
+     * back chunked, so `content_length()` is `None` and the cheap check
+     * before the loop cannot fire — the loop is the only thing standing
+     * between a runaway answer and memory. Built from a stream rather than a
+     * `Vec`, because `reqwest::Response::from` takes the length from the body
+     * it is handed and would declare one either way.
+     */
+    fn streamed_reply(chunk: usize, chunks: usize) -> reqwest::Response {
+        let pieces: Vec<Result<bytes::Bytes, std::io::Error>> =
+            (0..chunks).map(|_| Ok(bytes::Bytes::from(vec![b'x'; chunk]))).collect();
+        let body = reqwest::Body::wrap_stream(futures_util::stream::iter(pieces));
+        let response = http::Response::new(body);
+        let response = reqwest::Response::from(response);
+        assert!(response.content_length().is_none(), "the fixture declared a length");
+        response
+    }
+
+    /// The guard that actually runs against Radarr, which answers chunked.
+    #[tokio::test]
+    async fn a_reply_with_no_declared_length_is_still_cut_off() {
+        let under = streamed_reply(1024, 8);
+        assert!(finish(under, true, false).await.is_ok());
+
+        // Two megabytes at a time until it goes past eight. Nothing declared
+        // the size, so only the running total can stop it.
+        let over = streamed_reply(2 * 1024 * 1024, 5);
+        assert_eq!(
+            finish(over, true, false).await.unwrap_err(),
+            "that address sent more than this expects"
+        );
+    }
+
+    /// Cut off part-way, not after the whole thing has been taken in.
+    #[tokio::test]
+    async fn it_stops_before_reading_everything_it_was_sent() {
+        let mut read = 0usize;
+        let pieces: Vec<Result<bytes::Bytes, std::io::Error>> = (0..64)
+            .map(|_| Ok(bytes::Bytes::from(vec![b'x'; 1024 * 1024])))
+            .collect();
+        let counted = futures_util::StreamExt::inspect(futures_util::stream::iter(pieces), move |piece| {
+            if let Ok(piece) = piece {
+                read += piece.len();
+                assert!(read <= MAX_REPLY_BYTES + 1024 * 1024, "kept reading past the ceiling");
+            }
+        });
+        let response = reqwest::Response::from(http::Response::new(reqwest::Body::wrap_stream(counted)));
+        assert!(finish(response, true, false).await.is_err());
+    }
+
+    /// A reply of `size` bytes, as `finish` would receive it from the wire.
+    fn reply_of(size: usize) -> reqwest::Response {
+        reqwest::Response::from(http::Response::new(vec![b'x'; size]))
+    }
+
+    /*
+     * The guard that refused Radarr's library.
+     *
+     * Eight megabytes was sized for subtitles and model answers. Radarr
+     * answers "what is in your library" with the whole library, and there is
+     * no paged or path-filtered endpoint to ask instead — so a library past
+     * the ceiling failed every identify. `large` raises it for that question
+     * and leaves every other request where it was.
+     */
+    #[tokio::test]
+    async fn an_ordinary_reply_is_held_to_the_smaller_ceiling() {
+        assert!(finish(reply_of(MAX_REPLY_BYTES), true, false).await.is_ok());
+        let over = finish(reply_of(MAX_REPLY_BYTES + 1), true, false).await;
+        assert_eq!(over.unwrap_err(), "that address sent more than this expects");
+    }
+
+    #[tokio::test]
+    async fn a_large_reply_is_allowed_past_it() {
+        // The size that failed in the field: over the ordinary ceiling, well
+        // under the one a declared-large request gets.
+        let library = MAX_REPLY_BYTES + 1;
+        assert!(finish(reply_of(library), true, false).await.is_err());
+        assert!(finish(reply_of(library), true, true).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn even_a_large_one_is_bounded() {
+        let over = finish(reply_of(MAX_LARGE_REPLY_BYTES + 1), true, true).await;
+        assert_eq!(over.unwrap_err(), "that address sent more than this expects");
+    }
+
+    /// What came back is what was sent, not merely the right length.
+    #[tokio::test]
+    async fn the_bytes_survive_the_counting() {
+        let reply = finish(reply_of(1024), true, false).await.unwrap();
+        assert_eq!(reply.bytes.as_deref(), Some(&[b'x'; 1024][..]));
+    }
 
     fn configured() -> Vec<String> {
         vec![

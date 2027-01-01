@@ -412,6 +412,47 @@ describe('what the diagnostics report says about arrivals', () => {
     return buildDiagnosticsReport({ jobs: [], arrivals: items, trace: false })
   }
 
+  /*
+   * The question the report could not answer.
+   *
+   * A user saw an arrival headed for `Z:\\Movies\\.videofilefixer-intake` with
+   * their Output folder set somewhere else entirely, and asked whether that
+   * was a bug. It is not — intake files under its own roots and ignores the
+   * Output section on purpose — but nothing in the report said so, or said
+   * what those roots were, so the answer needed the code rather than the
+   * report. These four lines are what makes it answerable.
+   */
+  it('says where arrivals are filed, which is not where Output points', () => {
+    const text = buildDiagnosticsReport({
+      jobs: [],
+      arrivals: [arrival()],
+      trace: false,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        intakeMoviesRoot: 'Z:\\Movies',
+        intakeSeriesRoot: 'Z:\\TV Shows',
+        intakeHoldFolder: '',
+        outputPlacement: 'output-dir',
+        outputDirectory: 'C:\\Users\\USER\\Desktop\\New Media'
+      }
+    })
+    expect(text).toContain('films      Z:\\Movies')
+    expect(text).toContain('episodes   Z:\\TV Shows')
+    expect(text).toContain('.videofilefixer-intake folder under the root above, never the Output folder')
+    // The hold folder left empty says what happens instead of naming nothing.
+    expect(text).toMatch(/hold {7}\(a \.videofilefixer-hold folder/)
+  })
+
+  it('says when films have nowhere to go, rather than printing an empty root', () => {
+    const text = buildDiagnosticsReport({
+      jobs: [],
+      arrivals: [arrival()],
+      trace: false,
+      settings: { ...DEFAULT_SETTINGS, intakeMoviesRoot: '', intakeSeriesRoot: '' }
+    })
+    expect(text).toContain('films      (not set — films are held rather than placed)')
+  })
+
   it('names the file, the folder and how long it has been stuck', () => {
     const text = report([arrival()])
     expect(text).toContain('## Arrivals (1)')

@@ -75,7 +75,9 @@ export const sonarr: MetadataProvider = {
     const state = ready(credential)
     if ('problem' in state) return state
     if (query.kind !== 'tv') return { problem: 'Sonarr only knows about series; this is a film.' }
-    return { url: `${state.base}/api/v3/series`, headers: header(credential) }
+    // The whole series library in one reply, for the same reason Radarr's is:
+    // it is the only call that can match a file by where it sits.
+    return { url: `${state.base}/api/v3/series`, headers: header(credential), large: true }
   },
 
   readSearch(reply, query) {

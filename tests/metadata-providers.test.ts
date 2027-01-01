@@ -118,6 +118,24 @@ describe('radarr', () => {
     expect(request.url).toBe('http://nas:7878/api/v3/movie?tmdbId=438631')
   })
 
+  /*
+   * The transport caps a reply at eight megabytes, which was sized for
+   * subtitles. A real library of 3,218 files went past it, so every identify
+   * by path failed with "that address sent more than this expects", fell
+   * through to the history endpoint, and paid for the download anyway. The
+   * whole-library call has to say it is a big one; the narrowed call must
+   * not, or the ceiling stops meaning anything.
+   */
+  it('declares the whole-library call large, and the narrowed one not', () => {
+    const whole = radarr.search(query, KEY)
+    if (isProblem(whole)) throw new Error(whole.problem)
+    expect(whole.large).toBe(true)
+
+    const one = radarr.search({ ...query, tmdbId: 438631 }, KEY)
+    if (isProblem(one)) throw new Error(one.problem)
+    expect(one.large).toBeUndefined()
+  })
+
   it('refuses an episode rather than answering about one', () => {
     expect(isProblem(radarr.search({ kind: 'tv' }, KEY))).toBe(true)
   })
@@ -245,6 +263,9 @@ describe('sonarr', () => {
     const request = sonarr.search(query, KEY)
     if (isProblem(request)) throw new Error(request.problem)
     expect(request.url).toBe('http://nas:7878/api/v3/series')
+    // The whole library in one reply, the same as Radarr's and for the same
+    // reason: it is the only call that can match a file by where it sits.
+    expect(request.large).toBe(true)
   })
 
   it('refuses a film', () => {

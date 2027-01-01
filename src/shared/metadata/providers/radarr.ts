@@ -16,7 +16,9 @@
  * megabytes for a large one. That is the only call Radarr offers that can
  * match a path — there is no "which film is this file" endpoint — and it is
  * one request rather than a search per file, so it is the cheaper shape
- * despite the size.
+ * despite the size. The request says `large` for that reason: the transport's
+ * ordinary eight-megabyte ceiling was sized for subtitles, and a library past
+ * it failed every identify with "that address sent more than this expects".
  *
  * The library is not the whole of what Radarr knows, though, and for a file
  * that has just landed it is the wrong half: a download Radarr is still
@@ -59,12 +61,18 @@ export const radarr: MetadataProvider = {
     // A tmdbId narrows the reply to one film, which is worth doing whenever
     // something already knows it. Otherwise the whole library comes back and
     // the match is made here, against the path.
-    const url =
-      query.tmdbId != null
-        ? `${base}/api/v3/movie?tmdbId=${encodeURIComponent(String(query.tmdbId))}`
-        : `${base}/api/v3/movie`
+    const whole = query.tmdbId == null
+    const url = whole
+      ? `${base}/api/v3/movie`
+      : `${base}/api/v3/movie?tmdbId=${encodeURIComponent(String(query.tmdbId))}`
 
-    return { url, headers: { 'X-Api-Key': credential.apiKey, Accept: 'application/json' } }
+    // Only the unfiltered call is the whole library; narrowed to one film the
+    // reply is a few kilobytes and wants the ordinary ceiling.
+    return {
+      url,
+      headers: { 'X-Api-Key': credential.apiKey, Accept: 'application/json' },
+      ...(whole ? { large: true } : {})
+    }
   },
 
   readSearch(reply, query) {

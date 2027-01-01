@@ -33,6 +33,18 @@ export interface HttpRequest {
    * one request that fetches the subtitle itself has to come back undecoded.
    */
   binary?: boolean
+  /**
+   * This reply is a whole library and will be big.
+   *
+   * The transport caps a reply at eight megabytes, which was sized for
+   * subtitles and model answers. Radarr and Sonarr answer "what is in your
+   * library" with the entire library in one document, and there is no paged
+   * or path-filtered endpoint to ask instead — so past a few hundred films
+   * the cap refused the only call that could identify a file by where it
+   * sits. This raises it for that question alone. The size it raises it to
+   * lives on the native side; this only says which question is being asked.
+   */
+  large?: boolean
 }
 
 /** What a reply looked like. */

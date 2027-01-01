@@ -541,8 +541,29 @@ function describePerformanceSettings(settings: AppSettings): string[] {
  * Paths are printed whole, like everywhere else in this report — a watch
  * folder nobody can see the name of is half an answer.
  */
-function describeArrivals(items: readonly IntakeItem[], now: number): string[] {
+function describeArrivals(items: readonly IntakeItem[], settings: AppSettings | undefined, now: number): string[] {
   const out: string[] = []
+
+  /*
+   * Where arrivals are filed, which is not where the Output settings point.
+   *
+   * An arrival is converted into `.videofilefixer-intake` under the root it
+   * is headed for — staged on the destination's own volume, so putting it in
+   * place at the end is a rename rather than a second copy of a film — and
+   * the Output section's placement and directory are deliberately not
+   * consulted. A user reading a destination of `Z:\\Movies\\.videofilefixer-intake`
+   * with their output folder set to somewhere else entirely had no way to
+   * tell from this report whether that was the design or a fault, because
+   * the roots that decide it were the one thing it did not print.
+   */
+  if (settings) {
+    out.push(`films      ${settings.intakeMoviesRoot || '(not set — films are held rather than placed)'}`)
+    out.push(`episodes   ${settings.intakeSeriesRoot || '(not set — episodes are held rather than placed)'}`)
+    out.push(
+      `hold       ${settings.intakeHoldFolder || '(a .videofilefixer-hold folder under the root it would have gone to)'}`
+    )
+    out.push('staged in  a .videofilefixer-intake folder under the root above, never the Output folder')
+  }
 
   const byStage = new Map<string, number>()
   for (const item of items) {
@@ -627,7 +648,7 @@ export function buildDiagnosticsReport(context: DiagnosticsContext): string {
     out.push(
       ...(context.arrivals.length === 0
         ? ['(nothing is on the conveyor — the watch folders hold nothing new)']
-        : describeArrivals(context.arrivals, Date.now()))
+        : describeArrivals(context.arrivals, settings, Date.now()))
     )
   }
 
