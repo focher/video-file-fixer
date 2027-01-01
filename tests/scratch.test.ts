@@ -101,10 +101,17 @@ describe('chooseScratch', () => {
     })
   })
 
-  it('refuses a folder on the same volume as the destination, which would only add a copy', async () => {
+  /*
+   * This used to be a refusal, on the grounds that staging somewhere that
+   * shares a volume with the destination buys a second write of the film.
+   * It did, while promotion was always a byte copy. Promotion renames when
+   * it can now, so the second write is not there to save — and the temp
+   * folder is used, which is what setting one asks for.
+   */
+  it('uses a folder on the same volume, now that promoting it is a rename', async () => {
     const host = hostWithVolumes({ '/': 1 })
     expect(await chooseScratch('/library/Film.mkv', settings({ scratchDirectory: '/scratch' }), host)).toEqual({
-      refusal: 'same-volume'
+      directory: '/scratch'
     })
   })
 
@@ -132,19 +139,19 @@ describe('chooseScratch', () => {
   })
 
   /*
-   * An output directory that mirrors the library has a folder per film, so
-   * the first repair into one is asked which volume a folder that does not
-   * exist yet is on. Answering "we could not tell" there would make the
-   * scratch folder copy a file onto the volume it was already on.
+   * The destination no longer enters into it at all. A folder that does not
+   * exist yet used to need a walk up to one that did, so its volume could be
+   * compared; there is nothing to compare now, and a first repair into a
+   * per-film output folder is answered the same as any other.
    */
-  it('looks at the nearest folder that exists when the destination has not been made yet', async () => {
+  it('does not care that the destination folder has not been made yet', async () => {
     const host = hostWithVolumes(
       { '/library': 1, '/library/Output': 1, '/scratch': 1 },
       { missing: ['/library/Output/Film (2020)'] }
     )
     expect(
       await chooseScratch('/library/Output/Film (2020)/Film.mkv', settings({ scratchDirectory: '/scratch' }), host)
-    ).toEqual({ refusal: 'same-volume' })
+    ).toEqual({ directory: '/scratch' })
   })
 
   it('refuses a folder it cannot make, and the repair goes on without it', async () => {
@@ -160,6 +167,29 @@ describe('chooseScratch', () => {
   })
 })
 
+/**
+ * A host on which the scratch folder is a different filesystem.
+ *
+ * Which is the case the feature is for, and the only one where promotion
+ * moves any bytes: `rename` refuses across filesystems, and that refusal is
+ * what sends `promoteFromScratch` down the copy path. Everything below that
+ * is about what a copy does — how it reports progress, and what it puts
+ * back when it fails — needs to be on this host to be testing anything.
+ *
+ * Renames that stay on one side still work, because moving the original
+ * aside and into the backup folder are renames within the library.
+ */
+const separateVolumes = (host: RepairHost, scratch: string): RepairHost =>
+  ({
+    ...host,
+    rename: async (from: string, to: string) => {
+      if (from.startsWith(`${scratch}/`) !== to.startsWith(`${scratch}/`)) {
+        throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })
+      }
+      await host.rename(from, to)
+    }
+  }) as unknown as RepairHost
+
 describe('promoteFromScratch', () => {
   /** A host that records every copy it is asked to make. */
   const recording = (host: RepairHost, copies: { from: string; to: string }[]): RepairHost =>
@@ -171,8 +201,38 @@ describe('promoteFromScratch', () => {
       }
     }) as unknown as RepairHost
 
-  it('copies straight to the original’s own name, with no temporary beside it', async () => {
+  /*
+   * The case that used to be refused outright.
+   *
+   * A temp folder on the destination's own volume was turned down, because
+   * promotion was a byte copy and staging there cost a second full write of
+   * the film. It is a rename now, so staging costs nothing and the folder
+   * somebody configured is used. Asserted as "no bytes moved", which is the
+   * whole claim.
+   */
+  it('moves rather than copies when the scratch folder is on the same volume', async () => {
     const host = localHost()
+    const scratch = join(dir, 'scratch')
+    const library = join(dir, 'library')
+    await host.mkdirp(scratch)
+    await host.mkdirp(library)
+    const source = join(library, 'Film.mkv')
+    await writeFile(source, 'the original')
+    const written = scratchPathFor(source, scratch, host)
+    await writeFile(written, 'the repair')
+
+    const copies: { from: string; to: string }[] = []
+    const promoted = await promoteFromScratch(written, source, source, settings(), recording(host, copies))
+
+    expect(copies).toEqual([])
+    expect(promoted.finalPath).toBe(source)
+    expect(await readFile(source, 'utf8')).toBe('the repair')
+    // Nothing of it is left in the scratch folder.
+    expect(await readdir(scratch)).toEqual([])
+  })
+
+  it('copies straight to the original’s own name, with no temporary beside it', async () => {
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -196,7 +256,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('moves the original into the backup folder before the copy starts', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -230,7 +290,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('moves the original aside and deletes it afterwards when backups are off', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -261,7 +321,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('puts the original back under its own name when the copy fails', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -292,7 +352,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('puts the original back when the copy fails and backups are off', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -321,7 +381,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('refuses a short copy and puts the original back', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -349,7 +409,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('says where both files are when the original cannot be put back either', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -380,7 +440,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('does not move anything when the repair has a name of its own', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -411,7 +471,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('leaves the original alone entirely when writing to an output folder', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     const elsewhere = join(dir, 'repaired')
@@ -438,7 +498,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('reports how much has been copied, so a long copy does not look like a hang', { timeout: 20_000 }, async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -471,7 +531,7 @@ describe('promoteFromScratch', () => {
   })
 
   it('stops watching the moment the copy is done, rather than sleeping out the poll', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -491,7 +551,7 @@ describe('promoteFromScratch', () => {
 
 describe('the order of operations, end to end', () => {
   it('writes to the scratch folder, moves the original to the backup folder, then copies into its place', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -508,8 +568,12 @@ describe('the order of operations, end to end', () => {
     const narrating = {
       ...host,
       rename: async (from: string, to: string) => {
-        order.push(`rename ${from.includes(BACKUP_DIRECTORY) ? 'from' : 'to'} the backup folder`)
+        // After the rename, so the cross-volume attempt promotion makes
+        // before falling back to a copy is not recorded as a move: it threw
+        // and nothing went anywhere. That it is attempted at all is the
+        // subject of the same-volume test above.
         await host.rename(from, to)
+        order.push(`rename ${from.includes(BACKUP_DIRECTORY) ? 'from' : 'to'} the backup folder`)
       },
       copyFile: async (from: string, to: string) => {
         order.push(to === source ? 'copy onto the original’s name' : `copy to ${to}`)
@@ -531,7 +595,7 @@ describe('the order of operations, end to end', () => {
   })
 
   it('keeps no backup when none is configured', async () => {
-    const host = localHost()
+    const host = separateVolumes(localHost(), join(dir, 'scratch'))
     const scratch = join(dir, 'scratch')
     const library = join(dir, 'library')
     await host.mkdirp(scratch)
@@ -551,29 +615,24 @@ describe('the order of operations, end to end', () => {
 })
 
 /**
- * Where a large working file goes, which is not the same question.
+ * Where a large working file goes.
  *
- * `chooseScratch` answers "should the *output* be staged in the temp folder
- * and copied back?" and refuses when the temp folder is on the same volume
- * as the destination, because then staging buys a second write and saves
- * nothing. That refusal is right, and it is about the output.
+ * This used to be a different question from where the output is staged, and
+ * the difference cost two seventeen-minute failures. `chooseScratch` refused
+ * a temp folder on the destination's own volume — correctly, while promoting
+ * out of it was a byte copy — and the Dolby Vision conversion read that
+ * refusal as "there is no temp folder" and fell back to the folder the
+ * *source* was in. The source was a watch folder on an SMB share, so the app
+ * wrote a 38 GB working file over the network into the one place it promises
+ * never to write.
  *
- * The Dolby Vision intermediate is not the output. It is written, read once
- * by the mux, and deleted. Nothing is copied back from it, so "the
- * destination is on the same volume" says nothing at all about where it
- * should live — and treating the refusal as an answer sent it to the
- * fallback, which for that file is the folder the *source* is in.
- *
- * In the run this was written from, the source was a watch folder on an SMB
- * share: the app wrote a 38 GB working file over the network, into the one
- * place it promises never to write, and `dovi_tool` produced nothing after
- * seventeen minutes. On Windows this was impossible before 0.8.15, because
- * the platform reported no volume id and the same-volume check could never
- * fire — so the temp folder was always used, and the fix that gave Windows
- * a volume id is what exposed it.
+ * The two questions have since become one. Promotion renames when it can, so
+ * there is nothing for the output to save by being staged elsewhere, and both
+ * answers are now simply "the temp folder, if there is a usable one". These
+ * hold them to agreeing.
  */
 describe('where a working file goes, as against where the output is staged', () => {
-  it('uses the temp folder even when staging the output there would not pay', async () => {
+  it('uses the temp folder when the destination is on the same volume', async () => {
     const host = localHost()
     const inside = join(dir, 'out.mkv')
     const where = settings({ scratchDirectory: dir })
@@ -581,9 +640,16 @@ describe('where a working file goes, as against where the output is staged', () 
     // The destination is inside the temp folder itself, so certainly the
     // same volume. This is the user's own configuration: output placement
     // in-place, temp folder and destination both the one Desktop folder.
-    expect((await chooseScratch(inside, where, host)).refusal).toBe('same-volume')
-    // ...and the working file still goes there, not next to the source.
+    expect(await chooseScratch(inside, where, host)).toEqual({ directory: dir })
     expect(await workingFolder(where, host)).toBe(dir)
+  })
+
+  it('gives the same answer as chooseScratch, whatever the destination', async () => {
+    const host = localHost()
+    for (const scratchDirectory of [dir, '', 'relative/path']) {
+      const where = settings({ scratchDirectory })
+      expect(await workingFolder(where, host)).toBe((await chooseScratch('/elsewhere/Film.mkv', where, host)).directory)
+    }
   })
 
   it('refuses the same things chooseScratch refuses about the folder itself', async () => {

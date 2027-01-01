@@ -743,8 +743,14 @@ sequential copy of a file that is already whole instead of the whole mux. The
 original is moved aside first and put straight back under its own name if the
 copy does not finish.
 
-It is off by default, and it declines itself whenever it would not help — each
-refusal says so on the job, and none of them is a failure:
+It is off by default. Set one and **everything** is done there — the mux, the
+Dolby Vision conversion, the retimed subtitles, and the read-back that checks
+the result. The finished file moves to its destination once, at the end, after
+it has passed. That is the same rule for Library repairs and for Arrivals:
+work on the fast disk, verify there, cross the slow link once.
+
+It declines only when it cannot be used at all — each refusal says so on the
+job, and none of them is a failure:
 
 | It is not used when | Because |
 | --- | --- |
@@ -752,18 +758,13 @@ refusal says so on the job, and none of them is a failure:
 | The repair runs on the machine holding the files | There is no slow link to write across. |
 | The path is not absolute | It names nothing certain. |
 | The folder cannot be made or written to | Falls back to writing in place. |
-| It is on the same volume as the destination | Writing there would cost a copy and save nothing. |
 
-That last one needs the app to know which volume each path is on, and until
-0.8.15 it could not tell on Windows — so the check never fired there, and a
-temp folder set to the same disk as the destination quietly wrote every film
-twice. It is answered on every platform now.
-
-Those refusals are about *staging the output*. A large working file — the
-Dolby Vision intermediate is the one that exists — is written, read once and
-deleted, so "the destination is on the same volume" says nothing about where
-it should go. It uses the temp folder whenever there is a usable one, and
-falls back to the folder the source is in only when there is none.
+There used to be a fifth: a temp folder on the same volume as the destination
+was turned down, because moving the finished file out of it was always a byte
+copy and staging there cost a second full write. It is a rename when it can be
+now, so that case costs nothing and the folder you set is the folder that gets
+used. The same change removed the one circumstance in which the app could
+write a large working file into the folder the source came from.
 
 **Copy several back at once** is off by default and worth leaving off unless
 the queue says otherwise: while files are copying, the queue watches what the
@@ -781,7 +782,11 @@ runs **only while the app is open**. There is no background service and nothing
 is queued for later, which is worth knowing before relying on it.
 
 What it needs is three folders: **Folders to watch**, **Films go in**, and
-**Series go in**. Finished films get a folder per film named after the film;
+**Series go in**. Those last two are where arrivals are *filed*, and they are
+not the Output folder under Settings → Places — Output governs Library
+repairs, and Arrivals has its own destinations. The conversion itself happens
+in the temp folder when one is set, and under the destination root otherwise.
+Finished films get a folder per film named after the film;
 series get a folder per series, then `Season 01`, `Season 02`, and `Specials`
 for season zero — which is the layout Plex asks for. Leave a root empty and
 files of that kind are held rather than filed.

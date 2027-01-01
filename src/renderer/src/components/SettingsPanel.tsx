@@ -2266,10 +2266,10 @@ function ScratchFolderField({
       {chosen.length > 0 ? (
         <>
           <p className="section-hint">
-            Each repair is written there, then copied back beside where it is going and checked. Only then is the
-            original moved aside, so a copy that fails costs nothing but the copy. The backup is kept or removed
-            exactly as the settings below say. The folder is ignored for a repair whose destination turns out to be
-            on the same disk, where the copy would save nothing.
+            Every repair is done there from start to finish, and the file only leaves once it has passed. It is
+            moved if the destination is on the same disk and copied if it is not, then checked, and only then is the
+            original moved aside — so a promotion that fails costs nothing but the attempt. The backup is kept or
+            removed exactly as the settings below say. Arrivals stage here too.
             {settings.remoteEnabled
               ? ' It is also ignored while a remote host is in use: the work already runs where the files are.'
               : ''}

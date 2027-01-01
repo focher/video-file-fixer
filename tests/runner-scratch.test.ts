@@ -73,11 +73,28 @@ async function film(path: string): Promise<string> {
  * destination, and inside one temp directory it never is. Nothing else about
  * the host is faked — the copy, the rename and the backup are all real.
  */
+/**
+ * A host on which the scratch folder really is a separate filesystem.
+ *
+ * Faking the volume ids was enough while that was the only way the code
+ * asked the question. It is not any more: promotion tries a rename first and
+ * only copies when that fails, so a host whose `rename` works everywhere
+ * never reaches the copy path — and every test here about copying one film
+ * at a time was quietly measuring nothing. Two volumes means a rename
+ * between them fails, so that is what this says.
+ */
 function hostWithSeparateVolumes(scratch: string): RepairHost {
   const local = localHost()
+  const inScratch = (path: string): boolean => path.startsWith(scratch)
   return {
     ...local,
-    volume: async (path: string) => ({ kind: 'local' as const, device: path.startsWith(scratch) ? 101 : 202 })
+    volume: async (path: string) => ({ kind: 'local' as const, device: inScratch(path) ? 101 : 202 }),
+    rename: async (from: string, to: string) => {
+      if (inScratch(from) !== inScratch(to)) {
+        throw Object.assign(new Error('EXDEV: cross-device link not permitted'), { code: 'EXDEV' })
+      }
+      await local.rename(from, to)
+    }
   } as unknown as RepairHost
 }
 
@@ -235,13 +252,21 @@ describe.runIf(enabled)('repairing through a scratch folder', () => {
     expect([...runner.activeTemporaryPaths()]).toEqual([])
   })
 
-  it('writes straight to the destination when the scratch folder shares its volume', { timeout: 90_000 }, async () => {
+  /*
+   * The configuration that used to be turned down.
+   *
+   * A temp folder sharing a volume with the destination was refused, because
+   * promoting out of it meant a second full write of the film. It is a
+   * rename now, so the folder is used — the work happens where the person
+   * said it should — and nothing is left in it afterwards.
+   */
+  it('still uses the scratch folder when it shares a volume with the destination', { timeout: 90_000 }, async () => {
     const library = join(dir, 'library-b')
     const scratch = join(dir, 'scratch-b')
     await mkdir(scratch, { recursive: true })
     const source = await film(join(library, 'Film.mp4'))
 
-    // The real host: one temp directory, so one volume.
+    // The real host: one temp directory, so one volume and a rename that works.
     const { job } = await repairWith(
       source,
       { ...DEFAULT_SETTINGS, preferredAudioLanguage: 'eng', scratchDirectory: scratch },
@@ -249,10 +274,10 @@ describe.runIf(enabled)('repairing through a scratch folder', () => {
     )
 
     expect(job.state).toBe('done')
-    expect(logText(job)).toContain('The scratch folder was not used for this repair')
-    expect(logText(job)).toContain('same volume as the destination')
-    expect(job.metrics?.phases.some((phase) => phase.phase === 'stage')).toBe(false)
+    expect(logText(job)).not.toContain('The scratch folder was not used for this repair')
     expect(await readdir(scratch)).toEqual([])
+    // The repaired film is where it belongs, not stranded in the scratch folder.
+    expect(existsSync(source)).toBe(true)
   })
 
   /*

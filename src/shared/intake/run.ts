@@ -35,7 +35,7 @@ import { isProblem } from '../metadata/providers/types.js'
 import { newId } from '../ids.js'
 import { analyzeFile } from '../plex/analyze.js'
 import { probeFile } from '../plex/probe.js'
-import { resolveOutput } from '../plex/output.js'
+import { resolveOutput, workingFolder } from '../plex/output.js'
 import { tagsFor, isEpisodeMatch, MEDIA_KIND } from '../metadata/tags.js'
 import { metadataSession, type MetadataNet } from '../metadata/service.js'
 import { guessEpisode, guessTitle } from '../tmdb.js'
@@ -858,9 +858,32 @@ export class IntakeRun {
   ): Promise<void> {
     const { host } = this.deps
     const root = isEpisode ? settings.intakeSeriesRoot : settings.intakeMoviesRoot
-    // Staged on the destination's own volume, so putting it in place at the
-    // end is a rename rather than a second copy of the film.
-    const staging = into ?? host.paths.join(root, INTAKE_WORKING_FOLDER)
+
+    /*
+     * The temp folder, when there is one, and the destination's own volume
+     * otherwise.
+     *
+     * An arrival used to be converted straight onto the library volume and
+     * checked there, on the reasoning that putting it in place afterwards is
+     * then a rename rather than a copy. That reasoning counted the wrong
+     * thing. The library volume is routinely a network share, and the
+     * conversion is not one write but thousands — every mux, every seek,
+     * every retimed subtitle — while the move at the end is a single
+     * sequential pass either way. So the old shape did all the slow work
+     * across the wire to save a copy it was not saving, and read the whole
+     * file back over the wire again to check it.
+     *
+     * The temp folder exists to say where the work should happen. It now
+     * says it for arrivals as well as for library repairs, which is the same
+     * rule in both places: work on the fast storage, verify there, and move
+     * once, at the end, when the file has passed.
+     *
+     * Its own subfolder rather than the temp folder's root, so a finished
+     * film left behind by a run that died is recognisably ours and is not
+     * mistaken for something the person put there.
+     */
+    const fast = await workingFolder(settings, host)
+    const staging = into ?? host.paths.join(fast ?? root, INTAKE_WORKING_FOLDER)
     await host.mkdirp(staging)
 
     const probed = await probeFile(item.sourcePath, { ffprobePath: this.deps.ffprobePath, host })

@@ -2,7 +2,7 @@
  * Working out where a repaired file should be written.
  */
 
-import type { AppSettings, VolumeInfo } from '../types.js'
+import type { AppSettings } from '../types.js'
 import type { RepairHost } from '../host.js'
 import { newId } from '../ids.js'
 import { nameFor, templateFor, type NamingProblem } from './naming.js'
@@ -307,17 +307,13 @@ export type ScratchRefusal =
   | 'not-absolute'
   /** The folder could not be made, or could not be written to. */
   | 'unusable'
-  /** It is on the same volume as the destination, so it would only add a copy. */
-  | 'same-volume'
 
 export const SCRATCH_REFUSAL: Record<ScratchRefusal, string> = {
   off: 'No scratch folder is set, so the file is written where it is going.',
   remote:
     'The repair runs on the machine that holds the file, so there is no slow link to write across and a scratch folder would only add a copy.',
   'not-absolute': 'The scratch folder is not an absolute path, so it was ignored.',
-  unusable: 'The scratch folder could not be used, so the file is written where it is going.',
-  'same-volume':
-    'The scratch folder is on the same volume as the destination, so writing there would cost a copy and save nothing.'
+  unusable: 'The scratch folder could not be used, so the file is written where it is going.'
 }
 
 export interface ScratchChoice {
@@ -328,19 +324,18 @@ export interface ScratchChoice {
 }
 
 /**
- * Whether this repair should be written through the scratch folder.
+ * The temp folder, if it is one this machine can actually write into.
+ *
+ * Whether to use it is no longer a second question. It used to be: staging
+ * the output through a temp folder on the destination's own volume cost a
+ * full second write of the film, because promotion was always a byte copy,
+ * so the choice refused that case. Promotion renames when it can now, so
+ * staging on one volume is free — and the answer to "should the work happen
+ * in the temp folder" is the one the person already gave by setting one.
  *
  * Decided before ffmpeg starts, because ffmpeg's output path is the answer.
  * Every refusal is a reason to write straight to the destination — the way
- * the app has always worked — so none of them is a failure.
- */
-/**
- * The temp folder, if it is one this machine can actually write into.
- *
- * The part of `chooseScratch` that is about the folder itself rather than
- * about whether staging the output through it would pay. Split out because
- * those are two different questions and only one of them applies to a
- * working file — see `workingFolder`.
+ * the app worked before temp folders — so none of them is a failure.
  */
 async function usableScratch(
   settings: AppSettings,
@@ -361,24 +356,19 @@ async function usableScratch(
 /**
  * Where to put a large temporary file that is written, read once and deleted.
  *
- * Not the same question as `chooseScratch`, and conflating them cost a user
- * two seventeen-minute failures. That function decides whether to *stage the
- * output* in the temp folder, and refuses when the temp folder is on the
- * same volume as the destination — correctly, because then staging buys a
- * second write and saves nothing.
+ * The same answer as `chooseScratch` now gives, and deliberately so. It was
+ * not always: that function used to refuse a temp folder sharing a volume
+ * with the destination, because promoting the output out of it cost a second
+ * full write. A working file is not the output — nothing is copied back from
+ * it — so the refusal never applied to one, and taking it as an answer sent
+ * the Dolby Vision intermediate to the folder the *source* was in. On a watch
+ * folder over SMB that meant 38 GB written to the one place the app promises
+ * never to write, twice, for seventeen minutes each.
  *
- * A working file is not the output. Nothing is copied back from it: it is
- * written, read by the next stage and removed. So "the destination is on the
- * same volume" tells us nothing about where it should live, and taking that
- * refusal as an answer sends it to the fallback instead — which for the
- * Dolby Vision intermediate is the folder the *source* is in. When the source
- * is on a network share, as a watch folder usually is, that means writing
- * tens of gigabytes over SMB to the one place the app promises never to
- * write. On Windows this was hidden until 0.8.15 gave the platform a volume
- * id: before that the same-volume check could not fire, so the temp folder
- * was always used and the bug could not happen.
- *
- * So: the temp folder whenever it is usable, whatever the destination is on.
+ * Promotion renames when it can now, so the refusal is gone and the two
+ * questions have collapsed into one. This stays because its callers want a
+ * folder rather than a choice, and because the collapse is worth recording
+ * where the divergence did the damage.
  */
 export async function workingFolder(
   settings: AppSettings,
@@ -387,64 +377,20 @@ export async function workingFolder(
   return (await usableScratch(settings, host)).directory
 }
 
+/**
+ * Where this repair writes.
+ *
+ * The temp folder whenever there is a usable one, whatever volume the
+ * destination is on. That is the whole of the rule now: the work happens on
+ * the storage the person pointed at, and the finished file moves to its
+ * destination once, at the end, when it has passed.
+ */
 export async function chooseScratch(
-  outputPath: string,
+  _outputPath: string,
   settings: AppSettings,
   host: RepairHost
 ): Promise<ScratchChoice> {
-  const usable = await usableScratch(settings, host)
-  if (!usable.directory) return usable
-  const directory = usable.directory
-
-  // Only when both answers are known. Refusing a folder somebody set
-  // deliberately on the strength of "we could not tell" is worse than the
-  // extra copy it would save. Windows used to be exactly that case and is
-  // not since 0.8.15: `host_volume` answers there through
-  // GetVolumePathNameW and GetVolumeInformationW, so this check now fires on
-  // every platform rather than silently nowhere on one of them.
-  try {
-    const [scratch, destination] = await Promise.all([
-      volumeOfDirectory(directory, host),
-      volumeOfDirectory(await nearestExisting(host.paths.dirname(outputPath), host), host)
-    ])
-    if (scratch.device != null && destination.device != null && scratch.device === destination.device) {
-      return { refusal: 'same-volume' }
-    }
-  } catch {
-    /* a volume that cannot be read is not a reason to refuse */
-  }
-
-  return { directory }
-}
-
-/**
- * Which volume a *folder* is on.
- *
- * Every host's `volume` answers about the folder a file is in, because that
- * is what every caller but this one wants. Naming a file inside the folder is
- * how the same question gets asked about the folder itself.
- */
-function volumeOfDirectory(directory: string, host: RepairHost): Promise<VolumeInfo> {
-  return host.volume(host.paths.join(directory, 'x'))
-}
-
-/**
- * The nearest folder at or above this one that exists.
- *
- * An output directory that mirrors the library has a folder per film, and the
- * first repair into one is asked about a folder that will not exist until the
- * promotion makes it. Its parent is on the same volume, and answers the only
- * question being asked.
- */
-async function nearestExisting(directory: string, host: RepairHost): Promise<string> {
-  let at = directory
-  for (let depth = 0; depth < 64; depth++) {
-    if (await host.exists(at)) return at
-    const up = host.paths.dirname(at)
-    if (up === at) return at
-    at = up
-  }
-  return at
+  return usableScratch(settings, host)
 }
 
 /**
@@ -468,6 +414,52 @@ async function copyOnto(
 
   await host.mkdirp(host.paths.dirname(destination))
 
+  /*
+   * A rename first: on one volume it moves no bytes and takes no time.
+   *
+   * This was a byte copy unconditionally, and that single fact shaped the
+   * design above it. Staging through a temp folder that happened to share a
+   * volume with the destination really did cost a second full write of the
+   * film, so `chooseScratch` refused to stage there — which meant the temp
+   * folder, the thing somebody configured precisely so the work would happen
+   * on fast storage, went unused whenever it sat on the same disk as the
+   * output. Renaming makes that case free, and the refusal unnecessary.
+   *
+   * `rename` across filesystems fails rather than falling back, which is
+   * what makes it safe to try: the failure is the answer to "are these one
+   * volume", and it costs one syscall to ask.
+   */
+  let moved = false
+  try {
+    await host.rename(writtenPath, destination)
+    moved = true
+  } catch {
+    /* A different filesystem. The copy below is the only way across. */
+  }
+
+  if (!moved) {
+    await copyAcrossWithProgress(writtenPath, destination, host, onProgress)
+  }
+
+  // The one thing either route can get wrong without saying so. A short file
+  // here is standing where the original stood, so checking costs one stat and
+  // is the last chance to refuse before the original is let go of.
+  const copied = await host.stat(destination)
+  if (!copied || copied.sizeBytes !== written.sizeBytes) {
+    await discardTemporary(destination, host)
+    throw new Error(
+      `The copy out of the scratch folder came up short: ${copied?.sizeBytes ?? 0} bytes of ${written.sizeBytes}.`
+    )
+  }
+}
+
+/** The long way, for a destination on another filesystem. */
+async function copyAcrossWithProgress(
+  writtenPath: string,
+  destination: string,
+  host: RepairHost,
+  onProgress?: (copiedBytes: number) => void
+): Promise<void> {
   // A copy of a film across a slow link is minutes with nothing to show for
   // it, and a bar that does not move is indistinguishable from a repair that
   // has died. The destination's own size is the only honest measure of how
@@ -498,17 +490,6 @@ async function copyOnto(
   } finally {
     stop()
     await watch
-  }
-
-  // The one thing a copy can get wrong without saying so. A short file here
-  // is standing where the original stood, so checking costs one stat and is
-  // the last chance to refuse before the original is let go of.
-  const copied = await host.stat(destination)
-  if (!copied || copied.sizeBytes !== written.sizeBytes) {
-    await discardTemporary(destination, host)
-    throw new Error(
-      `The copy out of the scratch folder came up short: ${copied?.sizeBytes ?? 0} bytes of ${written.sizeBytes}.`
-    )
   }
 }
 
@@ -697,15 +678,16 @@ async function moveAside(sourcePath: string, host: RepairHost): Promise<string> 
 }
 
 /**
- * Promote a file written in a scratch folder, by copying it to the name it
- * will keep.
+ * Promote a file written in a scratch folder, by giving it the name it will
+ * keep.
  *
  * The order is the one the scratch folder exists for: **the original moves
- * first, and the repaired file is copied straight to the original's own path
+ * first, and the repaired file is put straight at the original's own path
  * and name.** There is no intermediate copy beside the destination to rename
- * afterwards — the copy is the promotion. One pass over the link, one file
- * written, and the name that appears on the share is the real one from the
- * first byte.
+ * afterwards — the promotion is the move. Where the two are on one volume
+ * that move is a rename and carries no bytes at all; where they are not, it
+ * is one pass over the link, one file written, and the name that appears on
+ * the share is the real one from the first byte.
  *
  * Nothing is written over. The original is moved out of the way first — into
  * the backup folder when backups are kept, and to a temporary name beside it

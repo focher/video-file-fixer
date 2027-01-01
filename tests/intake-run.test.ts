@@ -306,6 +306,45 @@ describe.runIf(enabled)('an arrival, end to end', () => {
     expect(item.converted?.streams.filter((s) => s.kind === 'audio').map((s) => s.codec)).toEqual(['aac'])
   }, 180_000)
 
+  /*
+   * Where the work happens, which is the point of configuring a temp folder.
+   *
+   * An arrival used to be converted straight onto the library volume and
+   * read back from there to be checked — all of it across the network, on
+   * the reasoning that placing it afterwards would then be a rename. The
+   * move at the end is one sequential pass either way; the conversion is
+   * thousands of writes. So the work now happens in the temp folder, the
+   * check happens there, and the film crosses once, at the end, after it
+   * has passed.
+   */
+  it('converts and checks in the temp folder, and writes to the library only once it has passed', async () => {
+    const temp = join(dir, 'fast')
+    await mkdir(temp, { recursive: true })
+    const folder = join(watch, 'Quiet.2019.1080p')
+    await arrive(folder, 'quiet.2019.mkv', ['-c:a', 'flac'])
+
+    const kit = harness(
+      settings({ scratchDirectory: temp }),
+      radarrSaysReady(folder, { id: 12, title: 'Quiet', year: 2019, releaseDate: '2019-01-01' })
+    )
+    const [item] = await kit.settle()
+
+    expect(item.stage, item.note).toBe('done')
+    expect(item.writtenTo).toBe(join(movies, 'Quiet (2019)', 'Quiet (2019).m4v'))
+    expect(existsSync(item.writtenTo!)).toBe(true)
+
+    // Nothing was staged on the library volume: the old `.videofilefixer-intake`
+    // folder under the movies root is not created at all.
+    expect(existsSync(join(movies, '.videofilefixer-intake'))).toBe(false)
+
+    // And the temp folder is left clean — the staged copy moved out of it
+    // rather than being left behind.
+    const leftovers = existsSync(join(temp, '.videofilefixer-intake'))
+      ? await readdir(join(temp, '.videofilefixer-intake'))
+      : []
+    expect(leftovers).toEqual([])
+  }, 180_000)
+
   it('does not take the same download twice', async () => {
     const folder = join(watch, 'Dune.2021.1080p.BluRay.x264-GROUP')
     await arrive(folder, 'dune.2021.mkv')
