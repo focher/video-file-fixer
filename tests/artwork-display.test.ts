@@ -5,9 +5,10 @@
  * rules it has to keep are cheap to state and easy to break by accident, so
  * they are pinned here rather than left to a reviewer's memory:
  *
- * - **One `covr` read, and nothing else.** Opening a pane must not set off the
+ * - **One header read, and nothing else.** Opening a pane must not set off the
  *   source ladder — no folder scan over SMB, no TMDB round trip. The bridge
- *   call is `readArtwork` and only `readArtwork`.
+ *   call is `readEmbeddedArtwork` and only `readEmbeddedArtwork`, which picks
+ *   the reader the container calls for and does no more than it would have.
  * - **Never from a list row.** Two thousand files in the library table means
  *   two thousand header reads to paint one column, which is not worth it. The
  *   detail pane is where somebody is looking at one file.
@@ -71,19 +72,22 @@ describe('showing the artwork a file carries', () => {
     const block = bridge.slice(bridge.indexOf('    metadata: {'))
     expect(block).toMatch(/artwork: async \(path: string\): Promise<Artwork \| undefined>/)
     expect(bridge).toMatch(/import type \{ Artwork \}/)
-    expect(bridge).toMatch(/readArtwork/)
+    expect(bridge).toMatch(/readEmbeddedArtwork/)
 
     // The harness has no machine behind it, so it answers "no picture" rather
     // than throwing the way an unstubbed call does.
     expect(preview).toMatch(/artwork: async \(\): Promise<undefined> => undefined/)
   })
 
-  it('reads one covr and never the ladder', () => {
+  it('reads one header and never the ladder', () => {
     const call = bridge.slice(
       bridge.indexOf('artwork: async (path: string)'),
       bridge.indexOf('subtitles: {')
     )
-    expect(call).toContain('readArtwork(path, host)')
+    expect(call).toContain('readEmbeddedArtwork(path, host)')
+    // The container-blind reader, not the MP4 one: asking `readArtwork`
+    // directly is what drew the empty slot for every MKV in the library.
+    expect(call).not.toMatch(/[^d]readArtwork\(/)
     // The ladder scans a folder and asks themoviedb.org. Neither belongs
     // behind a click on a row.
     expect(call).not.toContain('artworkFinder')

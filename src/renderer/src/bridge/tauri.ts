@@ -82,7 +82,7 @@ import type {
   ScanProgressEvent
 } from '@shared/types.js'
 import { hostKeyTools, tauriHost } from './host.js'
-import { readArtwork } from '@shared/plex/itunes-atoms.js'
+import { readEmbeddedArtwork } from '@shared/plex/embedded-artwork.js'
 import { testConnection, type ConnectionCheck, type ConnectionId } from '@shared/connections.js'
 import type { Artwork } from '@shared/plex/itunes-atoms.js'
 import { remoteHost, remoteTargetFor } from '@shared/plex/remote-host.js'
@@ -990,15 +990,18 @@ function buildApi() {
       /**
        * The picture this file carries, as bytes, or nothing.
        *
-       * One `covr` read and nothing else. `readArtwork` reads the header by
-       * range reads and never the film, so this is affordable over a share —
-       * and deliberately *only* this: the source ladder walks a folder and
-       * then goes out to Apple and the databases behind it, and none of that
-       * belongs behind a click on a row.
+       * One header read and nothing else. `readEmbeddedArtwork` picks the
+       * reader the container calls for — `covr` out of an MP4's `moov`, the
+       * `cover.jpg` attachment out of a Matroska segment — and both of them
+       * work by range reads and never touch the film, so this is affordable
+       * over a share. Deliberately *only* this: the source ladder walks a
+       * folder and then goes out to Apple and the databases behind it, and
+       * none of that belongs behind a click on a row.
        *
-       * A file with no picture, a `covr` that does not hold up, a share that
-       * went away: all of them are "no picture". Nothing here is worth an
-       * error in a pane somebody opened to read the track list.
+       * A file with no picture, a header that does not hold up, a container
+       * neither reader knows, a share that went away: all of them are "no
+       * picture". Nothing here is worth an error in a pane somebody opened
+       * to read the track list.
        */
       artwork: async (path: string): Promise<Artwork | undefined> => {
         try {
@@ -1006,7 +1009,7 @@ function buildApi() {
           const local = tauriHost(await localPlatform())
           const target = remoteTargetFor(settings)
           const host = target ? remoteHost(target, local) : local
-          return await readArtwork(path, host)
+          return await readEmbeddedArtwork(path, host)
         } catch {
           return undefined
         }
