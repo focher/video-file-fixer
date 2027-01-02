@@ -34,6 +34,29 @@ export interface ReleaseNote {
 /** Newest first. */
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.0.4',
+    headline:
+      'The artwork inside your files is now actually drawn. It was being read and then blocked, so every picture showed as its caption.',
+    changes: [
+      {
+        title: 'Embedded artwork appears on screen',
+        body:
+          'Open a file that carries a poster and the space for it held only the words \u201cArtwork in this ' +
+          'file\u201d. The picture had been found and read correctly; the app\u2019s own security policy, which ' +
+          'lists where images may come from, left out the kind of address the app draws artwork from, so the ' +
+          'window refused it and showed the description instead. That address is now allowed, for pictures ' +
+          'and nothing else. It applies wherever artwork is shown: Library, the metadata screens and Arrivals.'
+      },
+      {
+        title: 'MKV covers are read too',
+        body:
+          'Only the MP4 family was ever looked inside for a picture. An MKV keeps its cover as an attachment, ' +
+          'usually named cover.jpg, and was always shown as having none. Those are now found as well, ' +
+          'reading only the cover and not the fonts stored beside it, so it stays quick over a network share.'
+      }
+    ]
+  },
+  {
     version: '1.0.3',
     headline:
       'Converting Dolby Vision profile 5 has been refused on every machine since the rename, because of a typo in the check that decides whether it can run.',
