@@ -46,6 +46,12 @@ jobs:
   # The suite is platform-independent, so it runs once on the cheapest runner
   # rather than three times. Catching a broken build here costs two minutes;
   # catching it after three 20-minute installer builds costs an hour.
+  #
+  # Both languages. `npm test` is thousands of tests about an application
+  # written half in TypeScript and half in Rust, and for a month nothing here
+  # compiled the Rust at all: a typo in src-tauri/src/environment.rs made the
+  # Dolby Vision capability probe refuse on every machine, and the unit tests
+  # that would have caught it were not a gate because nobody ran them.
   check:
     name: Typecheck and tests
     runs-on: ubuntu-latest
@@ -58,8 +64,43 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+
+      # The cheap checks first: a type error or a failing unit test should not
+      # wait behind a Rust compile to be reported.
       - run: npm run typecheck
       - run: npm test
+
+      # Tauri links against the system WebKit on Linux, and does so even for
+      # `cargo test` — the crate is the application, not a library beside it.
+      # No installer is built here, so this is the development headers and
+      # nothing else.
+      - name: Install what Tauri links against on Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev
+
+      - name: Cache cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          # Its own key. The installer builds cache a release profile for two
+          # other platforms; sharing a key with those would have each evicting
+          # the other's work on every run.
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: cargo-test-${{ runner.os }}-
+
+      # `generate_context!` embeds the built renderer, so the crate does not
+      # compile until that exists. Cheap, and it proves the renderer builds.
+      - run: npm run renderer:build
+
+      # `--lib` is deliberate: the binary target opens a window, which a
+      # runner has no display for. Every test in the crate is in the library.
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
   build:
     name: ${{ matrix.name }}
